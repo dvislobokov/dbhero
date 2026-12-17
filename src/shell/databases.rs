@@ -6,6 +6,7 @@ pub(super) enum Intent {
     Expand,
     Activate,
     Console,
+    Diagram,
 }
 pub(super) enum Opening {
     Loading(Intent, EntityId),
@@ -93,6 +94,10 @@ impl Shell {
                                 shell.sessions[i]
                                     .view
                                     .update(cx, |v, cx| v.new_console(w, cx));
+                            } else if intent == Intent::Diagram {
+                                shell.sessions[i].view.update(cx, |v, cx| {
+                                    v.open_diagram(crate::db::diagram::Scope::Database, w, cx)
+                                });
                             }
                             if intent != Intent::Expand
                                 && shell.sessions[shell.active].view.entity_id() == from

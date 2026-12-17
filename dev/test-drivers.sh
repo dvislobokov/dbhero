@@ -67,7 +67,7 @@ SQL
 runner=(cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero --)
 if [[ $# -eq 1 ]]; then runner=("$1"); fi
 run_tests() { "${runner[@]}" "$@" --ignored --test-threads=1; }
-run_tests db::lab:: db::create:: db::edit::tests::server_transactions
+run_tests db::lab:: db::create:: db::edit::tests::server_transactions db::diagram:: db::server::diagram::
 
 # These grants and revocations apply only to the throwaway PostgreSQL container.
 pg <<<"GRANT pg_read_all_stats TO dbhero;"

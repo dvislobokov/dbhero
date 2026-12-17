@@ -115,6 +115,7 @@ struct Tab {
 #[derive(Clone, Serialize, Deserialize)]
 enum Saved {
     Monitor,
+    Diagram(crate::diagram::SavedDiagram),
     Sql {
         text: String,
         #[serde(default)]
@@ -142,6 +143,7 @@ impl Tab {
     fn capture(doc: &Document, position: usize, tables: &[Table], cx: &App) -> Self {
         let content = match &doc.content {
             Content::Monitor(_) => Saved::Monitor,
+            Content::Diagram(view) => Saved::Diagram(view.snapshot()),
             Content::Sql(c) => {
                 let input = c.editor.read(cx);
                 Saved::Sql {
@@ -174,6 +176,7 @@ impl Tab {
     ) -> Option<Document> {
         let id = workspace.allocate_id();
         let mut doc = match &self.content {
+            Saved::Diagram(saved) => Document::new_diagram(id, saved.clone(), w, cx),
             Saved::Monitor => {
                 if !workspace.catalog.monitoring.available() {
                     return None;
@@ -233,6 +236,7 @@ impl Tab {
             }
             Saved::Table { .. } => self.name.clone(),
             Saved::Monitor => tr::statistics().into(),
+            Saved::Diagram(_) => self.name.clone(),
         }
     }
 }
@@ -408,6 +412,11 @@ impl Workspace {
             return;
         };
         Arc::make_mut(&mut self.history.closed).remove(index);
+        if let Some(view) = doc.diagram()
+            && let Some(i) = self.diagram_index(view.scope())
+        {
+            return self.activate(i, w, cx);
+        }
         if doc.is_monitor()
             && let Some(i) = self.docs.iter().position(Document::is_monitor)
         {

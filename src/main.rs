@@ -6,6 +6,7 @@ mod catalog;
 mod connect;
 mod db;
 mod designer;
+mod diagram;
 mod documents;
 mod editor;
 mod explain;
@@ -282,6 +283,7 @@ impl Render for Workspace {
             let page = match &self.doc().content {
                 Content::Sql(console) => self.sql(console, cx),
                 Content::Monitor(view) => self.monitor_page(view, cx),
+                Content::Diagram(view) => self.diagram_page(view, cx),
                 Content::Table { index, page } => self.table_page(*index, *page, cx),
             };
             col().flex_1().child(self.tabs(cx)).child(

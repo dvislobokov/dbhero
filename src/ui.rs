@@ -78,6 +78,10 @@ impl AssetSource for Icons {
             }
             "server" => "M2 3h20v7H2zM2 14h20v7H2zM5 6.5h2M5 17.5h2",
             "activity" => "M2 12h5l3-9 4 18 3-9h5",
+            "diagram" => "M2 3h8v8H2zM2 6h8m4 7h8v8h-8zM14 16h8M6 11v6h8M10 7h8v6",
+            "fit" => "M9 3H3v6M15 3h6v6M21 15v6h-6M9 21H3v-6M8 9h8v6H8z",
+            "arrange" => "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+            "minus" => "M4 12h16",
             "sessions" => "M2 3h20v16H2zM2 8h20M6 3v16M9 14h2l2-3 2 5 2-2h2",
             "schema" => "M8 2h8v6H8zM2 16h7v6H2zM15 16h7v6h-7zM12 8v4M5.5 16v-4h13v4",
             "folder" => "M2 5h8l2 3h10v12H2Z",

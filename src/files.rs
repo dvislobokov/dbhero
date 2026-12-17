@@ -25,6 +25,7 @@ struct SavedTab {
 #[derive(Serialize, Deserialize)]
 enum SavedContent {
     Monitor,
+    Diagram(crate::diagram::SavedDiagram),
     Sql {
         #[serde(default)]
         schema: Option<String>,
@@ -51,7 +52,7 @@ fn read_sql(path: &Path) -> Result<String> {
         .unwrap_or(sql))
 }
 
-fn write_file(
+pub(super) fn write_file(
     mut path: PathBuf,
     ext: &str,
     bytes: &[u8],
@@ -242,6 +243,7 @@ impl Workspace {
                     pinned: d.pinned,
                     document: match &d.content {
                         Content::Monitor(_) => SavedContent::Monitor,
+                        Content::Diagram(view) => SavedContent::Diagram(view.snapshot()),
                         Content::Sql(c) => SavedContent::Sql {
                             schema: c.schema.clone(),
                             name: d.name.clone(),
@@ -300,6 +302,15 @@ impl Workspace {
         let mut missing = 0;
         for (i, saved) in layout.tabs.into_iter().enumerate() {
             let mut doc = match saved.document {
+                SavedContent::Diagram(state) => {
+                    if let Some(idx) = self.diagram_index(&state.scope) {
+                        if i == layout.active {
+                            selected = Some(self.docs[idx].id);
+                        }
+                        continue;
+                    }
+                    Document::new_diagram(self.allocate_id(), state, w, cx)
+                }
                 SavedContent::Monitor => {
                     if !self.catalog.monitoring.available() {
                         missing += 1;

@@ -36,6 +36,12 @@ impl Workspace {
                     .on_click(cx.listener(move |s, _, w, cx| s.open_table(i, Some(page), w, cx))),
             )
         }
+        if !table.view {
+            tools = tools.child(
+                p.button("table-diagram", "diagram", tr::er_diagram())
+                    .on_click(cx.listener(move |s, _, w, cx| s.table_diagram(i, w, cx))),
+            );
+        }
         if active == Page::Data {
             tools = tools
                 .child(div().flex_1())

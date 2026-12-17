@@ -216,6 +216,7 @@ impl Workspace {
                         if let Err(e) = s.replace_catalog(catalog) {
                             s.catalog.refresh_error = Some(e);
                         } else {
+                            s.resume_diagram(cx);
                             if let Some(i) = s.doc().table_index() {
                                 s.load_table(i, cx);
                             }

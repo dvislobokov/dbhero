@@ -7,6 +7,7 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 mod create;
+mod diagram;
 mod maria;
 mod metadata;
 mod mssql;

@@ -19,6 +19,7 @@ pub mod pg;
 pub mod server;
 mod sql;
 pub use execution::{Cancel, Namespace, Read};
+pub mod diagram;
 pub mod stats;
 pub mod symbols;
 #[derive(Default)]

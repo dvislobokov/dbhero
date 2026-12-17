@@ -18,6 +18,8 @@ Start with the built-in SQLite shop. It runs in memory and needs no account. [Tr
 
 For a development build, open a successful [GitHub Actions run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml) and look under **Artifacts**. These builds are kept for 14 days.
 
+[ER diagrams](#er-diagrams) are available in builds from `main` after 0.1.0.
+
 ## Run from source
 
 Use a current stable Rust toolchain. On Windows, use the MSVC toolchain and install the **Desktop development with C++** workload from Visual Studio Build Tools, including the Windows SDK.
@@ -113,6 +115,18 @@ To keep a SQLite table after closing the app, use **Connection → SQLite → Cr
 
 ![SQLite table designer showing the foreign key from shipments to orders and the SQL for its index](docs/screenshots/create-table.png)
 
+### ER diagrams
+
+Right-click a database, schema or table in **Objects** and choose **ER diagram**. In the demo, try `main.customers`. Its diagram shows the foreign key to `cities` and the incoming reference from `orders`. A table diagram follows direct relationships in both directions. A schema diagram stays within that schema.
+
+![The sales schema in PostgreSQL. Selecting orders highlights the customer, payment, shipment and line item relationships.](docs/screenshots/er-diagram.png)
+
+- Select a line to see the constraint and column pairs. Click **JOIN** to draft a query in a new console. Check it before pressing **Ctrl+Enter**.
+- Search for a table or column with **Ctrl+F**. Press **Enter** to step through matches. Double-click a table to open its rows.
+- Drag tables or the background, scroll to zoom and press **0** to fit the diagram. **Keys only** hides fields outside primary and foreign keys. **SVG** exports the whole diagram with the current layout and field visibility.
+
+The diagram reads catalog metadata on demand. A tab keeps your layout and reloads the relationships when you reopen it. Each diagram has a limit of 120 tables, 8,192 columns and 4,096 relationships. If the catalog is larger, search for a table by its exact name or open it from **Objects** to see its immediate neighbors.
+
 ### Investigate a slow PostgreSQL query
 
 Right-click the database in **Objects** and choose **Statistics**. Start with long transactions or waiting sessions. Click a counter to see the matching rows, inspect a process by PID or open the report SQL in a new console. Automatic refresh pauses while you read a report. Use **F5** for a fresh result.
@@ -157,7 +171,7 @@ DB Hero stores open tabs and up to 30 recently closed tabs per source in `~/.con
 
 - Search large catalogs on the server and show more dependencies between objects.
 - Alter existing tables, create schemas and manage role membership and privileges.
-- Compare PostgreSQL plans side by side and draw relationships between tables.
+- Compare PostgreSQL plans side by side.
 - Design separate browsers for MongoDB collections and Redis keys.
 
 The [development plan](PLAN.md) tracks the remaining work in Russian.

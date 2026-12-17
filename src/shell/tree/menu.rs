@@ -6,6 +6,7 @@ use crate::{Document, Source};
 enum Action {
     Activate,
     CreateTable,
+    Diagram,
     Monitor,
     Toggle,
     New,
@@ -40,6 +41,27 @@ fn create_schema(node: Node, v: &Workspace) -> Option<&str> {
         _ => return None,
     };
     db::create::supports(dialect, target).then_some(target)
+}
+
+fn diagram_scope(node: Node, v: &Workspace) -> Option<db::diagram::Scope> {
+    use db::diagram::{Scope as DiagramScope, TableId};
+    match node {
+        Root | Database | Sibling(_) => Some(DiagramScope::Database),
+        Schema(i) => Some(DiagramScope::Schema(v.catalog.schemas.get(i)?.0.clone())),
+        Folder(i, _) if !v.tables.get(i)?.view => {
+            Some(DiagramScope::Schema(v.tables[i].schema.clone()))
+        }
+        Table(i) | Group(i, _) | Member(i, ..) if !v.tables.get(i)?.view => {
+            let t = &v.tables[i];
+            if let Group(_, g) | Member(_, g, ..) = node
+                && !matches!(t.groups.get(g)?.title, db::KEY | db::FK | db::REFS)
+            {
+                return None;
+            }
+            Some(DiagramScope::Table(TableId::new(&t.schema, &t.name)))
+        }
+        _ => None,
+    }
 }
 
 impl Shell {
@@ -121,6 +143,11 @@ impl Shell {
             use self::Action::*;
             if create_schema(node, v).is_some() {
                 menu = menu.item(item(crate::designer::messages::create(), CreateTable));
+            }
+            if !matches!(node, Table(_) | Group(..) | Member(..))
+                && diagram_scope(node, v).is_some()
+            {
+                menu = menu.item(item(tr::er_diagram(), Diagram));
             }
             match node {
                 Root => {
@@ -222,6 +249,9 @@ impl Shell {
                     menu = menu
                         .item(item(tr::open_data(), Data))
                         .item(item(tr::open_structure(), Structure));
+                    if diagram_scope(node, v).is_some() {
+                        menu = menu.item(item(tr::er_diagram(), Diagram));
+                    }
                     if !t.comment.is_empty() {
                         menu = menu.item(copy(tr::copy_table_comment(), t.comment.clone()));
                     }
@@ -302,6 +332,7 @@ impl Shell {
         if let Sibling(i) = node {
             let intent = match action {
                 New => Intent::Console,
+                Diagram => Intent::Diagram,
                 Toggle => Intent::Expand,
                 _ => Intent::Activate,
             };
@@ -310,6 +341,14 @@ impl Shell {
         match action {
             Toggle => self.toggle(s, node, w, cx),
             Activate => self.select(s, w, cx),
+            Diagram => {
+                if let Some(scope) = diagram_scope(node, self.sessions[s].view.read(cx)) {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.open_diagram(scope, w, cx));
+                }
+            }
             CreateTable => {
                 let view = self.sessions[s].view.read(cx);
                 if let Some(schema) = create_schema(node, view) {

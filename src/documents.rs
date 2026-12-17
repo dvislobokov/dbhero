@@ -22,6 +22,7 @@ pub struct Console {
 pub enum Content {
     Sql(Console),
     Monitor(Box<crate::monitor::Dashboard>),
+    Diagram(Box<crate::diagram::Diagram>),
     Table { index: usize, page: Page },
 }
 
@@ -256,6 +257,10 @@ impl Workspace {
             Content::Monitor(_) => {
                 w.focus(&self.docs[i].output.grid_focus);
                 self.resume_monitor(cx);
+            }
+            Content::Diagram(view) => {
+                w.focus(&view.focus);
+                self.resume_diagram(cx);
             }
         }
         cx.notify()
@@ -502,7 +507,9 @@ impl Workspace {
             }
             Command::Refresh => {
                 self.activate(i, w, cx);
-                if self.doc().is_monitor() {
+                if self.doc().diagram().is_some() {
+                    self.refresh_diagram(cx);
+                } else if self.doc().is_monitor() {
                     self.refresh_monitor(w, cx);
                 } else if let Some(index) = self.doc().table_index() {
                     if let Content::Table { page, .. } = &mut self.doc_mut().content {
@@ -568,7 +575,7 @@ impl Workspace {
             }
             return;
         }
-        if self.edit_key(e, w, cx) {
+        if self.diagram_shortcut(e, w, cx) || self.edit_key(e, w, cx) {
             w.prevent_default();
             cx.stop_propagation();
             return;
@@ -743,6 +750,8 @@ impl Workspace {
                 "time"
             } else if d.is_monitor() {
                 "activity"
+            } else if d.diagram().is_some() {
+                "diagram"
             } else if let Some(k) = d.table_index() {
                 if self.tables[k].view { "panel" } else { "grid" }
             } else {
