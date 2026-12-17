@@ -106,6 +106,23 @@ jobs:
           target/desktop/usr/bin/db-hero --version
           tar -C target/desktop -czf "$GITHUB_WORKSPACE/target/dbhero-linux-x86_64.tar.gz" usr
 
+      - name: Exercise the packaged Linux UI on a virtual display
+        if: runner.os == 'Linux' && inputs.test_drivers
+        timeout-minutes: 4
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth xdotool mesa-vulkan-drivers fonts-dejavu-core imagemagick
+          bash dev/smoke-linux.sh
+
+      - name: Upload the Linux UI screenshot
+        if: always() && runner.os == 'Linux' && inputs.test_drivers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-ui
+          path: target/linux-diagram.png
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Build and verify the unsigned macOS disk image
         if: runner.os == 'macOS'
         run: |

@@ -69,6 +69,15 @@ pub struct SavedDiagram {
     positions: Vec<(TableId, Pt)>,
     expanded: Vec<TableId>,
 }
+impl SavedDiagram {
+    pub fn title(&self) -> String {
+        match &self.scope {
+            Scope::Database => tr::er_diagram().to_string(),
+            Scope::Schema(s) => format!("ER · {s}"),
+            Scope::Table(t) => format!("ER · {}.{}", t.schema, t.name),
+        }
+    }
+}
 
 pub struct Diagram {
     state: SavedDiagram,
@@ -96,6 +105,12 @@ impl Diagram {
         &self.state.scope
     }
 
+    pub fn localize(&self, w: &mut Window, cx: &mut App) -> String {
+        self.search
+            .update(cx, |field, cx| field.set_placeholder(tr::er_find(), w, cx));
+        self.state.title()
+    }
+
     fn set_scene(&mut self, scene: Scene, cx: &App) {
         let initial = self.scene.is_none();
         let selected = self.selected.and_then(|hit| {
@@ -118,9 +133,15 @@ impl Diagram {
                 None
             }
         });
-        self.selected = preferred
-            .and_then(|id| scene.graph.nodes.iter().position(|t| t.id == *id))
-            .map(Hit::Table);
+        if !self
+            .scene
+            .as_ref()
+            .is_some_and(|rc| Arc::ptr_eq(&rc.borrow().graph, &scene.graph))
+        {
+            self.selected = preferred
+                .and_then(|id| scene.graph.nodes.iter().position(|t| t.id == *id))
+                .map(Hit::Table);
+        }
         self.scene = Some(Rc::new(RefCell::new(scene)));
         self.hover = None;
         self.drag = None;
@@ -214,11 +235,7 @@ impl Document {
             .retain(|(_, (x, y))| x.abs() < 1_000_000. && y.abs() < 1_000_000.);
         state.positions.truncate(model::MAX_TABLES);
         state.expanded.truncate(model::MAX_TABLES);
-        let name = match &state.scope {
-            Scope::Database => tr::er_diagram().to_string(),
-            Scope::Schema(s) => format!("ER · {s}"),
-            Scope::Table(t) => format!("ER · {}.{}", t.schema, t.name),
-        };
+        let name = state.title();
         let search = input(tr::er_find(), "", w, cx);
         cx.subscribe_in(&search, w, move |s, input, event: &InputEvent, w, cx| {
             if s.doc().id != id {

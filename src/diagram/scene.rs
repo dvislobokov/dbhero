@@ -126,6 +126,35 @@ impl Camera {
         self.center = r.center();
         self.zoom = self.zoom.max(0.9);
     }
+    // Keep a visible link still. When stepping to a different part of a large
+    // graph, frame the two endpoint columns and the path between them.
+    pub fn reveal_link(&mut self, scene: &Scene, index: usize) {
+        let join = scene.joins[index];
+        let a = scene.nodes[join.from];
+        let b = scene.nodes[join.to];
+        let mut r = Rect {
+            x: a.x,
+            y: a.y + join.from_y - ROW,
+            w: a.w,
+            h: 2. * ROW,
+        };
+        r.include((b.x, b.y + join.to_y - ROW));
+        r.include((b.x + b.w, b.y + join.to_y + ROW));
+        for &pt in &scene.wires[index] {
+            r.include(pt);
+        }
+        let viewport = self.area();
+        if self.zoom >= 0.5
+            && viewport.contains((r.x, r.y))
+            && viewport.contains((r.x + r.w, r.y + r.h))
+        {
+            return;
+        }
+        self.auto_fit = false;
+        self.center = r.center();
+        let ideal = ((self.size.0 - 42.) / r.w).min((self.size.1 - 50.) / r.h);
+        self.zoom = ideal.clamp(0.08, self.zoom.max(0.95));
+    }
     pub fn screen(&self, (x, y): Pt) -> Pt {
         (
             self.origin.0 + self.size.0 / 2. + (x - self.center.0) * self.zoom,

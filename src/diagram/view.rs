@@ -51,7 +51,8 @@ impl Workspace {
         let scene = rc.borrow();
         if let Some(message) = &self.catalog.refresh_error {
             page = page.child(
-                detail(message.clone(), p)
+                div()
+                    .child(message.clone())
                     .flex_none()
                     .px_3()
                     .py_1()

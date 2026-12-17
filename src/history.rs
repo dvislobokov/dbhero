@@ -236,7 +236,7 @@ impl Tab {
             }
             Saved::Table { .. } => self.name.clone(),
             Saved::Monitor => tr::statistics().into(),
-            Saved::Diagram(_) => self.name.clone(),
+            Saved::Diagram(saved) => saved.title(),
         }
     }
 }

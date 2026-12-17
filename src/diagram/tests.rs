@@ -148,6 +148,21 @@ fn zoom_at_pointer_preserves_anchor_across_resize_and_fit() {
 }
 
 #[test]
+fn navigation_brings_both_columns_back_into_the_viewport() {
+    let scene = Scene::new(fixture(), &SavedDiagram::default());
+    let mut cam = Camera::default();
+    cam.resize((150., 90.), (680., 520.), scene.world);
+    cam.auto_fit = false;
+    cam.zoom = 2.;
+    cam.center = (-900., -300.);
+    cam.reveal_link(&scene, 0);
+    assert!(scene.wires[0].iter().all(|&pt| cam.area().contains(pt)));
+    let pos = cam.center;
+    cam.reveal_link(&scene, 0);
+    assert_eq!(cam.center, pos);
+}
+
+#[test]
 fn joins_use_the_active_dialect_and_every_on_column() {
     let g = fixture();
     let edge = &g.edges[0];

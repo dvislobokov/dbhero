@@ -118,6 +118,9 @@ impl Workspace {
                 if let Some(scene) = &d.scene
                     && idx < scene.borrow().graph.edges.len()
                 {
+                    let mut cam = d.camera.get();
+                    cam.reveal_link(&scene.borrow(), idx);
+                    d.camera.set(cam);
                     d.selected = Some(Hit::Edge(idx));
                     d.hover = None;
                 }

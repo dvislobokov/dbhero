@@ -362,7 +362,12 @@ impl Shell {
                     v.validate_later(v.doc().id, cx);
                 }
                 if translate {
-                    for doc in &v.docs {
+                    for doc in &mut v.docs {
+                        if let Some(diagram) = doc.diagram() {
+                            doc.name = diagram.localize(w, cx);
+                        } else if doc.is_monitor() {
+                            doc.name = tr::statistics().into();
+                        }
                         doc.output.filter.update(cx, |field, cx| {
                             field.set_placeholder(tr::loaded_rows_only(), w, cx)
                         });
