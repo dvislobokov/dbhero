@@ -770,7 +770,7 @@ impl Render for Manager {
                             ),
                         )
                     })
-                    .child(tip(tr::file_read_only()))
+                    .child(tip(tr::sqlite_file_hint()))
             }
             _ => match f.tab {
                 Tab::General => {
@@ -784,7 +784,7 @@ impl Render for Manager {
                         .child(tip(if f.driver == 2 {
                             tr::credentials_hint()
                         } else {
-                            tr::readonly_login()
+                            tr::server_access_hint()
                         }))
                 }
                 Tab::Tls => {

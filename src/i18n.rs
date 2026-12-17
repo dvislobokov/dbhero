@@ -297,10 +297,10 @@ messages! {
     general => "General", "Основные";
     advanced => "Advanced", "Дополнительно";
     demo_sqlite => "In-memory SQLite · shop_demo", "SQLite в памяти · shop_demo";
-    demo_description => "Explore customers, orders, indexes, relationships, a view and a trigger. The demo is read-only.", "Таблицы клиентов и заказов, индексы, связи, представление и триггер. Данные доступны только для чтения.";
+    demo_description => "Try queries, edit rows or create tables. Changes disappear when you disconnect.", "Выполняйте запросы, редактируйте строки и создавайте таблицы. При отключении изменения исчезнут.";
     name => "Name", "Название";
     file => "File", "Файл";
-    file_read_only => "Open an existing file or create one. Right-click main in Objects to create a table.", "Откройте файл или создайте новый. Для создания таблицы нажмите правой кнопкой на main в дереве объектов.";
+    sqlite_file_hint => "Open an existing file or create one. Right-click main in Objects to create a table.", "Откройте файл или создайте новый. Для создания таблицы нажмите правой кнопкой на main в дереве объектов.";
     sqlite_read_only => "The SQLite file is read-only.", "Файл SQLite доступен только для чтения.";
     ddl_step(n) => "DDL statement {n}", "Оператор DDL №{n}";
     sqlite_new_file => "Create database file…", "Создать файл базы…";
@@ -432,7 +432,7 @@ messages! {
     db_events => "Events", "События";
     synonyms => "Synonyms", "Синонимы";
 
-    readonly_login => "Use an account with SELECT permissions only. Saved credentials go to the system keychain.", "Используйте учётную запись с доступом только на чтение. Логин и пароль сохраняются в системном хранилище.";
+    server_access_hint => "Editing rows and creating tables require write privileges. Saved credentials go to the system keychain.", "Для правки строк и создания таблиц нужны соответствующие права. Логин и пароль сохраняются в системном хранилище.";
     tls_no_verify => "TLS is required. The server certificate is not verified. Use only on a trusted network or through a tunnel.", "TLS обязателен. Сертификат сервера не проверяется. Используйте только в доверенной сети или через туннель.";
     statement_timeout_hint => "Use 0 for no query timeout.", "Ноль отключает ограничение времени запроса.";
 
