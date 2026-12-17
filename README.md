@@ -16,7 +16,13 @@ cd dbhero
 cargo run --locked
 ```
 
-Windows is the main development platform. The repository also includes a [packaging script for macOS and Linux](dev/package-desktop.sh). Those builds still need testing.
+On Ubuntu 24.04, install the packages listed in the [build workflow](.github/workflows/build.yml) before running Cargo. The [desktop packaging script](dev/package-desktop.sh) also supports macOS.
+
+## Download a build
+
+Open a successful [Build run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml) and scroll to **Artifacts**. Windows users can unzip `dbhero-windows-x86_64` and run `db-hero.exe`. The Linux download contains a tarball. Extract it and run `./usr/bin/db-hero` from the extracted directory. The archive also includes the desktop entry and icon.
+
+Pushes to `main` and pull requests run the tests and compile both platforms. Builds are available for 14 days. You can also start a build from **Run workflow**.
 
 ## Settings
 
