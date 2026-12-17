@@ -1,0 +1,391 @@
+use crate::db::pg::Mode;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "driver", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Settings {
+    Sqlite {
+        file: PathBuf,
+    },
+    Postgres {
+        host: String,
+        port: u16,
+        database: String,
+        ssl_mode: Mode,
+        ca: Option<PathBuf>,
+        client: Client,
+        sni: bool,
+        hostaddr: Option<std::net::IpAddr>,
+        application: String,
+        connect_timeout: u32,
+        statement_timeout: u32,
+        keepalive: u32,
+        channel_binding: Binding,
+    },
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Client {
+    None,
+    Pem { cert: PathBuf, key: PathBuf },
+    Pfx { file: PathBuf },
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Binding {
+    Disable,
+    Prefer,
+    Require,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub id: Uuid,
+    pub name: String,
+    pub settings: Settings,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Secrets {
+    pub user: String,
+    pub password: String,
+    pub key_password: String,
+}
+impl Drop for Secrets {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.user.zeroize();
+        self.password.zeroize();
+        self.key_password.zeroize();
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Credential {
+    fingerprint: [u8; 32],
+    secrets: Secrets,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    databases: Vec<Profile>,
+}
+
+pub fn path() -> Result<PathBuf> {
+    Ok(std::env::home_dir()
+        .context("Не найден домашний каталог")?
+        .join(".config")
+        .join("dbhero")
+        .join("databases.json"))
+}
+fn load(path: &Path) -> Result<Config> {
+    match fs::read(path) {
+        Ok(data) => serde_json::from_slice(&data).context("Проверьте формат databases.json"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(e).context("Ошибка чтения databases.json"),
+    }
+}
+pub fn list() -> Result<Vec<Profile>> {
+    Ok(load(&path()?)?.databases)
+}
+
+fn update(path: &Path, change: impl FnOnce(&mut Vec<Profile>) -> Result<()>) -> Result<()> {
+    let dir = path.parent().context("Ошибка пути конфигурации")?;
+    fs::create_dir_all(dir)?;
+    let guard = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join("databases.lock"))?;
+    guard.lock()?;
+    let mut config = load(path)?;
+    change(&mut config.databases)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(file.as_file_mut(), &config)?;
+    file.as_file_mut().sync_all()?;
+    file.persist(path)
+        .context("Не удалось обновить databases.json")?;
+    Ok(())
+}
+
+fn entry(id: Uuid) -> Result<keyring::Entry> {
+    keyring::Entry::new("DB Hero", &id.to_string())
+        .map_err(|_| anyhow::anyhow!("Системное хранилище недоступно"))
+}
+impl Profile {
+    pub fn new(name: String, settings: Settings) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            settings,
+        }
+    }
+    pub fn postgres(&self) -> bool {
+        matches!(self.settings, Settings::Postgres { .. })
+    }
+    fn fingerprint(&self) -> Result<[u8; 32]> {
+        Ok(Sha256::digest(serde_json::to_vec(&self.settings)?).into())
+    }
+    pub fn read_secrets(&self) -> Result<Secrets> {
+        if !self.postgres() {
+            return Ok(Secrets::default());
+        }
+        let data = Zeroizing::new(entry(self.id)?.get_secret().map_err(|_| {
+            anyhow::anyhow!(
+                "Не удалось получить данные входа. Разблокируйте хранилище или введите их заново."
+            )
+        })?);
+        let cred: Credential = serde_json::from_slice(&data)
+            .map_err(|_| anyhow::anyhow!("Невозможно прочитать данные входа"))?;
+        // Never send stored credentials to an endpoint changed outside DB Hero.
+        ensure!(
+            cred.fingerprint == self.fingerprint()?,
+            "Настройки изменились вне DB Hero. Введите данные входа заново."
+        );
+        Ok(cred.secrets)
+    }
+
+    pub fn save(&self, secrets: Secrets, previous: Option<Uuid>) -> Result<()> {
+        self.save_at(&path()?, secrets, previous)
+    }
+    fn save_at(&self, path: &Path, secrets: Secrets, previous: Option<Uuid>) -> Result<()> {
+        // Stage under a fresh key. The previous credentials stay usable until the file commits.
+        let mut old = None;
+        let mut staged = false;
+        let result = update(path, |items| {
+            ensure!(
+                !items.iter().any(|item| item.id == self.id),
+                "Идентификатор профиля уже занят"
+            );
+            if let Some(id) = previous {
+                let item = items
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .context("Профиль уже изменён. Откройте настройки заново.")?;
+                old = Some(std::mem::replace(item, self.clone()));
+            } else {
+                items.push(self.clone());
+            }
+            if self.postgres() {
+                let data = Zeroizing::new(serde_json::to_vec(&Credential {
+                    fingerprint: self.fingerprint()?,
+                    secrets,
+                })?);
+                entry(self.id)?.set_secret(&data).map_err(|_|anyhow::anyhow!(
+                    "Не удалось сохранить данные входа. Разблокируйте системное хранилище или выберите «Только сеанс»."
+                ))?;
+                staged = true;
+            }
+            Ok(())
+        });
+        if result.is_err() && staged {
+            let _ = self.remove_secret();
+        }
+        result?;
+        if let Some(old) = old
+            && old.remove_secret().is_err()
+        {
+            tracing::warn!("Не удалось удалить прежнюю запись системного хранилища");
+        }
+        Ok(())
+    }
+    fn remove_secret(&self) -> Result<()> {
+        if self.postgres() {
+            match entry(self.id)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => (),
+                Err(_) => anyhow::bail!("Не удалось удалить данные входа из системного хранилища"),
+            }
+        }
+        Ok(())
+    }
+    pub fn delete(&self) -> Result<()> {
+        update(&path()?, |items| {
+            let index = items
+                .iter()
+                .position(|p| p.id == self.id)
+                .context("Профиль уже удалён")?;
+            items.remove(index).remove_secret()
+        })
+    }
+}
+
+impl Profile {
+    pub fn prepare(&self, secrets: &Secrets) -> Result<crate::db::Source> {
+        use crate::db::{
+            Source,
+            pg::{Identity, Options},
+        };
+        use postgres::config::ChannelBinding;
+        match &self.settings {
+            Settings::Sqlite { file } => Ok(Source::File(file.clone())),
+            Settings::Postgres {
+                host,
+                port,
+                database,
+                ssl_mode,
+                ca,
+                client,
+                sni,
+                hostaddr,
+                application,
+                connect_timeout,
+                statement_timeout,
+                keepalive,
+                channel_binding,
+            } => {
+                let password = Zeroizing::new(secrets.key_password.clone());
+                let identity = match client {
+                    Client::None => Identity::None,
+                    Client::Pem { cert, key } => Identity::Pem {
+                        cert: cert.clone(),
+                        key: key.clone(),
+                        password,
+                    },
+                    Client::Pfx { file } => Identity::Pfx {
+                        file: file.clone(),
+                        password,
+                    },
+                };
+                Options {
+                    host: host.clone(),
+                    port: *port,
+                    db: database.clone(),
+                    user: secrets.user.clone(),
+                    password: secrets.password.clone(),
+                    mode: *ssl_mode,
+                    ca: ca.clone(),
+                    identity,
+                    sni: *sni,
+                    hostaddr: *hostaddr,
+                    app_name: application.clone(),
+                    connect_timeout: *connect_timeout,
+                    statement_timeout: *statement_timeout,
+                    keepalive: *keepalive,
+                    binding: match channel_binding {
+                        Binding::Disable => ChannelBinding::Disable,
+                        Binding::Prefer => ChannelBinding::Prefer,
+                        Binding::Require => ChannelBinding::Require,
+                    },
+                }
+                .prepare()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn lab() -> Profile {
+        Profile::new(
+            "Стенд DB Hero".into(),
+            Settings::Postgres {
+                host: std::env::var("DB_HERO_PG_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
+                port: 25432,
+                database: "shop".into(),
+                ssl_mode: Mode::Disable,
+                ca: None,
+                client: Client::None,
+                sni: true,
+                hostaddr: None,
+                application: "DB Hero".into(),
+                connect_timeout: 5,
+                statement_timeout: 10000,
+                keepalive: 300,
+                channel_binding: Binding::Prefer,
+            },
+        )
+    }
+
+    #[test]
+    fn sqlite_profiles_roundtrip_and_bad_config_is_preserved() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("databases.json");
+        let p = Profile::new(
+            "data".into(),
+            Settings::Sqlite {
+                file: "shop.sqlite".into(),
+            },
+        );
+        p.save_at(&path, Secrets::default(), None)?;
+        assert_eq!(load(&path)?.databases[0].id, p.id);
+        fs::write(&path, "{bad")?;
+        assert!(p.save_at(&path, Secrets::default(), None).is_err());
+        assert_eq!(fs::read_to_string(path)?, "{bad");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Uses a disposable entry in the native credential store"]
+    fn native_credentials() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("databases.json");
+        let p = lab();
+        let data = || Secrets {
+            user: "test-private-user".into(),
+            password: "Секрет☀".into(),
+            key_password: "private-key-pass".into(),
+        };
+        p.save_at(&path, data(), None)?;
+        let check = (|| -> Result<()> {
+            let json = fs::read_to_string(&path)?;
+            for text in [
+                "test-private-user",
+                "Секрет☀",
+                "private-key-pass",
+                "password",
+                "user",
+            ] {
+                ensure!(!json.contains(text), "Found a secret in the configuration");
+            }
+            let mut item = load(&path)?.databases.remove(0);
+            let restored = item.read_secrets()?;
+            ensure!(
+                restored.user == data().user
+                    && restored.password == data().password
+                    && restored.key_password == data().key_password
+            );
+            if let Settings::Postgres { host, .. } = &mut item.settings {
+                *host = "invalid.test".to_owned();
+            }
+            ensure!(item.read_secrets().is_err());
+            Ok(())
+        })();
+        p.remove_secret()?;
+        ensure!(matches!(
+            entry(p.id)?.get_secret(),
+            Err(keyring::Error::NoEntry)
+        ));
+        check
+    }
+
+    #[test]
+    #[ignore = "Provision the local test profile with credentials from the environment"]
+    fn provision_lab() -> Result<()> {
+        let p = lab();
+        ensure!(
+            !list()?.iter().any(|item| item.name == p.name),
+            "Профиль уже существует"
+        );
+        let secrets = Secrets {
+            user: std::env::var("DB_HERO_PG_USER")?,
+            password: std::env::var("DB_HERO_PG_PASSWORD")?,
+            key_password: String::new(),
+        };
+        crate::db::pg::check(&p.prepare(&secrets)?)?;
+        p.save(secrets, None)?;
+        crate::db::pg::check(&p.prepare(&p.read_secrets()?)?)?;
+        Ok(())
+    }
+}

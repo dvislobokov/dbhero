@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DB Hero
+Comment=SQL editor and database client
+Comment[ru]=Редактор SQL и клиент баз данных
+Exec=db-hero
+Icon=db-hero
+Terminal=false
+StartupWMClass=db-hero
+Categories=Development;Database;

@@ -1,0 +1,50 @@
+[package]
+name = "db-hero"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
+csv = "1.4"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+rust_xlsxwriter = { version = "0.106", features = ["constant_memory"] }
+tempfile = "3"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+gpui = "0.2.2"
+gpui-component = { path = "vendor/gpui-component" }
+gpui-component-assets = "0.5"
+lsp-types = "0.97"
+tree-sitter-sequel = "0.3.8"
+tree-sitter-javascript = "0.23.1"
+postgres = { version = "0.19", features = ["with-serde_json-1"] }
+tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+p12-keystore = "0.4"
+pkcs8 = { version = "0.11", features = ["encryption", "pem"] }
+zeroize = "1"
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["async-secret-service", "crypto-rust", "async-io"] }
+
+[profile.dev.package."*"]
+debug = 0
+
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+zip = { version = "9.9", default-features = false }

@@ -1,0 +1,83 @@
+name: db-hero-lab
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: hero_admin
+      POSTGRES_PASSWORD: ${PG_ADMIN:?}
+      READER_PASSWORD: ${DBHERO_PASSWORD:?}
+    ports: ["${LAB_BIND:-127.0.0.1}:25432:5432"]
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ./seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro,Z
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shop
+      MYSQL_USER: dbhero
+      MYSQL_PASSWORD: ${DBHERO_PASSWORD:?}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT:?}
+    ports: ["${LAB_BIND:-127.0.0.1}:23306:3306"]
+    volumes: [mysql:/var/lib/mysql]
+  maria:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: shop
+      MARIADB_USER: dbhero
+      MARIADB_PASSWORD: ${DBHERO_PASSWORD:?}
+      MARIADB_ROOT_PASSWORD: ${MARIA_ROOT:?}
+    ports: ["${LAB_BIND:-127.0.0.1}:23307:3306"]
+    volumes: [maria:/var/lib/mysql]
+  mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: hero_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ADMIN:?}
+      DBHERO_PASSWORD: ${DBHERO_PASSWORD:?}
+    ports: ["${LAB_BIND:-127.0.0.1}:27027:27017"]
+    volumes:
+      - mongo:/data/db
+      - ./mongo.js:/docker-entrypoint-initdb.d/mongo.js:ro,Z
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${DBHERO_PASSWORD:?}
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        printf 'user default off\nuser dbhero on >%s ~* &* +@all -@admin -@dangerous\n' "$$REDIS_PASSWORD" > /tmp/redis.acl
+        exec redis-server --aclfile /tmp/redis.acl
+    ports: ["${LAB_BIND:-127.0.0.1}:26379:6379"]
+    volumes: [redis:/data]
+  ignite:
+    image: apacheignite/ignite:2.18.0
+    environment:
+      CONFIG_URI: /opt/ignite/dbhero.xml
+      JVM_OPTS: "-Xms256m -Xmx768m -XX:MaxDirectMemorySize=512m"
+    ports: ["${LAB_BIND:-127.0.0.1}:20800:10800"]
+    networks: [ignite]
+    volumes:
+      - ignite:/opt/ignite/apache-ignite/work
+      - ./ignite.xml:/opt/ignite/dbhero.xml:ro,Z
+  mssql:
+    profiles: [sqlserver]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: ${ACCEPT_EULA:-N}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_PASSWORD:?}
+    ports: ["127.0.0.1:21433:1433"]
+    volumes: [mssql:/var/opt/mssql]
+networks:
+  ignite:
+volumes:
+  ignite:
+  pg:
+  mysql:
+  maria:
+  mongo:
+  redis:
+  mssql:

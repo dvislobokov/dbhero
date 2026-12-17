@@ -1,0 +1,410 @@
+use super::*;
+use anyhow::{Context as _, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Serialize, Deserialize)]
+struct Layout {
+    database: String,
+    postgres: bool,
+    active: usize,
+    tabs: Vec<SavedTab>,
+}
+#[derive(Serialize, Deserialize)]
+struct SavedTab {
+    pinned: bool,
+    document: SavedContent,
+}
+#[derive(Serialize, Deserialize)]
+enum SavedContent {
+    Sql {
+        #[serde(default)]
+        dialect: Option<editor::Dialect>,
+        name: String,
+        text: String,
+    },
+    Table {
+        schema: String,
+        name: String,
+        page: Page,
+    },
+}
+
+fn read_sql(path: &Path) -> Result<String> {
+    ensure!(
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sql")),
+        "Выберите файл .sql"
+    );
+    let sql = fs::read_to_string(path).context("Не удалось прочитать SQL в UTF-8")?;
+    Ok(sql
+        .strip_prefix('\u{feff}')
+        .map(str::to_owned)
+        .unwrap_or(sql))
+}
+
+fn write_file(
+    mut path: PathBuf,
+    ext: &str,
+    bytes: &[u8],
+    original: Option<&str>,
+) -> Result<PathBuf> {
+    let added = path.extension().is_none();
+    if added {
+        path.set_extension(ext);
+    }
+    ensure!(
+        path.extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case(ext)),
+        "Требуется расширение .{ext}"
+    );
+    if let Some(text) = original {
+        ensure!(
+            read_sql(&path)? == text,
+            "Файл изменён вне DB Hero. Используйте «Сохранить SQL как…»."
+        );
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Укажите папку")?)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file_mut().sync_all()?;
+    if added {
+        tmp.persist_noclobber(&path)?;
+    } else {
+        tmp.persist(&path)?;
+    }
+    Ok(path)
+}
+
+fn report(error: anyhow::Error, w: &mut Window, cx: &mut App) {
+    let _reply = w.prompt(
+        PromptLevel::Warning,
+        "Не удалось обработать файл",
+        Some(&format!("{error:#}")),
+        &["Закрыть"],
+        cx,
+    );
+}
+
+impl Workspace {
+    pub fn save_sql(
+        &mut self,
+        id: usize,
+        save_as: bool,
+        close: Option<documents::CloseRequest>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.docs.iter().find(|d| d.id == id) else {
+            return;
+        };
+        let Content::Sql(c) = &doc.content else {
+            return;
+        };
+        let text = c.editor.read(cx).value().to_string();
+        let existing = c.path.clone().filter(|_| !save_as);
+        let original = existing.as_ref().map(|_| c.saved.clone());
+        let mut name = doc
+            .name
+            .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        if !name.to_lowercase().ends_with(".sql") {
+            name.push_str(".sql");
+        }
+        let picker = existing
+            .is_none()
+            .then(|| cx.prompt_for_new_path(Path::new(""), Some(&name)));
+        cx.spawn_in(w, async move |this, cx| {
+            let path = match picker {
+                None => existing,
+                Some(dialog) => match dialog.await {
+                    Ok(Ok(path)) => path,
+                    Ok(Err(e)) => {
+                        let _ = cx.update(|w, cx| report(e, w, cx));
+                        return;
+                    }
+                    Err(_) => return,
+                },
+            };
+            let Some(path) = path else { return };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = write_file(path, "sql", text.as_bytes(), original.as_deref());
+                    result.map(|path| (path, text))
+                })
+                .await;
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |s, cx| {
+                    match result {
+                        Err(e) => report(e, w, cx),
+                        Ok((path, text)) => {
+                            let Some(doc) = s.docs.iter_mut().find(|d| d.id == id) else {
+                                return;
+                            };
+                            if let Content::Sql(c) = &mut doc.content {
+                                if c.path.as_ref() != Some(&path) {
+                                    doc.name = path
+                                        .file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .to_string();
+                                }
+                                c.path = Some(path);
+                                c.saved = text;
+                                c.dirty = c.editor.read(cx).value().as_ref() != c.saved.as_str();
+                                if let Some(request) = close
+                                    && !c.dirty
+                                {
+                                    s.continue_close(request, w, cx);
+                                }
+                                s.save_tabs_later(cx);
+                            }
+                        }
+                    }
+                    cx.notify()
+                })
+            });
+        })
+        .detach()
+    }
+
+    pub fn open_files(&mut self, layout: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            directories: false,
+            files: true,
+            multiple: !layout,
+            prompt: Some(
+                if layout {
+                    "Открыть набор вкладок"
+                } else {
+                    "Открыть SQL"
+                }
+                .into(),
+            ),
+        });
+        cx.spawn_in(w,async move|this,cx|{
+            let paths=match dialog.await{
+                Ok(Ok(Some(paths)))=>paths,
+                Ok(Err(e))=>{let _=cx.update(|w,cx|report(e,w,cx));return},
+                _=>return,
+            };
+            for path in paths{
+                let result=cx.background_executor().spawn(async move{
+                    if layout {
+                        let data:Layout=serde_json::from_slice(&fs::read(path)?)?;
+                        Ok::<_,anyhow::Error>(Opened::Layout(data))
+                    } else {
+                        let text=read_sql(&path)?;
+                        Ok(Opened::Sql(path,text))
+                    }
+                }).await;
+                let _=cx.update(|w,cx|this.update(cx,|s,cx|{
+                    match result{
+                        Err(e)=>report(e,w,cx),
+                        Ok(Opened::Layout(data))=>s.restore(data,w,cx),
+                        Ok(Opened::Sql(path,text))=>{
+                            if let Some(i)=s.docs.iter().position(|d|matches!(&d.content,Content::Sql(c) if c.path.as_ref()==Some(&path))){
+                                s.activate(i,w,cx);
+                                return;
+                            }
+                            let name=path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                            let mut doc=Document::console(s.allocate_id(),name,text,w,cx);
+                            if let Some(c)=doc.sql_mut(){c.path=Some(path);}
+                            s.add_doc(doc,w,cx)
+                        }
+                    }
+                }));
+            }
+        }).detach();
+    }
+
+    pub fn save_layout(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let answer=w.prompt(PromptLevel::Info,"Сохранить вкладки этого подключения?",
+            Some("В файл .dbhero попадут названия объектов и открытый текст SQL, включая возможные секреты в запросах. Результаты и параметры входа не сохраняются."),
+            &["Выбрать файл","Отмена"],cx);
+        let layout = Layout {
+            database: self.source.label(),
+            postgres: self.source.pg(),
+            active: self.active,
+            tabs: self
+                .docs
+                .iter()
+                .map(|d| SavedTab {
+                    pinned: d.pinned,
+                    document: match &d.content {
+                        Content::Sql(c) => SavedContent::Sql {
+                            dialect: c.dialect,
+                            name: d.name.clone(),
+                            text: c.editor.read(cx).value().to_string(),
+                        },
+                        Content::Table { index, page } => {
+                            let table = &self.tables[*index];
+                            SavedContent::Table {
+                                schema: table.schema.clone(),
+                                name: table.name.clone(),
+                                page: *page,
+                            }
+                        }
+                    },
+                })
+                .collect(),
+        };
+        cx.spawn_in(w, async move |_, cx| {
+            if !matches!(answer.await, Ok(0)) {
+                return;
+            }
+            let Ok(picker) =
+                cx.update(|_, cx| cx.prompt_for_new_path(Path::new(""), Some("workspace.dbhero")))
+            else {
+                return;
+            };
+            let Ok(Ok(Some(path))) = picker.await else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    write_file(path, "dbhero", &serde_json::to_vec_pretty(&layout)?, None)
+                })
+                .await;
+            if let Err(e) = result {
+                let _ = cx.update(|w, cx| report(e, w, cx));
+            }
+        })
+        .detach()
+    }
+
+    fn restore(&mut self, layout: Layout, w: &mut Window, cx: &mut Context<Self>) {
+        if layout.database != self.source.label() || layout.postgres != self.source.pg() {
+            report(
+                anyhow::anyhow!("Набор сохранён для другой базы данных"),
+                w,
+                cx,
+            );
+            return;
+        }
+        let mut selected = None;
+        let mut missing = 0;
+        for (i, saved) in layout.tabs.into_iter().enumerate() {
+            let mut doc = match saved.document {
+                SavedContent::Sql {
+                    name,
+                    text,
+                    dialect,
+                } => {
+                    let mut doc = Document::console(self.allocate_id(), name, text, w, cx);
+                    if let Some(c) = doc.sql_mut() {
+                        c.set_dialect(dialect, cx);
+                    }
+                    doc
+                }
+                SavedContent::Table { schema, name, page } => {
+                    let Some(idx) = self
+                        .tables
+                        .iter()
+                        .position(|t| t.schema == schema && t.name == name)
+                    else {
+                        missing += 1;
+                        continue;
+                    };
+                    if let Some(old) = self.docs.iter().find(|d| d.table_index() == Some(idx)) {
+                        if i == layout.active {
+                            selected = Some(old.id);
+                        }
+                        continue;
+                    }
+                    let id = self.allocate_id();
+                    Document::table(id, idx, &self.tables[idx], page, w, cx)
+                }
+            };
+            doc.pinned = saved.pinned;
+            if i == layout.active {
+                selected = Some(doc.id);
+            }
+            self.docs.push(doc);
+        }
+        let active = selected.unwrap_or(self.doc().id);
+        self.docs.sort_by_key(|d| !d.pinned);
+        if let Some(i) = self.docs.iter().position(|d| d.id == active) {
+            self.activate(i, w, cx);
+        }
+        if missing > 0 {
+            let _reply = w.prompt(
+                PromptLevel::Info,
+                "Набор открыт частично",
+                Some(&format!("Не найдено объектов: {missing}")),
+                &["Закрыть"],
+                cx,
+            );
+        }
+    }
+}
+
+enum Opened {
+    Sql(PathBuf, String),
+    Layout(Layout),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layout, Page, SavedContent, SavedTab, read_sql, write_file};
+    use std::fs;
+
+    #[test]
+    fn sql_utf8_save_and_external_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_file(
+            dir.path().join("отчёт"),
+            "sql",
+            "SELECT 'Тула';".as_bytes(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(path.extension().unwrap(), "sql");
+        let text = read_sql(&path).unwrap();
+        assert_eq!(text, "SELECT 'Тула';");
+        write_file(path.clone(), "sql", b"SELECT 2;", Some(&text)).unwrap();
+        assert!(write_file(path.clone(), "sql", b"SELECT 3;", Some(&text)).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "SELECT 2;");
+    }
+
+    #[test]
+    fn layout_roundtrip_preserves_schema_and_sql() {
+        let layout = Layout {
+            active: 1,
+            postgres: true,
+            database: "shop".into(),
+            tabs: vec![
+                SavedTab {
+                    pinned: true,
+                    document: SavedContent::Table {
+                        schema: "archive".into(),
+                        name: "orders".into(),
+                        page: Page::Structure,
+                    },
+                },
+                SavedTab {
+                    pinned: false,
+                    document: SavedContent::Sql {
+                        dialect: Some(crate::editor::Dialect::Ms),
+                        name: "Март".into(),
+                        text: "SELECT 42;".into(),
+                    },
+                },
+            ],
+        };
+        let json = serde_json::to_string(&layout).unwrap();
+        let restored: Layout = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.active, 1);
+        assert!(restored.tabs[0].pinned);
+        assert!(
+            matches!(&restored.tabs[0].document,SavedContent::Table{schema,name,page:Page::Structure} if schema=="archive" && name=="orders")
+        );
+        assert!(
+            matches!(&restored.tabs[1].document,SavedContent::Sql{name,text,dialect:Some(crate::editor::Dialect::Ms)} if name=="Март" && text=="SELECT 42;")
+        );
+    }
+}
