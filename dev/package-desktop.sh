@@ -9,7 +9,13 @@ case "$(uname -s)" in
     install -m755 target/release/db-hero "$dir/MacOS/db-hero"
     install -m644 assets/app/Info.plist "$dir/Info.plist"
     install -m644 assets/app/db-hero.icns "$dir/Resources/db-hero.icns"
-    codesign --force --sign - "target/desktop/DB Hero.app"
+    version=$(target/release/db-hero --version)
+    plutil -replace CFBundleShortVersionString -string "${version#DB Hero }" "$dir/Info.plist"
+    plutil -lint "$dir/Info.plist"
+    ln -sfn /Applications target/desktop/Applications
+    hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "DB Hero" \
+      -srcfolder target/desktop target/dbhero-macos-arm64.dmg
+    hdiutil verify target/dbhero-macos-arm64.dmg
     ;;
   Linux)
     dir=target/desktop/usr
