@@ -1,10 +1,10 @@
 # DB Hero
 
-DB Hero is a read-only desktop client for PostgreSQL and SQLite, written in Rust with [GPUI](https://www.gpui.rs/). Open a few databases in one window, write SQL in separate consoles, and switch between a result grid and the PostgreSQL plan that produced it.
+DB Hero is a desktop SQL client for PostgreSQL, SQLite, MySQL, MariaDB and Microsoft SQL Server, built with Rust and [GPUI](https://www.gpui.rs/). Open several databases in one window. Each console stays attached to its database and keeps its SQL and results when you switch connections.
 
-The app starts with a small SQLite database in memory, so you can try it without a server or an account.
+Start with the built-in SQLite shop. It runs in memory and needs no account. [Try a query](#try-it-in-the-demo), [edit rows](#edit-rows) or [create a table](#create-a-table).
 
-![DB Hero showing the PostgreSQL plan for a customer revenue query. The nested loop uses the customers_pkey index 21 times.](docs/postgres-plan.png)
+![A query that groups orders by customer, with the SQLite catalog and the resulting revenue figures](docs/screenshots/workspace.png)
 
 ## Run from source
 
@@ -18,34 +18,100 @@ cargo run --locked
 
 On Ubuntu 24.04, install the packages listed in the [build workflow](.github/workflows/build.yml) before running Cargo. The [desktop packaging script](dev/package-desktop.sh) also supports macOS.
 
+If a Linux VM shows a black window, check the Vulkan driver. In a headless Debian 12 test, Mesa's software renderer showed a black window with Mesa 22.3.6. The same build rendered correctly with Mesa 25.0.7 from `bookworm-backports`.
+
 ## Download a build
 
-Open a successful [Build run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml) and scroll to **Artifacts**. Windows users can unzip `dbhero-windows-x86_64` and run `db-hero.exe`. The Linux download contains a tarball. Extract it and run `./usr/bin/db-hero` from the extracted directory. The archive also includes the desktop entry and icon.
-
-Pushes to `main` and pull requests run the tests and compile both platforms. Builds are available for 14 days. You can also start a build from **Run workflow**.
+Open a successful [Build run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml) and look under **Artifacts**. Each platform has a separate download. GitHub keeps these builds for 14 days.
 
 ## Settings
 
-Click the sliders next to **Objects** or press **Ctrl+,** (**Cmd+,** on macOS). DB Hero starts in Russian. Choose **Основные → English → Сохранить** to switch languages. **Appearance** controls the light and dark themes. **Editor** previews the SQL font size before you save.
+Click the sliders next to **Objects** or press **Ctrl+,** (**Cmd+,** on macOS). DB Hero starts in Russian. Choose **Основные → English → Сохранить** to switch languages. The settings search accepts both English and Russian.
+
+- **General** controls how many recent runs each console keeps in memory.
+- **Appearance** lets you preview light and dark themes, adjust panel and editor transparency independently and turn off blur or interface animations. The desktop compositor determines which background effects are visible.
+- **Editor** controls font size, completion, diagnostics and SQL formatting.
+- The four grid sections cover pagination, row spacing, grid lines, fonts, NULL and Boolean values, date and number formats, sorting and editing. Formatting affects the display. Editing and export use the original values.
 
 Changes apply to all open connections and persist in `~/.config/dbhero/settings.json`. Existing tab names, SQL text and results stay as they are.
 
 ## Try it in the demo
 
-Open a console with **Ctrl+T** and run this query with **Ctrl+Enter**. It finds the three cities with the most revenue in the demo shop.
+Open a console with **Ctrl+T** and run this query with **Ctrl+Enter**. It reproduces the customer totals in the first screenshot.
 
 ```sql
-SELECT c.city, count(*) AS orders, sum(o.total) AS revenue
+SELECT c.name, c.city, COUNT(o.id) AS orders,
+       SUM(o.total) AS revenue, ROUND(AVG(o.total), 2) AS avg_order
 FROM customers AS c
 JOIN orders AS o ON o.customer_id = c.id
-GROUP BY c.city
-ORDER BY revenue DESC, c.city
-LIMIT 3;
+GROUP BY c.id, c.name, c.city
+ORDER BY revenue DESC, c.id;
 ```
 
-Select part of a script to run just that selection. With no selection, DB Hero runs the statement under the cursor. **Ctrl+Space** opens completions, **Tab** accepts a suggestion, and **Enter** starts a new line.
+Select part of a query to run just that selection. With no selection, DB Hero runs the statement under the cursor. To try a parameter, add `WHERE c.orders >= :minimum` just before `GROUP BY` and enter a number when prompted. The editor and run history keep the placeholder.
 
-The grid initially shows up to 200 rows. Sorting and filtering apply to the loaded rows. You can export those rows to CSV, JSON, or Excel, or stream the full result to a file. A full export runs the query again, so the data may have changed since the preview.
+## Consoles
+
+| Action | Shortcut |
+| --- | --- |
+| New console in the active database | Ctrl+T |
+| Reopen the last closed tab | Ctrl+Shift+T |
+| Run selection or current statement | Ctrl+Enter |
+| Run selection or the whole script | Ctrl+Shift+Enter |
+| Move to the start or end of the document (hold Shift to select) | Ctrl+Home / Ctrl+End on Windows and Linux, Cmd+↑ / Cmd+↓ on macOS |
+| Stop the running query after closing any suggestions | Esc |
+| Suggest names and SQL clauses | Ctrl+Space |
+| Accept a suggestion | Tab |
+| Show function arguments or cycle through overloads | Ctrl+Shift+Space |
+| Format selection or document | Ctrl+Alt+L |
+| Go to a table, column or routine | F12 or Ctrl+click |
+| Search recent runs in this console | Ctrl+Alt+H |
+
+On macOS use Command for the primary modifier. Each statement in a script runs in its own session. The first error stops the script. Earlier results stay available in numbered tabs. Click a diagnostic to jump to the reported position when the driver supplies one.
+
+### Choose a schema
+
+In PostgreSQL, **Auto** shows the first schema on the server's search path. The menu shows the configured path and the order in which the server resolves names. Choose a schema for one console, or right-click a schema in **Objects** to create a console there. Browsing the tree leaves the current console unchanged.
+
+The grid records the database, schema and time of execution. If you switch from `public` to `archive`, paging and full export of the old result still use its original search path. DB Hero stops the replay if it can no longer reproduce that context.
+
+### Work with results
+
+- The default page contains up to 200 rows. Search filters the current page. In a table tab, sort a column or right-click a heading to filter the whole table on the server. In a SQL result, sorting works on the current page. Add an explicit `ORDER BY` with a unique tie breaker for reliable paging.
+- Drag across cells or extend a selection with Shift and the arrow keys. Ctrl+C copies the range as tab-separated text. Ctrl+Shift+C includes the headings.
+- Drag a column edge to resize it, or double-click to fit the values. Right-click a heading to pin or hide it. In a query result, double-click a value to inspect JSON, XML, binary data or long text. In a table, right-click a row to follow a foreign key.
+- Open **Export**, choose the visible rows or the full result, then pick CSV, JSON or Excel. A page export uses the visible columns in display order. Full export streams the original query again with all columns and any server-side table filters. An explicit SQL `LIMIT` still applies. Rows can change between runs.
+
+### Edit rows
+
+Open a table from **Objects**. Double-click a cell or press **F2**. Enter accepts an edit, Tab moves to another editable cell and Esc cancels the current input. Additions, updates and deletions stay in the tab until you review the SQL and parameters and click **Commit**. Each batch targets one table in one transaction. Closing the app ends the in-memory demo.
+
+DB Hero needs a primary key and a transactional table. Existing keys and generated columns are locked. If someone changes a row after you load it, the batch rolls back and your edits stay available. If the connection drops during commit, check the database before retrying. To keep double-click in inspection mode, enable **Sorting and editing → Open tables as read-only**.
+
+![Two pending changes in the customers table. Review shows the number of rows to commit.](docs/screenshots/edit-rows.png)
+
+### Create a table
+
+In **Objects**, right-click the target below or its **Tables** folder and choose **Create table**. Add columns, defaults, keys, foreign keys, checks and indexes. The SQL preview changes as you work. Choose **Review SQL**, check the database and statements, then click **Create table**.
+
+| Engine | Where to start | Options |
+| --- | --- | --- |
+| SQLite | Connection or `main` | `STRICT`, `WITHOUT ROWID`, `AUTOINCREMENT` and partial indexes |
+| PostgreSQL | Schema, e.g. `workbench` in the sample database | Comments, storage, partitioning, tablespaces, owner and grants |
+| MySQL and MariaDB | Database | InnoDB, `AUTO_INCREMENT`, generated columns and inline indexes |
+| SQL Server | Schema | `IDENTITY`, computed columns, included columns and filtered indexes |
+
+To keep a SQLite table after closing the app, use **Connection → SQLite → Create database file** and connect to the new file. Tables in `shop_demo` disappear when you disconnect.
+
+![SQLite table designer showing the foreign key from shipments to orders and the SQL for its index](docs/screenshots/create-table.png)
+
+### Investigate a slow PostgreSQL query
+
+Right-click the database in **Objects** and choose **Statistics**. Start with long transactions or waiting sessions. Click a counter to see the matching rows, inspect a process by PID or open the report SQL in a new console. Automatic refresh pauses while you read a report. Use **F5** for a fresh result.
+
+DB Hero checks access to the [PostgreSQL statistics views](https://www.postgresql.org/docs/16/monitoring-stats.html). The dashboard labels the visible scope and limits the session list to your role unless it has access to all statistics. Refresh the catalog after a permission change. The menu item is hidden if both activity and database counters are unavailable.
+
+![PostgreSQL dashboard with two long transactions and one session waiting for a lock](docs/screenshots/postgres-statistics.png)
 
 ## Read a PostgreSQL plan
 
@@ -58,13 +124,20 @@ WHERE c.id + 0 = o.customer_id
 
 On the sample database, the first version used `customers_pkey`. The second scanned `customers` for each of the 21 qualifying orders. Look under **Nested Loop → Limit** in the plan. With only three customers, the useful comparison is the scan type and loop count. Timings on this dataset tell you very little.
 
-Choose **План → EXPLAIN** for an estimate. **EXPLAIN ANALYZE** asks for confirmation because it executes the query without the preview limit. Click a node to inspect its details or copy the whole plan as JSON.
+Choose **Plan → EXPLAIN** for an estimate. **EXPLAIN ANALYZE** asks for confirmation because it executes the query without the preview limit. Click a node to inspect its details or copy the whole plan as JSON.
 
-## Working with a database
+## Connecting to a database
 
-- Expand a schema to inspect tables, views, columns, indexes, foreign keys, and triggers. PostgreSQL also exposes routines, types, sequences, and extensions.
-- Type an alias followed by a dot to see its columns. Function suggestions include signatures and return types when the database provides them.
-- Each console keeps its own text, history, and results while you switch connections. **Ctrl+Shift+T** reopens the most recently closed tab for the current database.
+The SQL console runs read queries. The table editor and table designer can make changes after confirmation. Use a read-only database account where writes must be prohibited. Each query opens a fresh connection, so temporary tables, session variables and transactions do not carry over between runs.
+
+| Driver | Connection | Catalog highlights |
+| --- | --- | --- |
+| PostgreSQL | Six SSL modes, custom CA, PEM or PKCS#12 client identity | Schemas, routines, types, sequences, extensions and plans |
+| SQLite | Local file or the built-in demo | Tables, views, indexes, triggers, functions and modules |
+| MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
+| SQL Server | SQL login over TCP, TLS, optional CA | Schemas, views, routines, types, synonyms and sequences |
+
+Expand a connection to see its databases. Opening another database loads its catalog on demand. Expand a table for columns, keys, indexes, relationships and triggers. Type a table alias followed by a dot to see fields. Hover over a function to see its signature. When you type a call, the editor highlights the current argument. Press **Ctrl+Shift+Space** to see another overload. Double-click a routine in **Objects** to read its definition if your role can see it.
 
 ### Local files
 
@@ -74,10 +147,10 @@ DB Hero stores open tabs and up to 30 recently closed tabs per source in `~/.con
 
 ## Roadmap
 
-1. **Schema selection per console.** Show the effective PostgreSQL search path and keep the original schema context when exporting a result.
-2. **Query cancellation and diagnostics.** Stop a running query and highlight the error location reported by the server.
-3. **Large tables.** Add paging, server-side sorting and filters, and range selection in the grid.
-4. **More drivers.** Start with MySQL and MariaDB. The editor already knows some syntax for other databases, but only PostgreSQL and SQLite have working connections.
+- Search large catalogs on the server and show more dependencies between objects.
+- Alter existing tables, create schemas and manage role membership and privileges.
+- Compare PostgreSQL plans side by side and draw relationships between tables.
+- Design separate browsers for MongoDB collections and Redis keys.
 
 The [development plan](PLAN.md) tracks the remaining work in Russian.
 
@@ -87,4 +160,4 @@ The [development plan](PLAN.md) tracks the remaining work in Russian.
 cargo test --locked
 ```
 
-Tests that need a live database or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the local Compose setup and integration tests.
+Tests that need a live database or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests. The optional **Run workflow** driver check starts four temporary databases on the Linux runner.
