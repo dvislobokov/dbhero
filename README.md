@@ -6,6 +6,18 @@ Start with the built-in SQLite shop. It runs in memory and needs no account. [Tr
 
 ![A query that groups orders by customer, with the SQLite catalog and the resulting revenue figures](docs/screenshots/workspace.png)
 
+## Download DB Hero
+
+[DB Hero 0.1.0](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.0) is available for three platforms. [SHA256SUMS.txt](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/SHA256SUMS.txt) covers all three downloads.
+
+| Download | Start DB Hero |
+| --- | --- |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+
+For a development build, open a successful [GitHub Actions run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml) and look under **Artifacts**. These builds are kept for 14 days.
+
 ## Run from source
 
 Use a current stable Rust toolchain. On Windows, use the MSVC toolchain and install the **Desktop development with C++** workload from Visual Studio Build Tools, including the Windows SDK.
@@ -19,10 +31,6 @@ cargo run --locked
 On Ubuntu 24.04, install the packages listed in the [build workflow](.github/workflows/build.yml) before running Cargo. The [desktop packaging script](dev/package-desktop.sh) also supports macOS.
 
 If a Linux VM shows a black window, check the Vulkan driver. In a headless Debian 12 test, Mesa's software renderer showed a black window with Mesa 22.3.6. The same build rendered correctly with Mesa 25.0.7 from `bookworm-backports`.
-
-## Download a build
-
-Open a successful [Build run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml) and look under **Artifacts**. Each platform has a separate download. GitHub keeps these builds for 14 days.
 
 ## Settings
 
