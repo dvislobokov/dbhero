@@ -508,20 +508,36 @@ impl RenderOnce for Button {
                     .text_color(selected_style.fg)
             })
             .when(!self.disabled && !self.selected, |this| {
+                let hover_style = style.hovered(self.outline, cx);
+                let animate = crate::animation::enabled(cx) && hoverable && !style.is_link();
                 this.border_color(normal_style.border)
+                    .when(animate, |this| {
+                        this.relative().child(crate::animation::hover_fill(
+                            hover_style.bg,
+                            rounding,
+                            false,
+                        ))
+                    })
                     .bg(normal_style.bg)
                     .when(normal_style.underline, |this| this.text_decoration_1())
                     .hover(|this| {
-                        let hover_style = style.hovered(self.outline, cx);
-                        this.bg(hover_style.bg)
-                            .border_color(hover_style.border)
-                            .text_color(crate::red_400())
+                        (if animate {
+                            this
+                        } else {
+                            this.bg(hover_style.bg)
+                        })
+                        .border_color(hover_style.border)
+                        .text_color(hover_style.fg)
                     })
                     .active(|this| {
                         let active_style = style.active(self.outline, cx);
-                        this.bg(active_style.bg)
-                            .border_color(active_style.border)
-                            .text_color(active_style.fg)
+                        (if animate {
+                            this.opacity(0.83)
+                        } else {
+                            this.bg(active_style.bg)
+                        })
+                        .border_color(active_style.border)
+                        .text_color(active_style.fg)
                     })
             })
             .when(self.disabled, |this| {

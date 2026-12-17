@@ -1,0 +1,561 @@
+//! Table-only editing. Drafts live on their document and never enter tab history.
+use super::*;
+use db::edit::{self, Action, Buffer, Plan};
+use gpui_component::{input::InputEvent, tooltip::Tooltip};
+use std::collections::BTreeMap;
+
+mod dialog;
+mod inline;
+
+#[derive(Default)]
+pub(super) struct State {
+    buffer: Option<Buffer>,
+    modal: Option<Modal>,
+    pub(super) inline: Option<inline::Inline>,
+    saving: bool,
+    stale: bool,
+    pub(super) notice: Option<String>,
+}
+enum Modal {
+    Form(Form),
+    Review { plan: Box<Plan>, text: SharedString },
+    Discard,
+}
+struct Form {
+    row: Option<usize>,
+    fields: Vec<Entry>,
+    error: Option<String>,
+    scroll: ScrollHandle,
+}
+struct Entry {
+    mode: Mode,
+    input: Option<Entity<InputState>>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Original,
+    Value,
+    Null,
+}
+
+impl Output {
+    pub fn editing(&self) -> bool {
+        self.pending_edits()
+    }
+    pub fn writing(&self) -> bool {
+        self.edits.saving
+    }
+    pub fn edit_modal(&self) -> bool {
+        self.edits.modal.is_some() || self.edits.inline.is_some()
+    }
+    pub fn pending_edits(&self) -> bool {
+        self.edit_modal()
+            || self
+                .edits
+                .buffer
+                .as_ref()
+                .is_some_and(|b| !b.changes.is_empty())
+    }
+    pub(super) fn change(&self, row: usize) -> Option<&edit::Change> {
+        self.edits.buffer.as_ref()?.change(row)
+    }
+    pub(super) fn refresh_draft(
+        &mut self,
+        focus: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let Some(buffer) = &self.edits.buffer else {
+            return;
+        };
+        let appended =
+            buffer.is_insert(self.grid.rows.len()) && focus == Some(self.grid.rows.len());
+        self.grid = buffer.page();
+        self.visible_rows.take();
+        self.preview.take();
+        self.error = None;
+        self.copied = false;
+        self.anchor = None;
+        self.inspect = false;
+        self.edits.modal = None;
+        self.edits.inline = None;
+        self.edits.notice = None;
+        let j = self
+            .selected
+            .map(|(_, j)| j)
+            .unwrap_or(self.layout.order[0]);
+        self.selected = focus.filter(|&i| i < self.grid.rows.len()).map(|i| (i, j));
+        if appended && let Some((i, _)) = self.selected {
+            self.filter.update(cx, |v, cx| v.set_value("", w, cx));
+            self.rows_scroll.scroll_to_item(i, ScrollStrategy::Center);
+        }
+        w.focus(&self.grid_focus);
+        cx.notify();
+    }
+}
+
+impl Workspace {
+    pub(crate) fn editable_table(&self, cx: &App) -> bool {
+        if Preferences::current(cx).grid.read_only {
+            return false;
+        }
+        let doc = self.doc();
+        let Content::Table {
+            index,
+            page: Page::Data,
+        } = doc.content
+        else {
+            return false;
+        };
+        let t = &self.tables[index];
+        let out = &doc.output;
+        !doc.busy()
+            && out.grid.request.browse.is_some()
+            && !out.edits.stale
+            && t.transactional
+            && t.loaded
+            && !t.primary.is_empty()
+            && !t.view
+            && t.fields.len() == out.grid.columns.len()
+    }
+    fn ensure_edits(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.doc().output.edit_modal() || !self.editable_table(cx) {
+            return false;
+        }
+        if self.doc().output.edits.buffer.is_none() {
+            let Some(i) = self.doc().table_index() else {
+                return false;
+            };
+            let buf = Buffer::new(
+                &self.source,
+                &self.tables[i],
+                self.doc().output.grid.clone(),
+            );
+            match buf {
+                Ok(b) => self.doc_mut().output.edits.buffer = Some(b),
+                Err(err) => {
+                    self.doc_mut().output.error = Some(editor::Problem::message(err.to_string()));
+                    cx.notify();
+                    return false;
+                }
+            }
+        }
+        let out = &mut self.doc_mut().output;
+        out.predicate = None;
+        out.export_scope = None;
+        true
+    }
+
+    pub(super) fn edit_selected(&mut self, add: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ensure_edits(cx) {
+            return;
+        }
+        let out = &self.doc().output;
+        let Some(buffer) = out.edits.buffer.as_ref() else {
+            return;
+        };
+        let selected = if add { None } else { out.selected };
+        if !add && selected.is_none() {
+            return;
+        }
+        let row = selected.map(|v| v.0);
+        let change = row.and_then(|i| buffer.change(i));
+        if change.is_some_and(|v| v.action == Action::Delete) {
+            return;
+        }
+        let insert = row.is_none_or(|i| buffer.is_insert(i));
+        let mut fields = Vec::new();
+        for (i, f) in buffer.target.fields.iter().enumerate() {
+            let edited = change.and_then(|c| c.values.get(&i));
+            let original = row.and_then(|r| buffer.original.rows.get(r)).map(|r| &r[i]);
+            let value = edited.or(original);
+            let mode = if value.is_some_and(|v| v.kind == db::Kind::Null) {
+                Mode::Null
+            } else if edited.is_some() {
+                Mode::Value
+            } else {
+                Mode::Original
+            };
+            let input = if buffer.target.writable(i, insert) {
+                let hint = if !insert {
+                    ""
+                } else if f.defaulted {
+                    tr::edit_default()
+                } else if f.nullable {
+                    "NULL"
+                } else {
+                    tr::edit_required_value()
+                };
+                let initial = value
+                    .filter(|v| v.kind != db::Kind::Null)
+                    .map_or("", |v| v.text.as_str());
+                let field = make_input(initial, hint, i, w, cx);
+                Some(field)
+            } else {
+                None
+            };
+            fields.push(Entry { mode, input });
+        }
+        let focus = selected
+            .map(|v| v.1)
+            .filter(|&j| fields[j].input.is_some())
+            .or_else(|| {
+                fields
+                    .iter()
+                    .enumerate()
+                    .position(|(j, f)| f.input.is_some() && !buffer.target.fields[j].defaulted)
+            })
+            .or_else(|| fields.iter().position(|f| f.input.is_some()));
+        let scroll = ScrollHandle::new();
+        if let Some(j) = focus {
+            fields[j]
+                .input
+                .as_ref()
+                .unwrap()
+                .update(cx, |v, cx| v.focus(w, cx));
+            scroll.scroll_to_item(j);
+        }
+        self.doc_mut().output.edits.modal = Some(Modal::Form(Form {
+            row,
+            fields,
+            error: None,
+            scroll,
+        }));
+        cx.notify();
+    }
+    fn stage_row(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let out = &mut self.doc_mut().output;
+        let (Some(b), Some(Modal::Form(form))) = (&mut out.edits.buffer, &mut out.edits.modal)
+        else {
+            return;
+        };
+        let staged = (|| -> anyhow::Result<usize> {
+            let mut values = BTreeMap::new();
+            for (i, e) in form.fields.iter().enumerate() {
+                let Some(input) = &e.input else { continue };
+                let value = match e.mode {
+                    Mode::Original => continue,
+                    Mode::Null => db::Cell::null(),
+                    Mode::Value => {
+                        b.target.fields[i].parse(&input.read(cx).value(), b.target.dialect)?
+                    }
+                };
+                values.insert(i, value);
+            }
+            b.put(form.row, values)
+        })();
+        match staged {
+            Ok(i) => out.refresh_draft(Some(i), w, cx),
+            Err(err) => {
+                form.error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+    pub(super) fn mark_delete(&mut self, undo: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ensure_edits(cx) {
+            return;
+        }
+        let out = &mut self.doc_mut().output;
+        let (Some(b), Some((i, _))) = (&mut out.edits.buffer, out.selected) else {
+            return;
+        };
+        if undo && b.change(i).is_none() {
+            return;
+        }
+        if undo || b.change(i).is_some_and(|c| c.action == Action::Delete) {
+            b.undo(i);
+        } else if let Err(e) = b.delete(i) {
+            out.error = Some(editor::Problem::message(e.to_string()));
+            cx.notify();
+            return;
+        }
+        out.refresh_draft(Some(i), w, cx);
+    }
+    fn confirm_discard(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let out = &mut self.doc_mut().output;
+        if out.writing() || out.edit_modal() {
+            return;
+        }
+        out.edits.modal = Some(Modal::Discard);
+        w.focus(&out.grid_focus);
+        cx.notify();
+    }
+    fn discard(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let out = &mut self.doc_mut().output;
+        if !matches!(out.edits.modal, Some(Modal::Discard)) || out.writing() {
+            return;
+        }
+        let Some(b) = out.edits.buffer.as_mut() else {
+            return;
+        };
+        b.changes.clear();
+        out.refresh_draft(None, w, cx);
+        let stale = out.edits.stale;
+        out.edits = State {
+            stale,
+            ..Default::default()
+        };
+        if stale {
+            out.error = Some(editor::Problem::message(tr::edit_stale()));
+        }
+    }
+    pub fn dismiss_edit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let out = &mut self.doc_mut().output;
+        out.edits.modal = None;
+        w.focus(&out.grid_focus);
+        cx.notify()
+    }
+    pub fn review_edits(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if Preferences::current(cx).grid.read_only {
+            return;
+        }
+        let out = &mut self.doc_mut().output;
+        if out.writing() || out.edit_modal() || out.edits.stale {
+            return;
+        }
+        let Some(b) = &out.edits.buffer else { return };
+        match b.plan() {
+            Ok(plan) => {
+                let text = plan.preview().into();
+                out.edits.modal = Some(Modal::Review {
+                    plan: Box::new(plan),
+                    text,
+                });
+                w.focus(&out.grid_focus);
+            }
+            Err(err) => out.error = Some(editor::Problem::message(err.to_string())),
+        }
+        cx.notify();
+    }
+
+    fn commit_edits(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if Preferences::current(cx).grid.read_only {
+            return;
+        }
+        let doc = self.doc_mut();
+        let id = doc.id;
+        let out = &mut doc.output;
+        if out.writing() || out.edits.stale {
+            return;
+        }
+        let Some(Modal::Review { plan, .. }) = out.edits.modal.take() else {
+            return;
+        };
+        out.edits.saving = true;
+        out.error = None;
+        w.focus(&out.grid_focus);
+        let mut req = out.grid.request.clone();
+        let source = self.source.clone();
+        let task = cx.background_executor().spawn(async move {
+            let count = plan.apply()?;
+            let start = Instant::now();
+            let cancel = db::Cancel::default();
+            let mut rows = source.page(req.clone(), &cancel);
+            if req.offset > 0 && rows.as_ref().is_ok_and(|g| g.rows.is_empty()) {
+                req.offset = req.offset.saturating_sub(req.limit);
+                rows = source.page(req, &cancel);
+            }
+            Ok::<_, anyhow::Error>((count, rows.map(|grid| Set::new(grid, start))))
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |v, cx| {
+                    let Some(doc) = v.docs.iter_mut().find(|doc| doc.id == id) else {
+                        return;
+                    };
+                    let out = &mut doc.output;
+                    out.edits.saving = false;
+                    match result {
+                        Ok((n, rows)) => {
+                            let old = out.edits.buffer.take();
+                            match rows {
+                                Ok(set) => out.publish(vec![set], true, w, cx),
+                                Err(err) => {
+                                    if let Some(b) = old {
+                                        out.grid = b.original;
+                                    }
+                                    out.visible_rows.take();
+                                    out.preview.take();
+                                    out.anchor = None;
+                                    out.selected = None;
+                                    out.edits.stale = true;
+                                    out.error = Some(editor::Problem::message(format!(
+                                        "{} {err:#}",
+                                        tr::edit_reload_error()
+                                    )));
+                                }
+                            }
+                            out.edits.notice = Some(tr::edit_committed(n));
+                        }
+                        Err(err) => {
+                            let unknown = err.downcast_ref::<edit::Unconfirmed>().is_some();
+                            out.edits.stale = unknown;
+                            let pg = err
+                                .downcast_ref::<::postgres::Error>()
+                                .and_then(|e| e.as_db_error());
+                            let msg = if unknown {
+                                tr::edit_commit_unknown()
+                            } else if pg.map(|e| e.code())
+                                == Some(&::postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)
+                            {
+                                tr::edit_rights()
+                            } else {
+                                tr::edit_failed()
+                            };
+                            let detail = match pg {
+                                Some(e) => format!("[{}] {}", e.code().code(), e.message()),
+                                None => format!("{err:#}"),
+                            };
+                            out.error = Some(editor::Problem::message(format!("{msg} {detail}")));
+                        }
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    pub fn edit_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let out = &self.doc().output;
+        let key = e.keystroke.key.as_str();
+        let m = e.keystroke.modifiers;
+        if out.edits.inline.is_some() {
+            return self.inline_key(e, w, cx);
+        }
+        if let Some(dialog) = &out.edits.modal {
+            if key == "escape" {
+                self.dismiss_edit(w, cx);
+                return true;
+            }
+            if matches!(dialog, Modal::Form(_)) && key == "enter" && m.secondary() {
+                self.stage_row(w, cx);
+                return true;
+            }
+            return false;
+        }
+        if !self.editable_table(cx) {
+            return false;
+        }
+        if key == "s" && m.secondary() && out.pending_edits() {
+            self.review_edits(w, cx);
+            return true;
+        }
+        if !out.grid_focus.is_focused(w) {
+            return false;
+        }
+        match key {
+            "insert" => self.edit_selected(true, w, cx),
+            "f2" if m.shift => self.edit_selected(false, w, cx),
+            "f2" | "enter" if out.selected.is_some() => self.edit_cell(w, cx),
+            "delete" => self.mark_delete(false, w, cx),
+            "z" if m.secondary() => self.mark_delete(true, w, cx),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn edit_tools(&self, cx: &Context<Self>) -> Option<Div> {
+        let out = &self.doc().output;
+        let p = self.palette();
+        let bar = row().gap_1();
+        if out.writing() {
+            return Some(bar.child(glyph("time")).child(tr::edit_progress()));
+        }
+        if self.doc().busy() || out.grid.request.browse.is_none() {
+            return None;
+        }
+        let n = out.edits.buffer.as_ref().map_or(0, |b| b.changes.len());
+        let discard = || {
+            p.button("edit-reset", "close", tr::edit_reset())
+                .on_click(cx.listener(|s, _, w, cx| s.confirm_discard(w, cx)))
+        };
+        if !self.editable_table(cx) {
+            let hint = if Preferences::current(cx).grid.read_only {
+                tr::grid_edit_locked()
+            } else if out.edits.stale {
+                tr::edit_stale()
+            } else {
+                tr::editable_only()
+            };
+            return Some(
+                bar.child(
+                    div()
+                        .id("edit-readonly")
+                        .text_color(p.muted)
+                        .child(glyph("shield"))
+                        .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx)),
+                )
+                .when(n > 0, |bar| bar.child(discard())),
+            );
+        }
+        let change = out.selected.and_then(|(i, _)| out.change(i));
+        let active = out.selected.is_some() && !change.is_some_and(|c| c.action == Action::Delete);
+        Some(
+            bar.child(
+                p.button("row-new", "plus", tr::edit_insert())
+                    .tooltip(|w, cx| Tooltip::new(tr::edit_insert_hint()).build(w, cx))
+                    .on_click(cx.listener(|s, _, w, cx| s.edit_selected(true, w, cx))),
+            )
+            .child(
+                p.button("row-remove", "trash", "")
+                    .tooltip(|w, cx| Tooltip::new(tr::edit_delete()).build(w, cx))
+                    .when(!active, |d| d.opacity(0.45))
+                    .when(active, |d| {
+                        d.on_click(cx.listener(|s, _, w, cx| s.mark_delete(false, w, cx)))
+                    }),
+            )
+            .child(
+                p.button("row-revert", "undo", "")
+                    .when(change.is_none(), |d| d.opacity(0.45))
+                    .tooltip(|w, cx| Tooltip::new(tr::edit_undo()).build(w, cx))
+                    .when(change.is_some(), |d| {
+                        d.on_click(cx.listener(|s, _, w, cx| s.mark_delete(true, w, cx)))
+                    }),
+            )
+            .when(n > 0, |bar| {
+                bar.child(discard()).child(
+                    p.button("review-edits", "code", tr::edit_preview(n))
+                        .text_color(p.blue)
+                        .bg(p.selected)
+                        .on_click(cx.listener(|s, _, w, cx| s.review_edits(w, cx))),
+                )
+            }),
+        )
+    }
+}
+
+fn make_input(
+    initial: &str,
+    hint: &str,
+    i: usize,
+    w: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Entity<InputState> {
+    let field = cx.new(|cx| {
+        InputState::new(w, cx)
+            .auto_grow(1, 4)
+            .placeholder(hint.to_owned())
+            .default_value(initial.to_owned())
+    });
+    cx.subscribe(&field, move |s, input, event: &InputEvent, cx| {
+        if !matches!(event, InputEvent::Change) {
+            return;
+        }
+        if let Some(Modal::Form(form)) = s
+            .docs
+            .get_mut(s.active)
+            .and_then(|d| d.output.edits.modal.as_mut())
+            && let Some(slot) = form.fields.get_mut(i)
+            && slot.input.as_ref() == Some(&input)
+        {
+            slot.mode = Mode::Value;
+            form.error = None;
+            cx.notify();
+        }
+    })
+    .detach();
+    field
+}

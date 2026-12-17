@@ -2,6 +2,7 @@ use super::*;
 use crate::i18n as tr;
 use anyhow::Context as _;
 use db::pg::{self, Mode};
+use db::server::{Engine, Options as ServerOptions, Tls};
 use gpui_component::input::InputEvent;
 use postgres::config::ChannelBinding;
 use profiles::{Binding, Client, Profile, Secrets, Settings};
@@ -190,7 +191,34 @@ impl Form {
                     },
                 }
             }
-            _ => anyhow::bail!(tr::driver_unavailable()),
+            driver => {
+                let engine = Engine::from_id(driver).context(tr::driver_unavailable())?;
+                secrets.user = text(User);
+                secrets.password = val(Password);
+                let ca = text(Ca);
+                let tls = match self.mode {
+                    Mode::Require => Tls::Require,
+                    Mode::Disable => Tls::Disable,
+                    _ => Tls::VerifyFull,
+                };
+                if name.is_empty() {
+                    name = format!("{} @ {}", text(Database), text(Host));
+                }
+                let options = ServerOptions {
+                    host: text(Host),
+                    port: text(Port).parse().context(tr::check_port())?,
+                    database: text(Database),
+                    tls,
+                    ca: (tls == Tls::VerifyFull && !ca.is_empty()).then(|| ca.into()),
+                    connect_timeout: text(ConnectTimeout).parse().context(tr::check_timeout())?,
+                    statement_timeout: text(Statement).parse().context(tr::check_query_timeout())?,
+                };
+                match engine {
+                    Engine::Ms => Settings::Mssql(options),
+                    Engine::Maria => Settings::Mariadb(options),
+                    Engine::Mysql => Settings::Mysql(options),
+                }
+            }
         };
         Ok(Some((Profile::new(name, settings), secrets)))
     }
@@ -206,7 +234,25 @@ impl Form {
             f.fields[key as usize].update(cx, |v, cx| v.set_value(value, w, cx))
         };
         set(Name, profile.name.clone());
+        f.driver = profile.driver();
         match &profile.settings {
+            Settings::Mysql(o) | Settings::Mssql(o) | Settings::Mariadb(o) => {
+                set(Host, o.host.clone());
+                set(Port, o.port.to_string());
+                set(Database, o.database.clone());
+                set(User, secrets.user.clone());
+                set(Password, secrets.password.clone());
+                set(ConnectTimeout, o.connect_timeout.to_string());
+                set(Statement, o.statement_timeout.to_string());
+                if let Some(path) = &o.ca {
+                    set(Ca, path.to_string_lossy().into_owned());
+                }
+                f.mode = match o.tls {
+                    Tls::Disable => Mode::Disable,
+                    Tls::Require => Mode::Require,
+                    Tls::VerifyFull => Mode::VerifyFull,
+                };
+            }
             Settings::Sqlite { file } => {
                 f.driver = 1;
                 set(File, file.to_string_lossy().into_owned());
@@ -415,6 +461,48 @@ impl Manager {
         })
         .detach()
     }
+    fn new_sqlite_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.form.driver != 1 || self.editing.is_some() {
+            return;
+        }
+        let dialog = cx.prompt_for_new_path(std::path::Path::new(""), Some("database.sqlite"));
+        self.busy = true;
+        self.form.message.clear();
+        cx.spawn_in(w, async move |this, cx| {
+            let result = match dialog.await {
+                Ok(Ok(Some(path))) => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            db::create::new_file(&path)?;
+                            Ok(Some(path))
+                        })
+                        .await
+                }
+                Ok(Err(err)) => Err(err),
+                _ => Ok(None),
+            };
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |s, cx| {
+                    s.busy = false;
+                    s.form.error = result.is_err();
+                    match result {
+                        Ok(Some(path)) => {
+                            s.form
+                                .field(File)
+                                .update(cx, |v, cx| v.set_value(path.display().to_string(), w, cx));
+                            s.form.message = tr::sqlite_file_created().into();
+                        }
+                        Ok(None) => {}
+                        Err(err) => s.form.message = format!("{err:#}"),
+                    }
+                    cx.notify()
+                })
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn connect(&mut self, apply: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -442,10 +530,13 @@ impl Manager {
         let task = cx.background_executor().spawn(async move {
             let src = match &draft {
                 Some((profile, secrets)) => profile.prepare(secrets)?,
-                None => Source::Demo,
+                None => Source::demo(),
             };
-            if !apply && src.pg() {
-                let detail = pg::check(&src)?;
+            if !apply && matches!(src, Source::Server(_) | Source::Postgres(_)) {
+                let detail = match &src {
+                    Source::Server(profile) => profile.check()?,
+                    _ => pg::check(&src)?,
+                };
                 return Ok::<_, anyhow::Error>((
                     src,
                     db::Catalog::default(),
@@ -520,7 +611,7 @@ impl Render for Manager {
                 side = side.child(
                     p.button(("profile", i), "", "")
                         .h(px(36.))
-                        .child(logo(if profile.postgres() { 2 } else { 1 }, 20.))
+                        .child(logo(profile.driver(), 20.))
                         .child(
                             div()
                                 .min_w_0()
@@ -534,8 +625,9 @@ impl Render for Manager {
             }
         }
         side = side.child(bold(tr::new_connection()).p_2());
-        for (i, name) in names().iter().enumerate() {
-            if i == 3 {
+        for i in [0, 1, 2, 3, 6, 4, 5, 7] {
+            let name = &names()[i];
+            if i == 5 {
                 side = side.child(
                     div()
                         .px_2()
@@ -553,7 +645,7 @@ impl Render for Manager {
                 .px_3()
                 .child(logo(i, 24.))
                 .child(*name);
-            side = if i < 3 {
+            side = if i < 3 || Engine::from_id(i).is_some() {
                 side.child(
                     item.id(("driver", i))
                         .cursor_pointer()
@@ -566,6 +658,14 @@ impl Render for Manager {
                                 tracing::debug!(driver = names()[i], "Выбор драйвера");
                                 if s.editing.is_some() || s.form.driver != i {
                                     s.form = Form::new(w, cx);
+                                    if let Some(engine) = Engine::from_id(i) {
+                                        s.form.field(Port).update(cx, |v, cx| {
+                                            v.set_value(engine.port().to_string(), w, cx)
+                                        });
+                                        s.form
+                                            .field(Database)
+                                            .update(cx, |v, cx| v.set_value("", w, cx));
+                                    }
                                     s.editing = None;
                                     s.remember = true;
                                 }
@@ -621,7 +721,7 @@ impl Render for Manager {
         };
         let tip = |text: &'static str| div().text_xs().text_color(p.muted).child(text);
         let mut panel = col().gap_3();
-        if f.driver == 2 {
+        if f.driver >= 2 {
             let mut tabs = row().gap_1().flex_none().border_b_1().border_color(p.line);
             for (tab, name, icon) in [
                 (Tab::General, tr::general(), "db"),
@@ -644,7 +744,7 @@ impl Render for Manager {
             body = body.child(
                 tabs.child(div().flex_1()).child(
                     div()
-                        .font_family("Consolas")
+                        .font_family(crate::ui::code_font())
                         .text_color(p.muted)
                         .child(f.mode.name()),
                 ),
@@ -660,6 +760,16 @@ impl Render for Manager {
                 panel = panel
                     .child(field(Name, tr::name()))
                     .child(field(File, tr::file()))
+                    .when(self.editing.is_none(), |panel| {
+                        panel.child(
+                            row().pl(px(154.)).child(
+                                p.button("sqlite-new-file", "plus", tr::sqlite_new_file())
+                                    .text_color(p.blue)
+                                    .when(self.busy, |button| button.opacity(0.5))
+                                    .on_click(cx.listener(|s, _, w, cx| s.new_sqlite_file(w, cx))),
+                            ),
+                        )
+                    })
                     .child(tip(tr::file_read_only()))
             }
             _ => match f.tab {
@@ -671,11 +781,20 @@ impl Render for Manager {
                         .child(field(Database, tr::database()))
                         .child(field(User, tr::username()))
                         .child(field(Password, tr::password()))
-                        .child(tip(tr::credentials_hint()))
+                        .child(tip(if f.driver == 2 {
+                            tr::credentials_hint()
+                        } else {
+                            tr::readonly_login()
+                        }))
                 }
                 Tab::Tls => {
                     let mut modes = row().gap_1().flex_none();
                     for mode in Mode::ALL {
+                        if f.driver != 2
+                            && !matches!(mode, Mode::Disable | Mode::Require | Mode::VerifyFull)
+                        {
+                            continue;
+                        }
                         modes = modes.child(
                             p.button(mode.name(), "", mode.name())
                                 .px_2()
@@ -693,6 +812,7 @@ impl Render for Manager {
                         Mode::Disable => tr::tls_disable(),
                         Mode::Allow => tr::tls_allow(),
                         Mode::Prefer => tr::tls_prefer(),
+                        Mode::Require if f.driver != 2 => tr::tls_no_verify(),
                         Mode::Require => tr::tls_require(),
                         Mode::VerifyCa => tr::tls_verify_ca(),
                         Mode::VerifyFull => tr::tls_verify_full(),
@@ -700,7 +820,10 @@ impl Render for Manager {
                     panel = panel
                         .child(modes)
                         .child(tip(note).when(f.mode != Mode::VerifyFull, |d| d.text_color(p.bad)));
-                    if f.mode != Mode::Disable {
+                    if f.driver != 2 && f.mode == Mode::VerifyFull {
+                        panel = panel.child(field(Ca, tr::root_pem()));
+                    }
+                    if f.driver == 2 && f.mode != Mode::Disable {
                         panel = panel
                             .child(field(Ca, tr::root_pem()))
                             .child(tip(tr::ca_hint()));
@@ -740,6 +863,12 @@ impl Render for Manager {
                             }
                         }
                     }
+                }
+                Tab::Advanced if f.driver != 2 => {
+                    panel = panel
+                        .child(field(ConnectTimeout, tr::connect_seconds()))
+                        .child(field(Statement, tr::query_ms()))
+                        .child(tip(tr::statement_timeout_hint()));
                 }
                 Tab::Advanced => {
                     panel = panel
@@ -848,7 +977,7 @@ impl Render for Manager {
             );
         col()
             .size_full()
-            .font_family("Segoe UI")
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(13.))
             .bg(p.bg)
             .text_color(p.text)

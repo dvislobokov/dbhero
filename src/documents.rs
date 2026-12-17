@@ -9,50 +9,19 @@ use gpui_component::{
 use std::{collections::HashMap, path::PathBuf};
 
 pub struct Console {
-    pub dialect: Option<editor::Dialect>,
+    pub validation: Option<Task<()>>,
+    pub schema: Option<String>,
     pub editor: Entity<InputState>,
-    pub history: Vec<String>,
+    pub history: run::Journal,
     pub show_history: bool,
     pub path: Option<PathBuf>,
     pub saved: String,
     pub dirty: bool,
 }
 
-impl Console {
-    pub fn execution_sql(
-        &self,
-        native: editor::Dialect,
-        w: &mut Window,
-        cx: &mut Context<Workspace>,
-    ) -> String {
-        self.editor.update(cx, |input, cx| {
-            if let Some(selected) = input.selected_text_range(false, w, cx)
-                && !selected.range.is_empty()
-            {
-                return input
-                    .text_for_range(selected.range, &mut None, w, cx)
-                    .unwrap_or_default();
-            }
-            editor::statement(&input.value(), input.cursor(), native).to_owned()
-        })
-    }
-
-    pub fn set_dialect(&mut self, dialect: Option<editor::Dialect>, cx: &mut Context<Workspace>) {
-        self.dialect = dialect;
-        self.editor.update(cx, |v, cx| {
-            v.set_highlighter(
-                if dialect == Some(editor::Dialect::Mongo) {
-                    "javascript"
-                } else {
-                    "sql"
-                },
-                cx,
-            )
-        })
-    }
-}
 pub enum Content {
     Sql(Console),
+    Monitor(Box<crate::monitor::Dashboard>),
     Table { index: usize, page: Page },
 }
 
@@ -62,7 +31,10 @@ pub struct Document {
     pub pinned: bool,
     pub content: Content,
     pub output: results::Output,
-    pub busy: bool,
+    pub job: Option<run::Job>,
+    pub member_focus: Option<(&'static str, String)>,
+    pub scroll_to_member: std::cell::Cell<bool>,
+    pub structure_scroll: ScrollHandle,
 }
 
 impl Document {
@@ -97,6 +69,7 @@ impl Document {
                     c.dirty = dirty;
                     cx.notify()
                 }
+                s.validate_later(id, cx);
                 s.save_tabs_later(cx);
             }
             if s.doc().id == id {
@@ -109,16 +82,20 @@ impl Document {
             name,
             pinned: false,
             content: Content::Sql(Console {
-                dialect: None,
+                schema: None,
+                validation: None,
                 editor,
-                history: vec![],
+                history: run::Journal::new(Preferences::current(cx).history_size),
                 show_history: false,
                 path: None,
                 saved: sql,
                 dirty: false,
             }),
             output: results::Output::new(w, cx),
-            busy: false,
+            job: None,
+            member_focus: None,
+            scroll_to_member: Default::default(),
+            structure_scroll: ScrollHandle::new(),
         }
     }
     pub fn table(
@@ -135,8 +112,34 @@ impl Document {
             pinned: false,
             content: Content::Table { index, page },
             output: results::Output::new(w, cx),
-            busy: false,
+            job: None,
+            member_focus: None,
+            scroll_to_member: Default::default(),
+            structure_scroll: ScrollHandle::new(),
         }
+    }
+    pub fn monitor(id: usize, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self {
+            id,
+            name: tr::statistics().into(),
+            pinned: false,
+            content: Content::Monitor(Box::default()),
+            output: results::Output::new(w, cx),
+            job: None,
+            member_focus: None,
+            scroll_to_member: Default::default(),
+            structure_scroll: ScrollHandle::new(),
+        }
+    }
+    pub fn is_sql(&self) -> bool {
+        matches!(self.content, Content::Sql(_))
+    }
+    pub fn is_monitor(&self) -> bool {
+        matches!(self.content, Content::Monitor(_))
+    }
+    pub fn focus_member(&mut self, member: Option<(&'static str, String)>) {
+        self.scroll_to_member.set(member.is_some());
+        self.member_focus = member;
     }
     pub fn sql_mut(&mut self) -> Option<&mut Console> {
         match &mut self.content {
@@ -230,7 +233,13 @@ impl Workspace {
     }
     pub fn activate(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_completion(cx);
+        self.pause_monitor();
+        if let Some(doc) = self.docs.get_mut(self.active) {
+            doc.output.export_scope = None;
+        }
         self.rename = None;
+        self.parameters = None;
+        self.definition = None;
         if let Some(index) = self.docs[i].table_index() {
             self.load_table(index, cx);
         }
@@ -243,7 +252,11 @@ impl Workspace {
                 self.current = Some(*index);
                 w.focus(&self.tree_focus);
             }
-            _ => w.blur(),
+            Content::Sql(c) => c.history.focus(w, cx),
+            Content::Monitor(_) => {
+                w.focus(&self.docs[i].output.grid_focus);
+                self.resume_monitor(cx);
+            }
         }
         cx.notify()
     }
@@ -257,6 +270,15 @@ impl Workspace {
         self.activate(index, w, cx)
     }
     pub fn new_console(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.add_console(String::new(), None, w, cx);
+    }
+    pub fn add_console(
+        &mut self,
+        sql: String,
+        schema: Option<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = loop {
             let name = tr::console_name(self.next_console);
             self.next_console += 1;
@@ -264,13 +286,26 @@ impl Workspace {
                 break name;
             }
         };
-        let doc = Document::console(self.allocate_id(), name, String::new(), w, cx);
+        let mut doc = Document::console(self.allocate_id(), name, sql, w, cx);
+        if self.source.pg() {
+            doc.sql_mut().unwrap().schema = schema;
+        }
         self.add_doc(doc, w, cx)
     }
     pub fn open_table(
         &mut self,
         index: usize,
         requested: Option<Page>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_table_with(index, requested, None, w, cx);
+    }
+    pub fn open_table_with(
+        &mut self,
+        index: usize,
+        requested: Option<Page>,
+        browse: Option<db::browse::Browse>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -297,70 +332,19 @@ impl Workspace {
             );
             self.add_doc(doc, w, cx);
         }
-        if matches!(
+        if let Some(browse) = browse {
+            self.browse_table(index, browse, w, cx);
+        } else if matches!(
             self.doc().content,
             Content::Table {
                 page: Page::Data,
                 ..
             }
-        ) && self.doc().output.sql.is_empty()
+        ) && !self.doc().output.started
         {
             self.run(w, cx);
         }
     }
-    pub fn run(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.dismiss_completion(cx);
-        let doc = &mut self.docs[self.active];
-        if doc.busy {
-            return;
-        }
-        let sql = match &mut doc.content {
-            Content::Table { index, .. } => self.tables[*index].sql(),
-            Content::Sql(c) => {
-                if c.dialect.is_some_and(|d| d != self.language.native) {
-                    return;
-                }
-                let sql = c.execution_sql(self.language.native, w, cx);
-                if self.source.pg()
-                    && let Some((analyze, _)) = explain::prefix(&sql)
-                {
-                    return self.request_plan(analyze, w, cx);
-                }
-                if c.history.last() != Some(&sql) {
-                    c.history.push(sql.clone());
-                    if c.history.len() > 30 {
-                        c.history.remove(0);
-                    }
-                }
-                c.show_history = false;
-                sql
-            }
-        };
-        doc.output.filter.update(cx, |v, cx| v.set_value("", w, cx));
-        doc.output.clear();
-        doc.output.sql = sql.clone();
-        doc.busy = true;
-        // A tab can have only one in-flight request. IDs are never reused on close or reorder.
-        let id = doc.id;
-        let source = self.source.clone();
-        let start = Instant::now();
-        let task = cx
-            .background_executor()
-            .spawn(async move { source.query(&sql) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |s, cx| {
-                if let Some(doc) = s.docs.iter_mut().find(|d| d.id == id) {
-                    doc.output.complete(result, start);
-                    doc.busy = false;
-                    cx.notify()
-                }
-            });
-        })
-        .detach();
-        cx.notify()
-    }
-
     fn close_doc(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.continue_close(
             CloseRequest {
@@ -389,13 +373,29 @@ impl Workspace {
             if !request.includes(id, doc.pinned) {
                 continue;
             }
+            if doc.output.pending_edits() || doc.output.writing() {
+                let i = self.docs.iter().position(|d| d.id == id).unwrap();
+                self.activate(i, w, cx);
+                let _reply = w.prompt(
+                    PromptLevel::Warning,
+                    if self.doc().output.writing() {
+                        tr::edit_wait()
+                    } else {
+                        tr::edit_pending()
+                    },
+                    None,
+                    &[tr::back()],
+                    cx,
+                );
+                return;
+            }
             let approval = &request.targets[&id];
             let draft = match &doc.content {
                 Content::Sql(c) if c.dirty => Some(c.editor.read(cx).value()),
                 _ => None,
             };
             let dirty = draft.is_some() && draft != approval.discard;
-            let busy = doc.busy && !approval.busy;
+            let busy = doc.busy() && !approval.busy;
             let message = match (dirty, busy) {
                 (false, false) => continue,
                 (true, false) => tr::unsaved_sql(),
@@ -416,7 +416,7 @@ impl Workspace {
                 answers,
                 cx,
             );
-            let busy = doc.busy;
+            let busy = doc.busy();
             cx.spawn_in(w, async move |this, cx| {
                 let answer = reply.await;
                 let _ = cx.update(|w, cx| {
@@ -502,7 +502,9 @@ impl Workspace {
             }
             Command::Refresh => {
                 self.activate(i, w, cx);
-                if let Some(index) = self.doc().table_index() {
+                if self.doc().is_monitor() {
+                    self.refresh_monitor(w, cx);
+                } else if let Some(index) = self.doc().table_index() {
                     if let Content::Table { page, .. } = &mut self.doc_mut().content {
                         *page = Page::Data;
                     }
@@ -515,18 +517,18 @@ impl Workspace {
                     return;
                 };
                 let sql = c.editor.read(cx).value().to_string();
-                let dialect = c.dialect;
+                let schema = c.schema.clone();
                 let name = tr::copy_title(&self.docs[i].name);
                 let mut doc = Document::console(self.allocate_id(), name, sql, w, cx);
                 if let Some(c) = doc.sql_mut() {
-                    c.set_dialect(dialect, cx);
+                    c.schema = schema;
                     c.saved.clear();
                     c.dirty = !c.editor.read(cx).value().is_empty();
                 }
                 self.add_doc(doc, w, cx);
             }
             Command::Rename => {
-                if self.docs[i].table_index().is_some() {
+                if !self.docs[i].is_sql() {
                     return;
                 }
                 self.activate(i, w, cx);
@@ -557,7 +559,40 @@ impl Workspace {
     pub fn shortcut(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-        if self.rename.is_some() {
+        if self.doc().output.export_scope.is_some() {
+            if key == "escape" {
+                self.doc_mut().output.export_scope = None;
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if self.edit_key(e, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if self.doc().output.edit_modal() {
+            return;
+        }
+        if self.definition.is_some() {
+            if key == "escape" {
+                self.dismiss_definition(w, cx);
+            } else {
+                return;
+            }
+        } else if self.parameters.is_some() {
+            if key == "escape" {
+                self.dismiss_parameters(w, cx);
+            } else {
+                return;
+            }
+        } else if self.grid_shortcut(e, w, cx) {
+            // Grid shortcuts compete with input bindings only when the sheet has focus.
+        } else if key == "escape" && self.doc().busy() && !self.completion.visible() {
+            self.stop_job(cx);
+        } else if self.rename.is_some() {
             match key {
                 "enter" => self.finish_rename(cx),
                 "escape" => {
@@ -567,12 +602,24 @@ impl Workspace {
                 _ => return,
             }
             self.activate(self.active, w, cx);
+        } else if (key == "h" && m.secondary() && m.alt)
+            || (key == "escape" && matches!(&self.doc().content,Content::Sql(c) if c.show_history))
+        {
+            self.toggle_history(w, cx);
+        } else if key == "f12" && !m.modified() {
+            self.go_to_object(w, cx);
+        } else if key == "l" && m.secondary() && m.alt {
+            self.format_sql(w, cx);
         } else if key == "space"
             && (m.control || m.platform)
             && let Content::Sql(c) = &self.doc().content
             && !c.show_history
         {
-            self.request_completion(w, cx);
+            if m.shift {
+                self.request_signature(w, cx);
+            } else {
+                self.request_completion(w, cx);
+            }
         } else if key == "tab" && m.control {
             let n = self.docs.len();
             self.activate((self.active + if m.shift { n - 1 } else { 1 }) % n, w, cx)
@@ -582,7 +629,7 @@ impl Workspace {
             }
         } else if key == "f2" && !m.modified() {
             self.command(self.doc().id, Command::Rename, w, cx);
-        } else if key == "f5" && self.doc().table_index().is_some() {
+        } else if key == "f5" && !self.doc().is_sql() {
             self.command(self.doc().id, Command::Refresh, w, cx);
         } else if m.secondary() && !m.alt {
             match key {
@@ -590,10 +637,11 @@ impl Workspace {
                 "t" => self.new_console(w, cx),
                 "w" => self.close_doc(self.doc().id, w, cx),
                 "o" => self.open_files(false, w, cx),
-                "s" if self.doc().table_index().is_none() => {
-                    self.save_sql(self.doc().id, m.shift, None, w, cx)
+                "s" if self.doc().is_sql() => self.save_sql(self.doc().id, m.shift, None, w, cx),
+                "enter" if m.shift && self.doc().is_sql() => {
+                    self.request_batch(run::Mode::Script, w, cx)
                 }
-                "enter" if self.doc().table_index().is_none() => self.run(w, cx),
+                "enter" if self.doc().is_sql() => self.run(w, cx),
                 _ => return,
             }
         } else {
@@ -608,7 +656,7 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
         let view = cx.weak_entity();
-        let (id, sql, pinned) = (doc.id, doc.table_index().is_none(), doc.pinned);
+        let (id, sql, pinned) = (doc.id, doc.is_sql(), doc.pinned);
 
         move |mut menu, w, cx| {
             let closed = view
@@ -691,8 +739,10 @@ impl Workspace {
             let id = d.id;
             let icon = if d.pinned {
                 "pin"
-            } else if d.busy {
+            } else if d.busy() {
                 "time"
+            } else if d.is_monitor() {
+                "activity"
             } else if let Some(k) = d.table_index() {
                 if self.tables[k].view { "panel" } else { "grid" }
             } else {
@@ -705,10 +755,14 @@ impl Workspace {
                 .px_3()
                 .flex_none()
                 .cursor_pointer()
-                .hover(move |e| e.bg(p.hover))
+                .when(!active, |tab| tab.hover(move |e| e.bg(p.hover)))
                 .border_t_2()
-                .border_color(if active { p.blue } else { p.panel })
-                .when(active, |e| e.bg(p.bg))
+                .border_color(if active { p.blue } else { rgba(0) })
+                .when(active, |e| {
+                    e.bg(p.bg)
+                        .when(p.light, |e| e.font_weight(FontWeight::SEMIBOLD))
+                })
+                .when(!active && p.light, |e| e.text_color(p.muted))
                 .child(glyph(icon).text_color(if active { p.blue } else { p.muted }));
             if let Some((_, field)) = self.rename.as_ref().filter(|(k, _)| *k == id) {
                 tab = tab
@@ -721,7 +775,7 @@ impl Workspace {
             } else {
                 tab = tab
                     .child(div().max_w(px(185.)).truncate().child(d.name.clone()))
-                    .when(d.dirty(), |e| {
+                    .when(d.dirty() || d.output.pending_edits(), |e| {
                         e.child(div().rounded_full().size(px(6.)).bg(p.blue))
                     })
                     .when(!d.pinned, |e| {
@@ -733,7 +787,7 @@ impl Workspace {
                         ))
                     })
                     .on_click(cx.listener(move |s, e: &ClickEvent, w, cx| {
-                        if e.click_count() >= 2 && s.docs[i].table_index().is_none() {
+                        if e.click_count() >= 2 && s.docs[i].is_sql() {
                             s.command(id, Command::Rename, w, cx)
                         } else {
                             s.activate(i, w, cx)
@@ -753,7 +807,7 @@ impl Workspace {
             .gap_1()
             .pr_2()
             .flex_none()
-            .bg(p.panel)
+            .bg(ui::panel_tint(p.panel, cx))
             .border_b_1()
             .border_color(p.line)
             .child(tabs)

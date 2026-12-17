@@ -63,10 +63,14 @@ impl Lsp {
         self.update_document_colors(text, window, cx);
     }
 
+    pub(super) fn cancel_hover(&mut self) {
+        self._hover_task = Task::ready(Ok(()));
+    }
+
     /// Reset all LSP states.
     pub(crate) fn reset(&mut self) {
         self.document_colors.clear();
-        self._hover_task = Task::ready(Ok(()));
+        self.cancel_hover();
         self._document_color_task = Task::ready(Ok(()));
     }
 }

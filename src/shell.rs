@@ -1,8 +1,11 @@
 use super::*;
 use crate::i18n as tr;
 mod settings;
+pub(crate) use settings::Preferences;
+mod databases;
 mod tree;
 use connect::Manager;
+use databases::Opening;
 use tree::{Branches, Tree};
 
 pub struct OpenConnections;
@@ -25,6 +28,8 @@ pub enum ManagerEvent {
 impl EventEmitter<ManagerEvent> for Manager {}
 
 struct Session {
+    parent: Option<EntityId>,
+    opening: std::collections::HashMap<String, Opening>,
     name: String,
     view: Entity<Workspace>,
     branches: Branches,
@@ -35,6 +40,7 @@ pub struct Shell {
     sessions: Vec<Session>,
     active: usize,
     manager: Option<Entity<Manager>>,
+    designer: Option<Entity<designer::Designer>>,
     preferences: settings::Preferences,
     settings: Option<settings::Dialog>,
     settings_unreadable: bool,
@@ -50,10 +56,12 @@ impl Shell {
         }
         let preferences = loaded.unwrap_or_default();
         preferences.apply(cx);
+        ui::apply_backdrop(preferences, w, cx);
         let mut shell = Self {
             sessions: vec![],
             active: 0,
             manager: None,
+            designer: None,
             preferences,
             settings: None,
             settings_unreadable,
@@ -63,11 +71,12 @@ impl Shell {
         shell
     }
     fn demo(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let tables = Source::Demo.catalog().expect("Схема демобазы");
-        let history = history::History::load(&Source::Demo);
-        let view = cx
-            .new(|cx| Workspace::new(Source::Demo, tables, history, self.preferences.light, w, cx));
-        self.add(Source::Demo.label(), view, w, cx)
+        let src = Source::demo();
+        let tables = src.catalog().expect("Схема демобазы");
+        let history = history::History::load(&src);
+        let label = src.label();
+        let view = cx.new(|cx| Workspace::new(src, tables, history, self.preferences.light, w, cx));
+        self.add(label, view, w, cx)
     }
     fn add(
         &mut self,
@@ -76,23 +85,10 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let subscription =
-            cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| s.manage(w, cx));
-        let changed = cx.subscribe(&view, |s, view, _: &catalog::Changed, cx| {
-            if let Some(session) = s.sessions.iter_mut().find(|it| it.view == view) {
-                session.branches.sync(view.read(cx));
-                s.reindex(cx);
-            }
-        });
-        let branches = Branches::new(view.read(cx));
-        self.sessions.push(Session {
-            name,
-            view,
-            branches,
-            _subscriptions: [subscription, changed],
-        });
-        self.select(self.sessions.len() - 1, w, cx);
+        let index = self.attach(name, view, None, w, cx);
+        self.select(index, w, cx);
         if !self.tree.find.read(cx).value().is_empty() {
+            self.tree.query.clear();
             self.tree.find.update(cx, |v, cx| v.set_value("", w, cx));
         }
         self.reindex(cx);
@@ -100,7 +96,46 @@ impl Shell {
             .scroll
             .scroll_to_item_strict(self.tree.rows.root(self.active), ScrollStrategy::Top);
     }
+    fn attach(
+        &mut self,
+        name: String,
+        view: Entity<Workspace>,
+        parent: Option<EntityId>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let subscription =
+            cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| s.manage(w, cx));
+        let changed = cx.subscribe(&view, |s, view, _: &catalog::Changed, cx| {
+            if let Some(session) = s.sessions.iter_mut().find(|it| it.view == view) {
+                if session.branches.sync(view.read(cx)) {
+                    session.prime_counts(cx);
+                }
+                s.reindex(cx);
+            }
+        });
+        let branches = Branches::new(view.read(cx));
+        self.sessions.push(Session {
+            parent,
+            opening: Default::default(),
+            name,
+            view,
+            branches,
+            _subscriptions: [subscription, changed],
+        });
+        let index = self.sessions.len() - 1;
+        self.sessions[index].prime_counts(cx);
+        index
+    }
     fn select(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.designer.is_some() {
+            return;
+        }
+        if self.active != index
+            && let Some(old) = self.sessions.get(self.active)
+        {
+            old.view.update(cx, |v, _| v.pause_monitor());
+        }
         self.active = index;
         w.set_window_title(&format!("{} — DB Hero", self.sessions[index].name));
         self.sessions[index]
@@ -109,6 +144,30 @@ impl Shell {
         cx.notify()
     }
     pub fn should_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let designer = self.designer.as_ref().map(|d| d.read(cx));
+        if designer.is_some_and(|d| d.applying()) {
+            let _reply = w.prompt(
+                PromptLevel::Warning,
+                designer::messages::wait(),
+                None,
+                &[tr::back()],
+                cx,
+            );
+            return false;
+        }
+        let draft = designer.is_some_and(|d| d.dirty());
+        let docs = || self.sessions.iter().flat_map(|s| &s.view.read(cx).docs);
+        if docs().any(|d| d.output.writing()) {
+            let _reply = w.prompt(
+                PromptLevel::Warning,
+                tr::edit_wait(),
+                None,
+                &[tr::back()],
+                cx,
+            );
+            return false;
+        }
+        let pending = docs().any(|d| d.output.pending_edits());
         let mut saved = true;
         for session in &self.sessions {
             saved &= session.view.update(cx, |v, cx| v.flush_tabs(cx));
@@ -116,18 +175,26 @@ impl Shell {
         let busy = self
             .sessions
             .iter()
-            .any(|session| session.view.read(cx).docs.iter().any(|d| d.busy));
-        if saved && !busy {
+            .any(|session| session.view.read(cx).docs.iter().any(|d| d.busy()));
+        if saved && !busy && !pending && !draft {
             return true;
+        }
+        let mut notices = Vec::new();
+        if draft {
+            notices.push(designer::messages::unsaved());
+        }
+        if !saved {
+            notices.push(tr::unsaved_tabs());
+        } else if busy {
+            notices.push(tr::busy_exit());
+        }
+        if pending {
+            notices.push(tr::edit_unsaved());
         }
         let answer = w.prompt(
             PromptLevel::Warning,
             tr::exit_question(),
-            Some(if !saved {
-                tr::unsaved_tabs()
-            } else {
-                tr::busy_exit()
-            }),
+            Some(&notices.join(" ")),
             &[tr::back(), tr::quit_anyway()],
             cx,
         );
@@ -141,18 +208,41 @@ impl Shell {
     }
     fn close(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         let id = self.sessions[index].view.entity_id();
-        let saved = self.sessions[index]
-            .view
-            .update(cx, |v, cx| v.flush_tabs(cx));
+        let docs = || {
+            self.sessions
+                .iter()
+                .filter(|s| s.belongs_to(id))
+                .flat_map(|s| &s.view.read(cx).docs)
+        };
+        if docs().any(|d| d.output.writing()) {
+            let _reply = w.prompt(
+                PromptLevel::Warning,
+                tr::edit_wait(),
+                None,
+                &[tr::back()],
+                cx,
+            );
+            return;
+        }
+        let pending = docs().any(|d| d.output.pending_edits());
+        let mut saved = true;
+        for session in self.sessions.iter().filter(|s| s.belongs_to(id)) {
+            saved &= session.view.update(cx, |v, cx| v.flush_tabs(cx));
+        }
         let message = if !saved {
             tr::disconnect_unsaved()
         } else {
             tr::disconnect_notice()
         };
+        let message = if pending {
+            format!("{message} {}", tr::edit_unsaved())
+        } else {
+            message.to_owned()
+        };
         let reply = w.prompt(
             PromptLevel::Warning,
             &tr::disconnect_question(&self.sessions[index].name),
-            Some(message),
+            Some(&message),
             &[tr::cancel(), tr::close()],
             cx,
         );
@@ -161,16 +251,17 @@ impl Shell {
                 let _ = cx.update(|w, cx| {
                     this.update(cx, |s, cx| {
                         if let Some(i) = s.sessions.iter().position(|v| v.view.entity_id() == id) {
-                            s.sessions.remove(i);
+                            let active = s.sessions[s.active].view.entity_id();
+                            s.sessions.retain(|v| !v.belongs_to(id));
                             s.reindex(cx);
                             if s.sessions.is_empty() {
                                 s.demo(w, cx);
                             } else {
-                                let next = if i < s.active {
-                                    s.active - 1
-                                } else {
-                                    s.active.min(s.sessions.len() - 1)
-                                };
+                                let next = s
+                                    .sessions
+                                    .iter()
+                                    .position(|v| v.view.entity_id() == active)
+                                    .unwrap_or(i.min(s.sessions.len() - 1));
                                 s.select(next, w, cx);
                             }
                         }
@@ -180,6 +271,54 @@ impl Shell {
         })
         .detach()
     }
+    fn create_table(&mut self, s: usize, schema: String, w: &mut Window, cx: &mut Context<Self>) {
+        if self.manager.is_some()
+            || self.settings.is_some()
+            || self.designer.is_some()
+            || !db::create::supports(self.sessions[s].view.read(cx).source.dialect(), &schema)
+        {
+            return;
+        }
+        self.select(s, w, cx);
+        let workspace = self.sessions[s].view.clone();
+        let dialog = cx.new(|cx| {
+            designer::Designer::new(
+                workspace.clone(),
+                schema.clone(),
+                self.preferences.light,
+                w,
+                cx,
+            )
+        });
+        cx.subscribe_in(
+            &dialog,
+            w,
+            move |shell, view, event: &designer::Closed, w, cx| {
+                if shell.designer.as_ref() != Some(view) {
+                    return;
+                }
+                shell.designer = None;
+                if !matches!(event, designer::Closed::Cancelled) {
+                    workspace.update(cx, |v, cx| v.refresh_catalog(cx));
+                }
+                if let designer::Closed::Created(text) = event {
+                    use gpui_component::{WindowExt, notification::Notification};
+                    if let Some(session) = shell.sessions.iter_mut().find(|s| s.view == workspace) {
+                        session.branches.expand_schema(&schema);
+                    }
+                    w.push_notification(Notification::success(text.clone()), cx);
+                }
+                if let Some(i) = shell.sessions.iter().position(|s| s.view == workspace) {
+                    shell.select(i, w, cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.designer = Some(dialog);
+        cx.notify();
+    }
+
     fn manage(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.manager.is_some() {
             return;
@@ -201,7 +340,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::new(self.preferences.light);
         let current = &self.sessions[self.active];
         let mut body = col().relative().flex_1().child(
@@ -246,16 +385,32 @@ impl Render for Shell {
                     ),
             );
         }
+        if let Some(dialog) = &self.designer {
+            body = body.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(rgba(0x00000066))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_3()
+                    .child(dialog.clone()),
+            );
+        }
         if let Some(dialog) = &self.settings {
             body = body.child(dialog.render(p, cx));
         }
         col()
             .size_full()
-            .font_family("Segoe UI")
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(13.))
             .text_color(p.text)
-            .bg(p.bg)
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.designer.is_some() {
+                    return;
+                }
                 if s.settings_key(e, w, cx) {
                     cx.stop_propagation();
                     return;
@@ -274,11 +429,11 @@ impl Render for Shell {
                             w.remove_window()
                         }
                     }))
-                    .bg(p.bar)
+                    .bg(ui::toolbar_tint(p.bar, cx))
                     .border_color(p.line)
                     .child(row().child(app_icon()).child(bold("DB Hero")))
                     .child(div().truncate().child(current.name.clone())),
             )
-            .child(body)
+            .child(body.children(gpui_component::Root::render_notification_layer(w, cx)))
     }
 }

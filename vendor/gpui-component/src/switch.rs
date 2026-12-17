@@ -1,12 +1,12 @@
 use crate::{
-    h_flex, text::Text, tooltip::Tooltip, ActiveTheme, Disableable, Side, Sizable, Size, StyledExt,
+    ActiveTheme, Disableable, Side, Sizable, Size, StyledExt, h_flex, text::Text, tooltip::Tooltip,
 };
 use gpui::{
-    div, prelude::FluentBuilder as _, px, Animation, AnimationExt as _, App, ElementId,
-    InteractiveElement, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 /// A Switch element that can be toggled on or off.
 #[derive(IntoElement)]
@@ -91,7 +91,20 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
         let on_click = self.on_click.clone();
-        let toggle_state = window.use_keyed_state(self.id.clone(), cx, |_, _| checked);
+        let progress = if !self.disabled
+            && cx
+                .try_global::<crate::animation::Motion>()
+                .is_none_or(|motion| motion.0)
+        {
+            let transition = window.use_keyed_state(self.id.clone(), cx, |_, _| {
+                crate::animation::Transition::new(checked)
+            });
+            transition.update(cx, |t, _| t.sample(checked, window))
+        } else if checked {
+            1.
+        } else {
+            0.
+        };
 
         let (bg, toggle_bg) = match checked {
             true => (cx.theme().primary, cx.theme().switch_thumb),
@@ -152,40 +165,7 @@ impl RenderOnce for Switch {
                                 .bg(toggle_bg)
                                 .shadow_md()
                                 .size(bar_width)
-                                .map(|this| {
-                                    let prev_checked = toggle_state.read(cx);
-                                    if !self.disabled && *prev_checked != checked {
-                                        let duration = Duration::from_secs_f64(0.15);
-                                        cx.spawn({
-                                            let toggle_state = toggle_state.clone();
-                                            async move |cx| {
-                                                cx.background_executor().timer(duration).await;
-                                                _ = toggle_state
-                                                    .update(cx, |this, _| *this = checked);
-                                            }
-                                        })
-                                        .detach();
-
-                                        this.with_animation(
-                                            ElementId::NamedInteger("move".into(), checked as u64),
-                                            Animation::new(duration),
-                                            move |this, delta| {
-                                                let max_x = bg_width - bar_width - inset * 2;
-                                                let x = if checked {
-                                                    max_x * delta
-                                                } else {
-                                                    max_x - max_x * delta
-                                                };
-                                                this.left(x)
-                                            },
-                                        )
-                                        .into_any_element()
-                                    } else {
-                                        let max_x = bg_width - bar_width - inset * 2;
-                                        let x = if checked { max_x } else { px(0.) };
-                                        this.left(x).into_any_element()
-                                    }
-                                }),
+                                .left((bg_width - bar_width - inset * 2) * progress),
                         ),
                 )
                 .when_some(self.label, |this, label| {
@@ -202,10 +182,8 @@ impl RenderOnce for Switch {
                         .map(|c| c.clone())
                         .filter(|_| !self.disabled),
                     |this, on_click| {
-                        let toggle_state = toggle_state.clone();
                         this.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
-                            _ = toggle_state.update(cx, |this, _| *this = checked);
                             on_click(&!checked, window, cx);
                         })
                     },

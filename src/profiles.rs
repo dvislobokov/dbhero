@@ -1,4 +1,7 @@
-use crate::db::pg::Mode;
+use crate::db::{
+    pg::Mode,
+    server::{Engine, Options as ServerOptions},
+};
 use crate::i18n as tr;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -13,6 +16,9 @@ use zeroize::Zeroizing;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "driver", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Settings {
+    Mysql(ServerOptions),
+    Mariadb(ServerOptions),
+    Mssql(ServerOptions),
     Sqlite {
         file: PathBuf,
     },
@@ -131,14 +137,23 @@ impl Profile {
             settings,
         }
     }
-    pub fn postgres(&self) -> bool {
-        matches!(self.settings, Settings::Postgres { .. })
+    pub fn driver(&self) -> usize {
+        match self.settings {
+            Settings::Sqlite { .. } => 1,
+            Settings::Postgres { .. } => 2,
+            Settings::Mysql(_) => 3,
+            Settings::Mssql(_) => 4,
+            Settings::Mariadb(_) => 6,
+        }
+    }
+    fn needs_credentials(&self) -> bool {
+        !matches!(self.settings, Settings::Sqlite { .. })
     }
     fn fingerprint(&self) -> Result<[u8; 32]> {
         Ok(Sha256::digest(serde_json::to_vec(&self.settings)?).into())
     }
     pub fn read_secrets(&self) -> Result<Secrets> {
-        if !self.postgres() {
+        if !self.needs_credentials() {
             return Ok(Secrets::default());
         }
         let data = Zeroizing::new(
@@ -177,7 +192,7 @@ impl Profile {
             } else {
                 items.push(self.clone());
             }
-            if self.postgres() {
+            if self.needs_credentials() {
                 let data = Zeroizing::new(serde_json::to_vec(&Credential {
                     fingerprint: self.fingerprint()?,
                     secrets,
@@ -201,7 +216,7 @@ impl Profile {
         Ok(())
     }
     fn remove_secret(&self) -> Result<()> {
-        if self.postgres() {
+        if self.needs_credentials() {
             match entry(self.id)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => (),
                 Err(_) => anyhow::bail!(tr::delete_credentials()),
@@ -229,6 +244,9 @@ impl Profile {
         use postgres::config::ChannelBinding;
         match &self.settings {
             Settings::Sqlite { file } => Ok(Source::File(file.clone())),
+            Settings::Mariadb(o) => o.prepare(Engine::Maria, &secrets.user, &secrets.password),
+            Settings::Mysql(o) => o.prepare(Engine::Mysql, &secrets.user, &secrets.password),
+            Settings::Mssql(o) => o.prepare(Engine::Ms, &secrets.user, &secrets.password),
             Settings::Postgres {
                 host,
                 port,
@@ -306,6 +324,55 @@ mod tests {
                 channel_binding: Binding::Prefer,
             },
         )
+    }
+
+    #[test]
+    fn network_profiles_bind_driver_and_endpoint_without_login() -> Result<()> {
+        use crate::db::server::Tls;
+        let o = ServerOptions {
+            host: "one.test".into(),
+            database: "team".into(),
+            port: 1234,
+            tls: Tls::VerifyFull,
+            ca: None,
+            connect_timeout: 6,
+            statement_timeout: 8000,
+        };
+        let secrets = Secrets {
+            user: "alice-private".into(),
+            password: "pw-not-stored".into(),
+            key_password: String::new(),
+        };
+        let mut ids = std::collections::HashSet::new();
+        let mut keys = std::collections::HashSet::new();
+        for (settings, driver) in [
+            (Settings::Mysql(o.clone()), 3),
+            (Settings::Mssql(o.clone()), 4),
+            (Settings::Mariadb(o.clone()), 6),
+        ] {
+            let profile = Profile::new("One".into(), settings);
+            let json = serde_json::to_string(&profile)?;
+            assert!(
+                !json.contains("alice-private")
+                    && !json.contains("pw-not-stored")
+                    && !json.contains("password")
+            );
+            let copy: Profile = serde_json::from_str(&json)?;
+            assert_eq!(copy.driver(), driver);
+            assert!(ids.insert(copy.fingerprint()?));
+            let src = copy.prepare(&secrets)?;
+            assert!(keys.insert(crate::history::source_key(&src)));
+            assert_eq!(src.driver(), driver);
+            let mut other = o.clone();
+            other.host = "two.test".into();
+            let src = other.prepare(
+                Engine::from_id(driver).unwrap(),
+                &secrets.user,
+                &secrets.password,
+            )?;
+            assert!(keys.insert(crate::history::source_key(&src)));
+        }
+        Ok(())
     }
 
     #[test]

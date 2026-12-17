@@ -25,7 +25,7 @@ impl Language {
         });
     }
 
-    fn current() -> Self {
+    pub(crate) fn current() -> Self {
         match &*gpui_component::locale() {
             "ru" => Self::Ru,
             _ => Self::En,
@@ -79,8 +79,6 @@ messages! {
     bytes => "Bytes", "Байты";
     step => "step", "шаг";
 
-    editor_only => "Editor only", "Без выполнения";
-    running => "Running…", "Выполняется…";
     run => "Run", "Выполнить";
     completion_hint => "Suggestions · Ctrl+Space", "Подсказки · Ctrl+Space";
     history => "History", "История";
@@ -90,6 +88,7 @@ messages! {
     executing => "Executing…", "Выполнение…";
     demo => "Demo database", "Демобаза";
     read_only => "Read only", "Только чтение";
+    read_only_console => "Read-only console", "Консоль только для чтения";
     autosave_off => "Tab autosave unavailable", "Автосохранение вкладок недоступно";
     connections => "Connections", "Подключения";
 
@@ -199,7 +198,6 @@ messages! {
     partial_restore => "Some tabs could not be opened", "Набор открыт частично";
     missing_objects(missing) => "Missing objects: {missing}", "Не найдено объектов: {missing}";
 
-    filter => "Filter", "Фильтр";
     elapsed(ms) => "{ms} ms", "{ms} мс";
     copy_value => "Copy value", "Копировать значение";
     copy_row => "Copy row", "Копировать строку";
@@ -209,19 +207,20 @@ messages! {
     reset_sort => "Clear sorting", "Сбросить сортировку";
     result => "Result", "Результат";
     plan => "Plan", "План";
-    preview(count) => "{count} · first 200", "{count} · первые 200";
     copy => "Copy", "Копировать";
     copied => "Copied", "Скопировано";
     record => "Record", "Запись";
     export => "Export", "Экспорт";
     query_running => "Running query…", "Выполняется запрос…";
-    run_hint => "Press Ctrl+Enter to run a query", "Выполните запрос с помощью Ctrl+Enter";
+    run_hint => "Run query", "Выполнить запрос";
     visible(count) => "Visible · {count}", "Видимые · {count}";
     whole_table => "Entire table", "Вся таблица";
     whole_query => "Entire query", "Весь запрос";
-    save_dialog => "Save…", "Сохранить…";
+    export_scope => "Rows to export", "Какие строки выгрузить";
+    export_table_hint => "Reads all pages with the current server filters.", "Все страницы с учётом фильтров на сервере.";
+
     export_all => "Runs the last query again without grid filters or sorting. SQL LIMIT still applies.", "Последний запрос выполнится заново без фильтра и сортировки сетки. LIMIT в SQL сохранится.";
-    export_preview => "Exports filtered and sorted rows from the first 200 rows.", "Только строки из первых 200 с учётом фильтра и сортировки.";
+    export_preview => "Only the current page with its filters and sort order.", "Текущая страница с учётом фильтра и сортировки.";
     export_visible => "Exports the filtered and sorted result.", "Строки из результата с учётом фильтра и сортировки.";
     export_progress(count) => "Export · {count} rows", "Экспорт · {count} строк";
     cancelling => "Cancelling…", "Отмена…";
@@ -301,7 +300,12 @@ messages! {
     demo_description => "Explore customers, orders, indexes, relationships, a view and a trigger. The demo is read-only.", "Таблицы клиентов и заказов, индексы, связи, представление и триггер. Данные доступны только для чтения.";
     name => "Name", "Название";
     file => "File", "Файл";
-    file_read_only => "The file opens in read-only mode.", "Файл открывается только для чтения.";
+    file_read_only => "Open an existing file or create one. Right-click main in Objects to create a table.", "Откройте файл или создайте новый. Для создания таблицы нажмите правой кнопкой на main в дереве объектов.";
+    sqlite_read_only => "The SQLite file is read-only.", "Файл SQLite доступен только для чтения.";
+    ddl_step(n) => "DDL statement {n}", "Оператор DDL №{n}";
+    sqlite_new_file => "Create database file…", "Создать файл базы…";
+    sqlite_file_exists => "This file already exists. Open it with Browse or choose another name.", "Такой файл уже существует. Откройте его через «Обзор» или выберите другое имя.";
+    sqlite_file_created => "Database file created. Click Connect to open it.", "Файл базы создан. Нажмите «Подключиться», чтобы открыть его.";
     host => "Host", "Хост";
     credentials_hint => "Credentials are saved only in the system keychain. Leave the database password blank for certificate authentication.", "Логин и пароли сохраняются только в системном хранилище. Для входа по сертификату пароль базы можно не указывать.";
     tls_disable => "No TLS. Use only on a trusted network or through a tunnel.", "Соединение без TLS. Используйте только в доверенной сети или через туннель.";
@@ -415,6 +419,307 @@ messages! {
     database_hint => "database", "база";
     cursor_hint => "cursor", "курсор";
     collection_hint => "collection", "коллекция";
-    dialect_connected => " · connected", " · подключено";
-    dialect_editor => " · editor", " · редактор";
+
+    query_cancelled => "Query cancelled", "Запрос отменён";
+    query_timeout => "Query timed out", "Превышено время выполнения запроса";
+    schema_missing(name) => "Schema “{name}” is unavailable. Select another schema.", "Схема «{name}» недоступна. Выберите другую схему.";
+    context_changed => "The database or search path changed. Run the query again before paging or exporting.", "База или путь поиска схем изменились. Выполните запрос заново перед переходом по страницам или экспортом.";
+    no_schema_change => "This connection uses the database’s default schema.", "Это подключение использует схему базы по умолчанию.";
+    blocked_sql => "Only a single read-only SELECT is allowed. Check the syntax and the selected database.", "Разрешён один запрос SELECT на чтение. Проверьте синтаксис и базу данных.";
+    invalid_server_tls => "Check the TLS mode and CA file.", "Проверьте режим TLS и файл CA.";
+    too_many_results => "Too many result sets", "Слишком много наборов результатов";
+
+    db_events => "Events", "События";
+    synonyms => "Synonyms", "Синонимы";
+
+    readonly_login => "Use an account with SELECT permissions only. Saved credentials go to the system keychain.", "Используйте учётную запись с доступом только на чтение. Логин и пароль сохраняются в системном хранилище.";
+    tls_no_verify => "TLS is required. The server certificate is not verified. Use only on a trusted network or through a tunnel.", "TLS обязателен. Сертификат сервера не проверяется. Используйте только в доверенной сети или через туннель.";
+    statement_timeout_hint => "Use 0 for no query timeout.", "Ноль отключает ограничение времени запроса.";
+
+    default_schema(path) => "Default · {path}", "По умолчанию · {path}";
+    use_schema => "Use in current console", "Выбрать в текущей консоли";
+    schema_console => "New console in this schema", "Новая консоль в этой схеме";
+
+    query_params => "Query parameters", "Параметры запроса";
+    param_value => "Value", "Значение";
+    text_value => "Text", "Текст";
+    number_value => "Number", "Число";
+    bad_value(name) => "Invalid value for {name}", "Проверьте значение параметра {name}";
+    stop_query => "Stop", "Остановить";
+    stopping => "Stopping…", "Останавливаю…";
+    failed_statement(n,error) => "Statement {n} · {error}", "Запрос {n} · {error}";
+    sql_location(line,column,error) => "Line {line}, column {column} · {error}", "Строка {line}, столбец {column} · {error}";
+    script_hint => "Run script or selection · Ctrl+Shift+Enter", "Выполнить скрипт или выделение · Ctrl+Shift+Enter";
+    previous_result => "Previous result", "Предыдущий результат";
+    page_range(page,start,end) => "Page {page} · {start}–{end}", "Стр. {page} · {start}–{end}";
+    page_rows(n) => "{n} rows", "{n} строк";
+    page_first => "First page", "Первая страница";
+    page_prev => "Previous page · Page Up", "Предыдущая страница · Page Up";
+    page_next => "Next page · Page Down", "Следующая страница · Page Down";
+    page_size => "Rows per page", "Строк на странице";
+
+    contains_text => "Contains", "Содержит";
+    server_filter => "Filter column…", "Фильтр по столбцу…";
+    filter_value => "Filter by this value", "Оставить строки с этим значением";
+    clear_filters => "Clear filters", "Сбросить фильтры";
+    filter_applied => "Server filters", "Фильтры на сервере";
+    apply_filter => "Apply", "Применить";
+    open_related(name) => "Related rows · {name}", "Связанные строки · {name}";
+    unstable_page => "No primary key. Page order may change.", "Нет первичного ключа. Порядок строк на страницах может меняться.";
+    loaded_rows_only => "Search this page", "Поиск на странице";
+    copy_area => "Copy selection", "Копировать выделение";
+    copy_headings => "Copy with headers", "Копировать с заголовками";
+
+    cell_value => "Value", "Значение";
+    pretty_value => "Format JSON and XML", "Форматировать JSON и XML";
+
+    format_hint => "Format SQL or selection · Ctrl+Alt+L", "Форматировать SQL или выделение · Ctrl+Alt+L";
+    format_unsafe => "Could not preserve all SQL tokens. The editor was left unchanged.", "Не удалось сохранить все элементы SQL. Текст остался без изменений.";
+
+    no_definition => "Could not identify a unique object at the cursor.", "Не удалось однозначно определить объект под курсором.";
+    go_to_object => "Open definition · F12 or Ctrl+click", "Открыть определение · F12 или Ctrl+щелчок";
+
+    auto_schema(name) => "Auto · {name}", "Авто · {name}";
+    insert_identifier => "Insert name into editor", "Вставить имя в редактор";
+    where_console => "New console with WHERE", "Новая консоль с WHERE";
+    search_queries => "Search SQL or schema", "Поиск по SQL или схеме";
+    query_ok => "Success", "Успешно";
+    query_failed => "Failed", "Ошибка";
+    query_stopped => "Cancelled", "Отменён";
+    history_open => "Open in a new console", "Открыть в новой консоли";
+    history_session => "Runs in this console · current session", "Запуски этой консоли за сеанс";
+    history_empty_filter => "No matching queries", "По этому запросу ничего не найдено";
+    clear_runs => "Clear run history", "Очистить историю запусков";
+
+    pin_column => "Pin to the left", "Закрепить слева";
+    unpin_column => "Unpin column", "Открепить столбец";
+    fit_column => "Fit to contents", "Подобрать ширину";
+    hide_column => "Hide column", "Скрыть столбец";
+    reset_columns => "Reset columns", "Сбросить вид столбцов";
+    restore_columns(number) => "Show hidden columns ({number})", "Показать скрытые столбцы ({number})";
+    column_size_hint => "Drag to resize · double-click to fit", "Потяните границу для изменения ширины или дважды нажмите для подбора";
+    column_export_hint => "Full export includes hidden columns", "При полном экспорте выгрузятся и скрытые столбцы";
+
+    grid_settings => "Results", "Результаты";
+    row_density => "Row spacing in the grid and tree", "Высота строк в таблице и дереве";
+    page_default => "Default rows per page", "Строк на странице по умолчанию";
+    page_new_query => "Applies to new queries and newly opened tables. Existing results keep their current page.", "Применяется к новым запросам и открываемым таблицам. Текущие результаты сохраняют свою страницу.";
+    auto_suggestions => "Show suggestions while typing", "Подсказки при вводе";
+    local_validation => "Check syntax while typing", "Проверять синтаксис при вводе";
+    format_uppercase => "Uppercase SQL keywords on format", "Ключевые слова в верхнем регистре при форматировании";
+    format_spaces => "Indentation for SQL formatting", "Отступ при форматировании SQL";
+    spaces_count(n) => "{n} spaces", "{n} пробела";
+    on_setting => "On", "Вкл";
+    off_setting => "Off", "Выкл";
+    runs_kept => "Recent runs per console", "Последние запуски на консоль";
+    runs_note => "The run list stays in memory. Tab drafts are saved separately.", "Список запусков хранится в памяти. Черновики вкладок сохраняются отдельно.";
+
+    history_off => "Run history is turned off in Settings → General", "История запусков отключена в разделе «Настройки → Основные»";
+
+    view_definition => "Show definition", "Показать определение";
+    table_comment => "Table comment", "Комментарий к таблице";
+    copy_table_comment => "Copy table comment", "Копировать комментарий таблицы";
+    load_definition => "Loading definition…", "Загружаю определение…";
+    definition_failed => "Could not load the definition. Check the connection, permissions and object name.", "Не удалось загрузить определение. Проверьте подключение, права и имя объекта.";
+
+    next_signature => "Next overload · Ctrl+Shift+Space", "Следующая сигнатура · Ctrl+Shift+Пробел";
+
+    editable_only => "Only base tables with a primary key and transactional storage can be edited.", "Нужна обычная таблица с первичным ключом и поддержкой транзакций.";
+    edit_refresh => "The table structure or source changed. Reload the table before editing.", "Изменилась структура таблицы или источник. Обновите таблицу перед правкой.";
+    edit_key_missing => "This row has a missing or ambiguous key. Reload the table.", "Ключ строки отсутствует или неоднозначен. Обновите таблицу.";
+    edit_generated(name) => "Column “{name}” is read-only.", "Столбец «{name}» доступен только для чтения.";
+    edit_required(name) => "Enter a value for “{name}”.", "Заполните столбец «{name}».";
+    edit_hex(name) => "Use pairs of hexadecimal digits for “{name}”, starting with 0x.", "Для «{name}» укажите 0x и пары шестнадцатеричных цифр.";
+    edit_numeric(name) => "Check the numeric value in “{name}”.", "Проверьте число в столбце «{name}».";
+    edit_conflict => "The row was changed or removed by another session. Reload it to see the current values.", "Другая сессия изменила или удалила строку. Обновите данные для сверки.";
+    edit_count(n) => "One affected row expected, got {n}.", "Ожидалось изменение одной строки, затронуто {n}.";
+    edit_failure(n) => "Change {n} failed.", "Не прошла правка № {n}.";
+    edit_empty => "There are no pending changes.", "Нет изменений для записи.";
+    edit_commit_unknown => "No commit confirmation. Check the data before retrying.", "Нет подтверждения COMMIT. Проверьте данные перед повторным запуском.";
+    edit_stale => "Reload the table before editing again.", "Перед следующей правкой обновите данные.";
+
+    edit_data => "Edit cell", "Изменить ячейку";
+    edit_active => "Editing", "Правка";
+    edit_manual => "Review before saving", "Запись с подтверждением";
+    edit_insert_hint => "Add row · Insert", "Добавить строку · Insert";
+    edit_cell_hint => "Double-click or F2 to edit", "Двойной щелчок или F2 для правки";
+    edit_cell_keys => "Enter to stage · Tab for next cell · Esc to cancel", "Enter — в список · Tab — дальше · Esc — отмена";
+    edit_null => "Set to NULL", "Установить NULL";
+    edit_insert => "Add row", "Добавить";
+    edit_update => "Edit row…", "Изменить строку…";
+    edit_delete => "Delete row", "Удалить строку";
+    edit_undo => "Revert row", "Вернуть строку";
+    edit_reset => "Discard all", "Отменить всё";
+    edit_preview(n) => "Review ({n})", "Проверить ({n})";
+    edit_apply => "Commit", "Записать";
+    edit_progress => "Committing changes…", "Сохраняю изменения…";
+    edit_wait => "Wait for the transaction to finish.", "Дождитесь завершения транзакции.";
+    edit_confirm => "Review changes", "Проверка изменений";
+    edit_row_title(n) => "Edit row {n}", "Изменить строку {n}";
+    edit_add_title => "New row", "Новая строка";
+    edit_stage => "Stage row", "Внести в список";
+    edit_pending => "Review or discard the pending changes first.", "Сначала запишите или отмените правки.";
+    edit_unsaved => "Closing will discard pending row changes. They are kept in memory only.", "При закрытии правки строк будут потеряны. Они хранятся только в памяти.";
+    edit_discard_question => "Discard all pending row changes?", "Отменить все правки строк?";
+    edit_warning => "One transaction. Triggers and foreign key cascades may affect other rows.", "Одна транзакция. Триггеры и каскадные связи могут затронуть другие строки.";
+    edit_local => "Changes are local until you review and commit them.", "До проверки и записи изменения остаются в приложении.";
+    edit_committed(n) => "Committed {n} changes", "Записано изменений — {n}";
+    edit_summary(ins,upd,del) => "Insert {ins}   ·   Update {upd}   ·   Delete {del}", "Добавить {ins}   ·   Изменить {upd}   ·   Удалить {del}";
+    edit_default => "Default", "По умолчанию";
+    edit_required_value => "Required", "Обязательно";
+    edit_original => "Restore the original value", "Вернуть исходное значение";
+    edit_automatic => "Generated", "Вычисляется";
+    edit_failed => "The transaction failed. Your changes are still available.", "Транзакция не выполнена. Правки остались в списке.";
+    edit_rights => "PostgreSQL denied the change. Check this role’s privileges on the table, schema and sequence. Your edits are still pending.", "PostgreSQL отклонил изменение. Проверьте права роли на таблицу, схему и последовательность. Правки остались в списке.";
+    edit_reload_error => "The commit succeeded. Reload the table to see the new data.", "Запись прошла. Обновите таблицу, чтобы получить новые данные.";
+    edit_review_note => "Parameters are listed under each statement in binding order.", "Параметры указаны под каждым запросом в порядке подстановки.";
+
+    access_methods => "Access methods", "Методы доступа";
+    casts => "Casts", "Приведения типов";
+    pg_languages => "Languages", "Языки";
+    roles => "Roles", "Роли";
+    tablespaces => "Tablespaces", "Табличные пространства";
+    login_role => "Login", "С правом входа";
+    group_role => "No login", "Без права входа";
+    cast_implicit => "Implicit", "Неявное";
+    cast_assignment => "Assignment", "При присваивании";
+    cast_explicit => "Explicit", "Явное";
+    database_objects => "Database objects", "Объекты базы";
+    server_objects => "Server objects", "Объекты сервера";
+    virtual_views => "Virtual views", "Виртуальные представления";
+    sessions => "Sessions", "Сеансы";
+    open_database => "Open database", "Открыть базу";
+    database_console => "New console for database", "Новая SQL-консоль базы";
+    database_load_error => "Could not open database", "Не удалось открыть базу";
+    open_sessions => "Show sessions", "Показать сеансы";
+
+    statistics => "Statistics", "Статистика";
+    stats_overview => "Overview", "Обзор";
+    stats_permitted => "All sessions in this database", "Все сеансы базы";
+    stats_limited => "Only my sessions", "Только мои сеансы";
+    stats_db_only => "Database totals only", "Только сводные данные";
+    stats_permissions => "Refresh the object tree to check monitoring privileges.", "Обновите дерево объектов для проверки прав на мониторинг.";
+    stats_detail => "View details", "Подробнее";
+    stats_activity => "Active queries", "Активные запросы";
+    stats_long => "Long transactions", "Длинные транзакции";
+    stats_idle => "Idle in transaction", "Простой в транзакции";
+    stats_waiting => "Waiting for a lock", "Ожидание блокировки";
+    stats_locks => "Locks and blockers", "Блокировки и блокирующие сеансы";
+    stats_all_locks => "Locks", "Блокировки";
+    stats_db => "Database counters", "Счётчики базы";
+    stats_tables => "Table activity", "Активность таблиц";
+    stats_indexes => "Index usage", "Использование индексов";
+    stats_io => "Table I/O", "Чтение таблиц";
+    stats_sizes => "Table and index sizes", "Объём таблиц и индексов";
+    stats_unused => "Unused indexes", "Неиспользуемые индексы";
+    stats_vacuum => "Vacuum and analyze", "Очистка и анализ";
+    stats_vacuum_progress => "Vacuum progress", "Ход VACUUM";
+    stats_index_progress => "Index creation progress", "Создание индексов";
+    stats_functions => "Function calls", "Вызовы функций";
+    stats_statements => "Top statements by total time", "Запросы по суммарному времени";
+    stats_replication => "Replication · server", "Репликация · сервер";
+    stats_slots => "Replication slots · server", "Слоты репликации · сервер";
+    stats_reports => "Reports", "Отчёты";
+    stats_connections => "Connections", "Подключения";
+    stats_storage => "Storage and maintenance", "Хранение и обслуживание";
+    stats_workload => "Workload", "Нагрузка";
+    stats_attention => "Needs attention", "Требуют внимания";
+    stats_no_issues => "No long transactions, idle transactions or lock waits.", "Нет долгих транзакций, простоя в транзакции или ожидания блокировок.";
+    stats_manual => "Manual", "Вручную";
+    stats_interval(n) => "Every {n} s", "Каждые {n} с";
+    stats_threshold(n) => "At least {n} s", "От {n} с";
+    stats_wait_rate => "Rates appear after the second sample", "Скорость появится после второго замера";
+    stats_transactions => "Transactions / s", "Транзакции в секунду";
+    stats_cache => "Cache hit ratio", "Попадания в кеш";
+    stats_commit => "Commits", "Фиксации";
+    stats_rollback => "Rollbacks", "Откаты";
+    stats_deadlocks => "Deadlocks", "Взаимоблокировки";
+    stats_since(s) => "Counters since {s}", "Счётчики с {s}";
+    stats_sql => "Open SQL in a console", "Открыть SQL в консоли";
+    stats_updated(s) => "Updated {s}", "Обновлено в {s}";
+    stats_monitor => "Session activity", "Активность сеансов";
+    stats_duration => "Duration", "Длительность";
+    stats_blocked => "Blocked", "Заблокированы";
+    stats_role => "Role", "Роль";
+    stats_threshold_tip => "Long transaction threshold", "Порог долгой транзакции";
+    stats_refresh_tip => "Refresh overview automatically", "Автообновление обзора";
+    stats_report_manual => "Manual refresh keeps rows in place as you inspect them.", "Обновляйте вручную, чтобы строки не сдвигались во время просмотра.";
+    stats_overview_tip => "Go back to the statistics overview", "Вернуться к сводке";
+    stats_counter_hint => "Totals since the last statistics reset", "С момента сброса статистики";
+    stats_issue_hint => "Open session details", "Открыть карточку сеанса";
+    stats_problem => "The latest sample failed. The previous data is still visible.", "Не удалось получить новый замер. На экране остались предыдущие данные.";
+
+    grid_yes => "Yes", "Да";
+    grid_no => "No", "Нет";
+    grid_search => "Search settings", "Поиск настроек";
+    grid_no_match => "No matching settings", "Настройки не найдены";
+    grid_clear_search => "Clear search", "Очистить поиск";
+    grid_data => "Data editor and viewer", "Редактор и просмотр данных";
+    grid_layout => "Pages and layout", "Страницы и таблица";
+    grid_appearance => "Grid appearance", "Вид таблицы";
+    grid_values => "Value display", "Отображение значений";
+    grid_formats => "Numbers, dates and time", "Числа, дата и время";
+    grid_behavior => "Sorting and editing", "Сортировка и правки";
+    grid_preview => "Preview", "Предпросмотр";
+    grid_display_hint => "Display only. Editing, copying and exports use the original values.", "Оформление действует только на экране. При редактировании, копировании и экспорте используются исходные значения.";
+    grid_restore => "Reset this section", "Сбросить раздел";
+    grid_pager => "Pagination controls", "Панель пагинации";
+    grid_pager_top => "Above the grid", "Над таблицей";
+    grid_pager_bottom => "Below the grid", "Под таблицей";
+    grid_limit_error => "Enter a page size from 1 to 10,000 rows.", "Введите размер страницы от 1 до 10 000 строк.";
+    grid_font => "Grid font", "Шрифт таблицы";
+    grid_font_size => "Grid font size", "Размер шрифта таблицы";
+    grid_font_ui => "Interface", "Интерфейс";
+    grid_font_code => "Monospace", "Моноширинный";
+    grid_row_lines => "Horizontal lines", "Горизонтальные линии";
+    grid_column_lines => "Vertical lines", "Вертикальные линии";
+    grid_striped => "Alternate row colors", "Чередовать цвет строк";
+    grid_null_label => "Display NULL as", "Отображать NULL как";
+    grid_boolean_label => "Boolean values", "Логические значения";
+    grid_preview_chars => "Characters in a cell preview", "Символов в ячейке";
+    grid_preview_note => "The cell inspector shows the full value.", "Полное значение доступно в просмотре ячейки.";
+    grid_decimal => "Decimal separator", "Десятичный разделитель";
+    grid_grouping => "Thousands separator", "Разделитель разрядов";
+    grid_none => "None", "Без разделителя";
+    grid_space => "Space", "Пробел";
+    grid_dot => "Period", "Точка";
+    grid_comma => "Comma", "Запятая";
+    grid_dates => "Date format", "Формат даты";
+    grid_time => "Time format", "Формат времени";
+    grid_zone => "Timestamp time zone", "Часовой пояс даты и времени";
+    grid_zone_note => "Only affects timestamps that include a time zone. Text values stay as recorded.", "Меняет только значения даты и времени с часовым поясом. Текст остаётся как в базе.";
+    grid_zone_source => "From the database", "Из базы";
+    grid_zone_local => "System time zone", "Системный";
+    grid_order => "Primary key order", "Порядок по первичному ключу";
+    grid_order_note => "Applies to new table reads. Click a column header to override it. The SQL in consoles stays unchanged.", "Применяется при чтении таблиц. Щелчок по заголовку столбца меняет порядок. SQL в консолях остаётся прежним.";
+    grid_read_only => "Open tables as read-only", "Запретить правки в таблицах";
+    grid_read_only_note => "Double-click opens the cell inspector. This setting leaves database permissions unchanged.", "Двойной щелчок открывает просмотр ячейки. Права в базе данных остаются прежними.";
+    grid_edit_locked => "Editing is disabled in Settings → Data editor and viewer → Sorting and editing.", "Правки отключены в разделе «Настройки → Редактор и просмотр данных → Сортировка и правки».";
+    grid_unsaved => "Save or discard pending table changes before switching to read-only.", "Перед включением режима чтения запишите или отмените правки во всех таблицах.";
+    grid_enter => "After pressing Enter", "После нажатия Enter";
+    grid_enter_stay => "Stay on this cell", "Остаться в ячейке";
+    grid_enter_next => "Edit the next cell", "Править следующую ячейку";
+    grid_enter_down => "Edit the row below", "Править строку ниже";
+    grid_wrap => "Tab moves to the next row after the last column", "Tab переходит на новую строку после последнего столбца";
+    grid_enter_note => "Enter and Tab add edits to the review list. Only confirmation writes to the database.", "Enter и Tab добавляют правки в список. Запись в базу происходит только после подтверждения.";
+    grid_move_right => "Enter — next cell · Esc — cancel", "Enter — к следующей ячейке · Esc — отмена";
+    grid_move_down => "Enter — next row · Esc — cancel", "Enter — к следующей строке · Esc — отмена";
+    grid_editing => "Editing", "Редактирование";
+    grid_sort => "Sorting", "Сортировка";
+    grid_pagination => "Pagination", "Пагинация";
+    grid_numbers => "Number format", "Формат чисел";
+    grid_temporal => "Date and time", "Дата и время";
+    grid_theme_note => "Applies to all open connections.", "Действует для всех открытых подключений.";
+    grid_gridlines => "Cell borders", "Границы ячеек";
+    grid_format_sql => "SQL formatting", "Форматирование SQL";
+    grid_interface => "Interface", "Интерфейс";
+    style_transparency => "Transparency", "Прозрачность";
+    style_panels => "Translucent panels", "Полупрозрачные панели";
+    style_sql => "Translucent SQL editor", "Полупрозрачный редактор SQL";
+    style_blur => "Blur behind the window", "Размывать фон за окном";
+    style_intensity => "Transparency level", "Интенсивность прозрачности";
+    style_low => "Subtle", "Слабая";
+    style_medium => "Moderate", "Умеренная";
+    style_high => "Strong", "Заметная";
+    style_motion => "Interface animations", "Анимации интерфейса";
 }

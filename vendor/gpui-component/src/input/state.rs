@@ -192,6 +192,10 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-up", MoveToStart, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-down", MoveToEnd, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-home", MoveToStart, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-end", MoveToEnd, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("alt-left", MoveToPreviousWord, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
@@ -204,6 +208,10 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-up", SelectToStart, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-shift-down", SelectToEnd, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-home", SelectToStart, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-shift-end", SelectToEnd, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-z", Undo, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
@@ -358,14 +366,10 @@ impl InputState {
             cx.observe(&blink_cursor, |_, _, cx| cx.notify()),
             // Blink the cursor when the window is active, pause when it's not.
             cx.observe_window_activation(window, |input, window, cx| {
-                if window.is_window_active() {
-                    let focus_handle = input.focus_handle.clone();
-                    if focus_handle.is_focused(window) {
-                        input.blink_cursor.update(cx, |blink_cursor, cx| {
-                            blink_cursor.start(cx);
-                        });
-                    }
-                }
+                let active = window.is_window_active() && input.focus_handle.is_focused(window);
+                input.blink_cursor.update(cx, |cursor, cx| {
+                    if active { cursor.start(cx); } else { cursor.stop(cx); }
+                });
             }),
             cx.on_focus(&focus_handle, window, Self::on_focus),
             cx.on_blur(&focus_handle, window, Self::on_blur),
@@ -833,9 +837,9 @@ impl InputState {
     /// Focus the input field.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_handle.focus(window);
-        self.blink_cursor.update(cx, |cursor, cx| {
-            cursor.start(cx);
-        });
+        if window.is_window_active() {
+            self.blink_cursor.update(cx, |cursor, cx| cursor.start(cx));
+        }
     }
 
     pub(super) fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
@@ -863,6 +867,11 @@ impl InputState {
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_all_text(cx);
+    }
+
+    /// Select the entire value without dispatching a key to another focused view.
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
         self.selected_range = (0..self.text.len()).into();
         cx.notify();
     }
@@ -1322,7 +1331,7 @@ impl InputState {
             cx.stop_propagation();
         }
 
-        self.diagnostic_popover = None;
+        self.dismiss_hover();
     }
 
     pub(super) fn update_scroll_offset(
@@ -1343,8 +1352,10 @@ impl InputState {
             offset.y.clamp(safe_y_range.start, safe_y_range.end)
         };
         offset.x = offset.x.clamp(safe_x_range.start, safe_x_range.end);
-        self.scroll_handle.set_offset(offset);
-        cx.notify();
+        if self.scroll_handle.offset() != offset {
+            self.scroll_handle.set_offset(offset);
+            cx.notify();
+        }
     }
 
     /// Scroll to make the given offset visible.
@@ -1705,11 +1716,19 @@ impl InputState {
             && window.is_window_active()
     }
 
-    fn on_focus(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.blink_cursor.update(cx, |cursor, cx| {
-            cursor.start(cx);
-        });
+    fn on_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() {
+            self.blink_cursor.update(cx, |cursor, cx| cursor.start(cx));
+        }
         cx.emit(InputEvent::Focus);
+    }
+
+    fn dismiss_hover(&mut self) {
+        // A delayed response still refers to the previous text and pointer position.
+        self.lsp.cancel_hover();
+        self.hover_definition.clear();
+        self.hover_popover = None;
+        self.diagnostic_popover = None;
     }
 
     fn on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1720,8 +1739,7 @@ impl InputState {
         // NOTE: Do not cancel select, when blur.
         // Because maybe user want to copy the selected text by AppMenuBar (will take focus handle).
 
-        self.hover_popover = None;
-        self.diagnostic_popover = None;
+        self.dismiss_hover();
         self.context_menu = None;
         self.clear_inline_completion(cx);
         self.blink_cursor.update(cx, |cursor, cx| {
@@ -1999,6 +2017,7 @@ impl EntityInputHandler for InputState {
 
         self.push_history(&old_text, &range, &new_text);
         self.history.end_grouping();
+        self.dismiss_hover();
         if let Some(diagnostics) = self.mode.diagnostics_mut() {
             diagnostics.reset(&self.text)
         }
@@ -2032,6 +2051,7 @@ impl EntityInputHandler for InputState {
             return;
         }
 
+        self.dismiss_hover();
         self.lsp.reset();
 
         let range = range_utf16

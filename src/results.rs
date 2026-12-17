@@ -1,8 +1,34 @@
 use super::*;
 use crate::export::{Format, Progress, Rows};
 use crate::i18n as tr;
-use db::Grid;
+use db::{
+    Grid,
+    browse::{Browse, Operator, Predicate},
+};
+gpui::actions!(db_hero, [NextCell, PreviousCell]);
+
+pub(super) fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", NextCell, Some("DataCell")),
+        KeyBinding::new("shift-tab", PreviousCell, Some("DataCell")),
+    ]);
+}
+
+mod columns;
+mod editing;
+mod export_menu;
+mod inspector;
+use columns::{Columns, GUTTER};
+mod paging;
+pub(crate) mod presentation;
+use presentation::EnterAction;
+mod selection;
+mod table;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_component::{
+    button::{Button, ButtonVariants},
+    menu::DropdownMenu,
+};
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 use std::{
     cell::{Cell, RefCell},
@@ -16,9 +42,13 @@ enum Target {
 }
 
 // Use the original row index, even when the visible rows are filtered or sorted.
+#[cfg(test)]
 fn row_tsv(row: &[db::Cell]) -> String {
+    tsv(row.iter().map(|c| c.text.as_str()))
+}
+fn tsv<'a>(items: impl Iterator<Item = &'a str>) -> String {
     let mut text = String::new();
-    for (i, cell) in row.iter().enumerate() {
+    for (i, cell) in items.enumerate() {
         if i > 0 {
             text.push('\t');
         }
@@ -66,6 +96,7 @@ impl Drop for ExportStatus {
     fn drop(&mut self) {
         if let Some(task) = &self.task {
             task.cancelled.store(true, Relaxed);
+            task.stop.request();
         }
     }
 }
@@ -75,86 +106,163 @@ struct VisibleRows {
     indices: Rc<Vec<usize>>,
 }
 
+pub struct Set {
+    grid: Arc<Grid>,
+    layout: Arc<Columns>,
+    elapsed_ms: u128,
+    timestamp: String,
+}
+impl Set {
+    pub fn namespace(&self) -> Option<&db::Namespace> {
+        self.grid.request.expected.as_ref()
+    }
+    pub fn new(grid: Grid, start: Instant) -> Self {
+        Self {
+            layout: Arc::new(Columns::new(&grid)),
+            grid: Arc::new(grid),
+            elapsed_ms: start.elapsed().as_millis(),
+            timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+        }
+    }
+}
 pub(super) struct Output {
+    edits: editing::State,
     pub plan: explain::Panel,
     pub filter: Entity<InputState>,
-    grid: Arc<Grid>,
+    pub grid: Arc<Grid>,
     scroll: ScrollHandle,
+    resize_start: Option<(usize, f32, f32)>,
     rows_scroll: UniformListScrollHandle,
-    widths: Rc<Vec<f32>>,
+    layout: Arc<Columns>,
     visible_rows: RefCell<Option<VisibleRows>>,
-    pub sql: String,
-    show_export: bool,
+    pub started: bool,
+    pending: Option<Browse>,
+    predicate: Option<table::Filter>,
+    sets: Vec<Set>,
+    active_set: usize,
+    pub export_scope: Option<export_menu::Scope>,
+    export_bounds: Rc<Cell<Bounds<Pixels>>>,
     all: bool,
-    format: Format,
-    error: Option<String>,
-    elapsed_ms: Option<u128>,
+    pub error: Option<editor::Problem>,
     copied: bool,
     sort: Option<(usize, bool)>,
     selected: Option<(usize, usize)>,
+    anchor: Option<(usize, usize)>,
+    pub(crate) grid_focus: FocusHandle,
     inspect: bool,
+    cell_view: bool,
+    pretty: bool,
+    preview: RefCell<Option<inspector::Preview>>,
 }
 impl Output {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self::empty(input(tr::loaded_rows_only(), "", w, cx), cx.focus_handle())
+    }
+
+    pub fn clear_report(&mut self) {
+        *self = Self::empty(self.filter.clone(), self.grid_focus.clone());
+    }
+
+    fn empty(filter: Entity<InputState>, grid_focus: FocusHandle) -> Self {
         Self {
+            edits: Default::default(),
             plan: Default::default(),
-            filter: input(tr::filter(), "", w, cx),
+            filter,
             grid: Arc::default(),
             scroll: ScrollHandle::new(),
+            resize_start: None,
             rows_scroll: UniformListScrollHandle::new(),
-            widths: Rc::default(),
+            layout: Arc::default(),
             visible_rows: RefCell::default(),
-            sql: String::new(),
-            show_export: false,
+            started: false,
+            pending: None,
+            predicate: None,
+            sets: vec![],
+            active_set: 0,
+            export_scope: None,
+            export_bounds: Default::default(),
             all: false,
-            format: Format::default(),
             error: None,
-            elapsed_ms: None,
             copied: false,
             sort: None,
             selected: None,
+            anchor: None,
+            grid_focus,
             inspect: false,
+            cell_view: false,
+            pretty: true,
+            preview: RefCell::default(),
         }
     }
-    pub fn clear(&mut self) {
-        self.plan = Default::default();
-        self.grid = Arc::default();
+    pub(crate) fn configure_grid(&mut self, prefs: presentation::GridOptions) {
+        for set in &mut self.sets {
+            Arc::make_mut(&mut set.layout).configure(prefs);
+        }
+        if let Some(set) = self.sets.get(self.active_set) {
+            self.layout = set.layout.clone();
+        }
+        self.resize_start = None;
+    }
+    pub fn publish(
+        &mut self,
+        mut sets: Vec<Set>,
+        paging: bool,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let prefs = Preferences::current(cx).grid;
+        for set in &mut sets {
+            Arc::make_mut(&mut set.layout).configure(prefs);
+        }
+        if let Some(first) = sets.first_mut()
+            && (paging || first.grid.request.browse.is_some())
+            && self.grid.columns == first.grid.columns
+        {
+            first.layout = self.layout.clone();
+        }
+        if paging && !self.sets.is_empty() {
+            self.sets[self.active_set] = sets.remove(0);
+        } else {
+            self.sets = sets;
+            self.active_set = 0;
+        }
+        self.started = true;
+        self.show_set(self.active_set, w, cx);
+    }
+    fn show_set(&mut self, index: usize, w: &mut Window, cx: &mut Context<Workspace>) {
+        let Some(set) = self.sets.get(index) else {
+            return;
+        };
+        self.active_set = index;
+        self.grid = set.grid.clone();
+        self.edits = Default::default();
+        let grid = &self.grid;
+        self.filter.update(cx, |v, cx| v.set_value("", w, cx));
         self.visible_rows.take();
-        self.widths = Rc::default();
         self.scroll = ScrollHandle::new();
+        self.resize_start = None;
         self.rows_scroll = UniformListScrollHandle::new();
-        self.show_export = false;
+        self.export_scope = None;
         self.all = false;
-        self.error = None;
-        self.elapsed_ms = None;
         self.copied = false;
-        self.sort = None;
+        self.predicate = None;
+        self.sort = grid
+            .request
+            .browse
+            .as_ref()
+            .and_then(|b| b.order.as_ref())
+            .and_then(|(name, desc)| {
+                grid.columns
+                    .iter()
+                    .position(|c| c == name)
+                    .map(|i| (i, *desc))
+            });
         self.selected = None;
-        self.inspect = false
-    }
-    pub fn complete(&mut self, result: anyhow::Result<Grid>, start: Instant) {
-        self.elapsed_ms = Some(start.elapsed().as_millis());
-        self.copied = false;
-        match result {
-            Ok(grid) => {
-                let mut widths = vec![46.];
-                for (j, name) in grid.columns.iter().enumerate() {
-                    let len = grid
-                        .rows
-                        .iter()
-                        .take(80)
-                        .map(|row| row[j].chars().take(44).count())
-                        .max()
-                        .unwrap_or(0)
-                        .max(name.chars().count() + 4);
-                    widths.push((len as f32 * 8. + 28.).clamp(92., 380.))
-                }
-                self.widths = Rc::new(widths);
-                self.visible_rows.take();
-                self.grid = Arc::new(grid);
-            }
-            Err(e) => self.error = Some(format!("{e:#}")),
-        }
+        self.anchor = None;
+        self.inspect = false;
+        self.preview.take();
+        self.layout = set.layout.clone();
+        cx.notify();
     }
     fn indices(&self, cx: &App) -> Rc<Vec<usize>> {
         let filter = self.filter.read(cx).value().to_lowercase();
@@ -168,12 +276,16 @@ impl Output {
         let mut ids: Vec<_> = (0..self.grid.rows.len())
             .filter(|&i| {
                 filter.is_empty()
-                    || self.grid.rows[i]
+                    || self
+                        .layout
+                        .order
                         .iter()
-                        .any(|v| v.to_lowercase().contains(&filter))
+                        .any(|&j| self.grid.rows[i][j].to_lowercase().contains(&filter))
             })
             .collect();
-        if let Some((j, reverse)) = self.sort {
+        if self.grid.request.browse.is_none()
+            && let Some((j, reverse)) = self.sort
+        {
             let number = ids
                 .iter()
                 .all(|i| self.grid.rows[*i][j].parse::<f64>().is_ok());
@@ -207,7 +319,9 @@ impl Workspace {
         let out = &self.doc().output;
         let grid = out.grid.clone();
         let sort = out.sort;
-        move |mut menu, _, _| {
+        let pending = out.pending_edits();
+        let layout = out.layout.clone();
+        move |mut menu, _, cx| {
             let Some(target) = target.take() else {
                 return menu;
             };
@@ -216,32 +330,59 @@ impl Workspace {
                 Target::Cell(i, j) => {
                     let value = grid.clone();
                     let row = grid.clone();
+                    let layout = layout.clone();
                     menu = menu
                         .item(copy_item(tr::copy_value(), move || {
                             value.rows[i][j].text.clone()
                         }))
-                        .item(copy_item(tr::copy_row(), move || row_tsv(&row.rows[i])));
+                        .item(copy_item(tr::copy_row(), move || {
+                            tsv(layout.order.iter().map(|&j| row.rows[i][j].text.as_str()))
+                        }));
                     j
                 }
             };
+            if let Some(owner) = view.upgrade()
+                && owner.read(cx).doc().id == id
+                && Arc::ptr_eq(&owner.read(cx).doc().output.grid, &grid)
+            {
+                if let Target::Cell(..) = target {
+                    for (label, headers) in [(tr::copy_area(), false), (tr::copy_headings(), true)]
+                    {
+                        let v = view.clone();
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            let _ = v.update(cx, |v, cx| {
+                                if v.doc().id == id {
+                                    v.copy_area(headers, cx);
+                                }
+                            });
+                        }));
+                    }
+                }
+                menu = owner.read(cx).table_menu(menu, target, view.clone(), cx);
+                if matches!(target, Target::Header(_)) {
+                    menu = owner.read(cx).column_menu(menu, j, view.clone());
+                }
+            }
             let name = grid.columns[j].clone();
             let order = |title: &'static str, next: Option<(usize, bool)>| {
                 let view = view.clone();
                 let grid = grid.clone();
                 PopupMenuItem::new(title)
                     .checked(next.is_some() && sort == next)
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, w, cx| {
                         let _ = view.update(cx, |s, cx| {
-                            let doc = s.doc_mut();
+                            let doc = s.doc();
                             if doc.id == id && Arc::ptr_eq(&doc.output.grid, &grid) {
-                                doc.output.sort = next;
-                                cx.notify();
+                                s.set_order(next, w, cx);
                             }
                         });
                     })
             };
-            menu.item(copy_item(tr::copy_column(), move || name.clone()))
-                .separator()
+            let menu = menu.item(copy_item(tr::copy_column(), move || name.clone()));
+            if pending {
+                return menu;
+            }
+            menu.separator()
                 .item(order(tr::ascending(), Some((j, false))))
                 .item(order(tr::descending(), Some((j, true))))
                 .item(order(tr::reset_sort(), None).disabled(sort.is_none()))
@@ -252,6 +393,7 @@ impl Workspace {
         let p = self.palette();
         let out = &self.doc().output;
         let data = self.doc().table_index().is_some();
+        let prefs = Preferences::current(cx).grid;
         let mut bar = p.strip().gap_1().px_2();
         if out.plan.available() {
             for (show_plan, id, icon, title) in [
@@ -279,89 +421,229 @@ impl Workspace {
         }
         let grid = &out.grid;
         let ids = out.indices(cx);
-        let mut tools = bar
-            .child(div().text_color(p.muted).child(if grid.truncated {
-                tr::preview(ids.len())
-            } else {
-                ids.len().to_string()
-            }))
+        let tools = bar.when(!grid.columns.is_empty(), |bar| {
+            bar.child(
+                div()
+                    .text_color(p.muted)
+                    .child(if ids.len() != grid.rows.len() {
+                        format!("{} / {}", ids.len(), grid.rows.len())
+                    } else {
+                        ids.len().to_string()
+                    }),
+            )
             .child(
                 div()
                     .text_color(if out.error.is_some() { p.bad } else { p.good })
                     .child(if out.copied {
                         tr::copied().to_owned()
                     } else {
-                        out.elapsed_ms.map(tr::elapsed).unwrap_or_default()
+                        out.sets
+                            .get(out.active_set)
+                            .map(|set| tr::elapsed(set.elapsed_ms))
+                            .unwrap_or_default()
                     }),
             )
             .child(div().flex_1())
             .child(
-                div().min_w(px(70.)).w(px(120.)).child(
+                div().min_w(px(100.)).w(px(185.)).child(
                     Input::new(&out.filter)
                         .prefix(glyph("filter"))
                         .small()
                         .cleanable(true),
                 ),
-            );
-        tools = tools
-            .child(p.button("copy", "copy", tr::copy()).on_click(cx.listener(
-                move |s, _, _, cx| {
-                    let out = &mut s.doc_mut().output;
-                    let mut tsv = out.grid.columns.join("\t");
-                    for &i in out.indices(cx).iter() {
-                        tsv.push('\n');
-                        tsv.push_str(&row_tsv(&out.grid.rows[i]))
-                    }
-                    cx.write_to_clipboard(ClipboardItem::new_string(tsv));
-                    out.copied = true;
-                    cx.notify()
-                },
-            )))
+            )
+            .child(
+                p.button("copy", "copy", tr::copy())
+                    .on_click(cx.listener(move |s, _, _, cx| s.copy_area(false, cx))),
+            )
             .child(
                 p.button("record", "panel", tr::record())
                     .when(out.inspect, |d| d.bg(p.selected))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let out = &mut s.doc_mut().output;
                         out.inspect = !out.inspect;
+                        out.cell_view = false;
                         cx.notify()
                     })),
-            );
-        if !grid.columns.is_empty() {
-            tools = tools.child(
-                p.button("export", "export", tr::export())
-                    .when(out.show_export, |d| d.bg(p.selected).text_color(p.blue))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let out = &mut s.doc_mut().output;
-                        out.show_export = !out.show_export;
-                        cx.notify()
+            )
+            .child(self.export_button(cx))
+        });
+        let mut page = col()
+            .size_full()
+            .child(tools)
+            .children(self.table_filters(cx));
+        if out.sets.len() > 1 {
+            page = page.child(
+                row()
+                    .id("batch-results")
+                    .overflow_x_scroll()
+                    .flex_none()
+                    .h(px(32.))
+                    .gap_1()
+                    .px_2()
+                    .bg(p.panel)
+                    .children(out.sets.iter().enumerate().map(|(i, set)| {
+                        p.button(
+                            ("set", i),
+                            "grid",
+                            format!("{} · {}", i + 1, set.grid.rows.len()),
+                        )
+                        .when(i == out.active_set, |d| d.bg(p.selected).text_color(p.blue))
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if !v.doc().busy() {
+                                v.doc_mut().output.show_set(i, w, cx)
+                            }
+                        }))
                     })),
             );
         }
-        let mut page = col().size_full().child(tools);
-        if out.show_export {
-            page = page.child(self.export_panel(data, out, ids.len(), cx));
+        let mut bottom_bar = None;
+        if let Some(set) = out.sets.get(out.active_set) {
+            let req = &grid.request;
+            let name = req
+                .expected
+                .as_ref()
+                .map(db::Namespace::label)
+                .unwrap_or_default();
+            let mut line = row()
+                .flex_none()
+                .h(px(34.))
+                .px_2()
+                .gap_2()
+                .bg(p.panel)
+                .when(prefs.pager_bottom, |d| d.border_t_1())
+                .when(!prefs.pager_bottom, |d| d.border_b_1())
+                .border_color(p.line)
+                .text_color(p.muted)
+                .text_xs()
+                .child(div().truncate().child(name))
+                .child(set.timestamp.clone())
+                .when_some(out.edits.notice.clone(), |d, msg| {
+                    d.child(div().text_color(p.good).child(msg))
+                })
+                .child(div().flex_1());
+            if let Some(message) = out.input_error() {
+                line = line.child(div().text_color(p.bad).truncate().child(message.to_owned()));
+            } else if out.edits.inline.is_some() {
+                let hint = match prefs.enter {
+                    EnterAction::Stay => tr::edit_cell_keys(),
+                    EnterAction::NextColumn => tr::grid_move_right(),
+                    EnterAction::NextRow => tr::grid_move_down(),
+                };
+                line = line.child(div().truncate().child(hint));
+            } else if self.editable_table(cx) && !out.pending_edits() && out.edits.notice.is_none()
+            {
+                line = line.child(div().truncate().child(tr::edit_cell_hint()));
+            }
+            let bar = line.child(self.page_controls(cx));
+            if prefs.pager_bottom {
+                bottom_bar = Some(bar);
+            } else {
+                page = page.child(bar);
+            }
         }
         if let Some(err) = &out.error {
-            return page.child(div().p_4().text_color(p.bad).child(err.clone()));
+            let msg = err.message.clone();
+            page = page.child(
+                row()
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .bg(p.panel)
+                    .when(!grid.columns.is_empty() && err.previous, |r| {
+                        r.child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(tr::previous_result()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("query-error")
+                            .cursor_pointer()
+                            .flex_1()
+                            .text_color(p.bad)
+                            .line_clamp(3)
+                            .child(msg.clone())
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                let doc = s.doc();
+                                if let Content::Sql(c) = &doc.content
+                                    && let Some(e) = &doc.output.error
+                                {
+                                    e.jump(&c.editor, w, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        p.button("copy-query-error", "copy", "")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(msg.clone()))
+                            }),
+                    )
+                    .child(
+                        p.button("close-query-error", "close", "")
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.doc_mut().output.error = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+            if grid.columns.is_empty() {
+                return page;
+            }
         }
         if grid.columns.is_empty() {
-            return page.child(div().p_4().text_color(p.muted).child(if self.doc().busy {
-                tr::query_running()
-            } else {
-                tr::run_hint()
-            }));
+            let busy = self.doc().busy();
+            let mut placeholder = row().flex_1().justify_center().text_color(p.muted);
+            if !busy && self.doc().is_sql() {
+                let key = if cfg!(target_os = "macos") {
+                    "⌘ Enter"
+                } else {
+                    "Ctrl + Enter"
+                };
+                placeholder = placeholder.child(
+                    p.button("run-empty", "run", tr::run_hint())
+                        .h(px(36.))
+                        .gap_3()
+                        .child(
+                            div()
+                                .rounded(px(4.))
+                                .px_2()
+                                .py_0p5()
+                                .border_1()
+                                .border_color(p.line)
+                                .bg(p.panel)
+                                .text_xs()
+                                .child(key),
+                        )
+                        .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
+                );
+            } else if busy {
+                placeholder = placeholder.child(tr::query_running());
+            }
+            return page.child(placeholder);
         }
-        let widths = out.widths.clone();
-        let width = px(widths.iter().sum());
-        let height = px(if self.compact { 24. } else { 31. });
-        let cell = move |j: usize| {
+        let width = px(out.layout.width());
+        // Keep the sheet fixed. Only unpinned column slots receive the horizontal offset.
+        let viewport = out.viewport();
+        let scroll = out.set_horizontal(f32::from(-out.scroll.offset().x));
+        let slots = out
+            .layout
+            .slots(scroll, if viewport > 0. { viewport } else { 1800. });
+        let height = px(prefs.row_height(self.compact));
+        let cell = move |x: f32, w: f32| {
             div()
                 .flex_none()
-                .w(px(widths[j]))
+                .absolute()
+                .left(px(x))
+                .top_0()
+                .w(px(w))
                 .h_full()
                 .line_height(height)
                 .px_3()
-                .border_r_1()
+                .when(prefs.column_lines, |d| d.border_r_1())
                 .border_color(p.line)
                 .truncate()
         };
@@ -369,18 +651,17 @@ impl Workspace {
             row()
                 .flex_none()
                 .gap_0()
-                .w(width)
-                .min_w_full()
+                .w_full()
                 .h(height)
-                .border_b_1()
+                .when(prefs.row_lines, |d| d.border_b_1())
                 .border_color(p.line)
         };
         // One deferred context menu per sheet, rather than a menu state per cell.
         let target = Rc::new(Cell::new(None));
-        let mut header = line()
-            .bg(p.bar)
-            .child(cell(0).text_color(p.muted).child("#"));
-        for (j, name) in grid.columns.iter().enumerate() {
+        let mut header = line().border_b_1().bg(p.bar);
+        for slot in &slots {
+            let j = slot.id;
+            let name = &grid.columns[j];
             let arrow = match out.sort {
                 Some((k, rev)) if j == k => {
                     if rev {
@@ -393,72 +674,205 @@ impl Workspace {
             };
             let hit = target.clone();
             header = header.child(
-                cell(j + 1)
+                cell(slot.x, slot.width)
                     .id(("col", j))
+                    .when(slot.pinned, |d| d.occlude().bg(p.bar).text_color(p.blue))
                     .cursor_pointer()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("{name}{arrow}"))
+                    .child(self.column_handle(j, cx))
                     .hover(move |d| d.bg(p.hover))
                     .on_mouse_down(MouseButton::Right, move |_, _, _| {
                         hit.set(Some(Target::Header(j)))
                     })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let out = &mut s.doc_mut().output;
-                        out.sort = Some((j, out.sort == Some((j, false))));
-                        cx.notify()
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        let next = Some((j, s.doc().output.sort == Some((j, false))));
+                        s.set_order(next, w, cx);
                     })),
             )
         }
+        header = header.child(
+            cell(0., GUTTER)
+                .id("grid-header-index")
+                .text_size(px(13.))
+                .px_2()
+                .occlude()
+                .bg(p.bar)
+                .text_color(p.muted)
+                .child("#"),
+        );
         let rows = ids.clone();
         let data_grid = grid.clone();
         let selected = out.selected;
+        let area = out.area(&ids);
         let menu = self.result_menu(target.clone(), cx);
-        let list = uniform_list(
+        let mut list = uniform_list(
             "result-rows",
             rows.len(),
-            cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+            cx.processor(move |workspace, range: std::ops::Range<usize>, _, cx| {
                 let grid = &data_grid;
                 range
                     .map(|n| {
                         let i = rows[n];
-                        let mut line = line()
-                            .id(("row", i))
-                            .hover(move |d| d.bg(p.hover))
-                            .when(selected.is_some_and(|(k, _)| i == k), |d| d.bg(p.selected))
-                            .child(cell(0).text_color(p.muted).child((n + 1).to_string()));
-                        for (j, value) in grid.rows[i].iter().enumerate() {
-                            let snippet = if value.len() > 512 {
-                                format!("{}…", value.chars().take(160).collect::<String>())
-                            } else {
-                                value.text.clone()
-                            };
+                        let change = workspace.doc().output.change(i);
+                        let state = change.map(|c| c.action);
+                        let (mark, color) = match state {
+                            Some(db::edit::Action::Delete) => ("−", p.bad),
+                            Some(db::edit::Action::Insert) => ("+", p.good),
+                            Some(db::edit::Action::Update) => ("•", p.blue),
+                            None => ("", p.muted),
+                        };
+                        let bg = if prefs.striped && n % 2 == 1 {
+                            p.panel
+                        } else {
+                            p.bg
+                        };
+                        let mut line = line().id(("row", i)).bg(bg).hover(move |d| d.bg(p.hover));
+                        for slot in &slots {
+                            let j = slot.id;
+                            let pos = slot.position;
+                            if let Some(input) = workspace.doc().output.cell_input(i, j) {
+                                let invalid = workspace.doc().output.input_error().is_some();
+                                line = line.child(
+                                    cell(slot.x, slot.width)
+                                        .id(("editing-value", j))
+                                        .key_context("DataCell")
+                                        .on_action(cx.listener(|s, _: &NextCell, w, cx| {
+                                            s.tab_cell(false, w, cx)
+                                        }))
+                                        .on_action(cx.listener(|s, _: &PreviousCell, w, cx| {
+                                            s.tab_cell(true, w, cx)
+                                        }))
+                                        .capture_action(cx.listener(
+                                            |s, _: &gpui_component::input::IndentInline, w, cx| {
+                                                s.tab_cell(false, w, cx)
+                                            },
+                                        ))
+                                        .capture_action(cx.listener(
+                                            |s, _: &gpui_component::input::OutdentInline, w, cx| {
+                                                s.tab_cell(true, w, cx)
+                                            },
+                                        ))
+                                        .capture_action(cx.listener(
+                                            |s, _: &gpui_component::input::Enter, w, cx| {
+                                                w.prevent_default();
+                                                cx.stop_propagation();
+                                                s.enter_cell(w, cx);
+                                            },
+                                        ))
+                                        .capture_action(cx.listener(
+                                            |s, _: &gpui_component::input::Escape, w, cx| {
+                                                w.prevent_default();
+                                                cx.stop_propagation();
+                                                let out = &mut s.doc_mut().output;
+                                                out.edits.inline = None;
+                                                w.focus(&out.grid_focus);
+                                                cx.notify();
+                                            },
+                                        ))
+                                        .occlude()
+                                        .flex()
+                                        .items_center()
+                                        .px_0()
+                                        .bg(p.bg)
+                                        .border_1()
+                                        .border_color(if invalid { p.bad } else { p.blue })
+                                        .on_mouse_down_out(cx.listener(|s, _, w, cx| {
+                                            if !s.finish_cell(w, cx) {
+                                                w.prevent_default();
+                                                cx.stop_propagation();
+                                            }
+                                        }))
+                                        .child(
+                                            Input::new(input)
+                                                .small()
+                                                .appearance(false)
+                                                .flex_1()
+                                                .min_w_0()
+                                                .py_0()
+                                                .px_1()
+                                                .h(height),
+                                        ),
+                                );
+                                continue;
+                            }
+                            let value = &grid.rows[i][j];
+                            let snippet = prefs.display(value, grid.temporal(j));
                             let hit = target.clone();
                             line = line.child(
-                                cell(j + 1)
+                                cell(slot.x, slot.width)
                                     .id(SharedString::from(format!("cell:{i}:{j}")))
+                                    .when(slot.pinned, |d| d.occlude().bg(bg))
                                     .cursor_pointer()
+                                    .when(area.is_some_and(|a| a.contains(n, pos)), |d| {
+                                        d.bg(p.selected)
+                                    })
+                                    .when(value.kind == db::Kind::Null || value.is_empty(), |d| {
+                                        d.italic().text_color(p.muted)
+                                    })
+                                    .when(state == Some(db::edit::Action::Delete), |d| {
+                                        d.text_color(p.bad).line_through()
+                                    })
+                                    .when(
+                                        state == Some(db::edit::Action::Insert)
+                                            || change.is_some_and(|c| c.values.contains_key(&j)),
+                                        |d| d.text_color(color).border_b_1().border_color(color),
+                                    )
                                     .when(selected == Some((i, j)), |d| {
                                         d.border_1().border_color(p.blue)
                                     })
-                                    .when(value.parse::<f64>().is_ok(), |d| {
-                                        d.text_right().font_family("Consolas")
+                                    .when(value.kind == db::Kind::Number, |d| {
+                                        d.text_right().font_family(crate::ui::code_font())
                                     })
                                     .child(snippet)
                                     .on_mouse_down(
                                         MouseButton::Right,
-                                        cx.listener(move |s, _, _, cx| {
+                                        cx.listener(move |s, _, w, cx| {
                                             hit.set(Some(Target::Cell(i, j)));
-                                            s.doc_mut().output.selected = Some((i, j));
+                                            let out = &mut s.doc_mut().output;
+                                            if !area.is_some_and(|a| a.contains(n, pos)) {
+                                                out.select((i, j), false, w);
+                                            }
                                             cx.notify();
                                         }),
                                     )
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        s.doc_mut().output.selected = Some((i, j));
-                                        cx.notify()
-                                    })),
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |s, e: &MouseDownEvent, w, cx| {
+                                            let out = &mut s.doc_mut().output;
+                                            out.select((i, j), e.modifiers.shift, w);
+                                            if e.click_count == 2 {
+                                                w.prevent_default();
+                                                s.edit_cell(w, cx);
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .on_mouse_move(cx.listener(
+                                        move |s, e: &MouseMoveEvent, w, cx| {
+                                            if e.dragging() && !cx.has_active_drag() {
+                                                let out = &mut s.doc_mut().output;
+                                                if out.grid_focus.is_focused(w)
+                                                    && out.selected != Some((i, j))
+                                                {
+                                                    out.select((i, j), true, w);
+                                                    cx.notify();
+                                                }
+                                            }
+                                        },
+                                    )),
                             )
                         }
-                        line
+                        line.child(
+                            cell(0., GUTTER)
+                                .id(("grid-row-index", i))
+                                .text_size(px(13.))
+                                .px_2()
+                                .occlude()
+                                .bg(bg)
+                                .text_color(color)
+                                .child(format!("{mark}{}", grid.request.offset + n + 1)),
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
@@ -467,127 +881,59 @@ impl Workspace {
         .flex_1()
         .min_h_0()
         .w_full();
+        list.style().restrict_scroll_to_axis = Some(true);
         let sheet = col()
             .flex_1()
             .id(if data { "data-sheet" } else { "sql-sheet" })
-            .track_scroll(&out.scroll)
-            .overflow_x_scroll()
-            .child(
-                col()
-                    .h_full()
-                    .w(width)
-                    .min_w_full()
-                    .child(header)
-                    .child(list),
-            );
-        let mut body = div()
+            .track_focus(&out.grid_focus)
+            .text_size(px(prefs.font_size.into()))
+            .when(prefs.monospace, |d| d.font_family(crate::ui::code_font()))
+            .overflow_hidden()
+            .on_drag_move(cx.listener(Self::drag_column))
+            .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, w, cx| {
+                if !s.finish_cell(w, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                let delta = e.delta.pixel_delta(w.line_height());
+                let dx = if e.modifiers.shift && delta.x == px(0.) {
+                    delta.y
+                } else {
+                    delta.x
+                };
+                if dx != px(0.) {
+                    let out = &s.doc().output;
+                    out.set_horizontal(f32::from(-out.scroll.offset().x - dx));
+                    cx.notify();
+                }
+            }))
+            .child(header)
+            .child(list);
+        let body = div()
             .flex()
             .min_h_0()
             .flex_1()
-            .child(sheet.context_menu(menu));
-        if out.inspect
-            && let Some(i) = out
-                .selected
-                .map(|x| x.0)
-                .filter(|i| ids.contains(i))
-                .or_else(|| ids.first().copied())
-        {
-            let mut inspector = col()
-                .id("record-view")
-                .overflow_y_scroll()
-                .bg(p.panel)
-                .w(px(236.))
-                .border_l_1()
-                .border_color(p.line)
-                .p_3()
-                .gap_2()
-                .child(bold(tr::record()));
-            for (j, name) in grid.columns.iter().enumerate() {
-                inspector = inspector
-                    .child(div().text_color(p.muted).child(name.clone()))
+            .child(
+                col()
+                    .flex_1()
+                    .h_full()
+                    .relative()
+                    .child(sheet.context_menu(menu))
                     .child(
-                        div()
-                            .bg(p.bg)
-                            .border_1()
-                            .border_color(p.line)
-                            .p_2()
-                            .child(grid.rows[i][j].text.clone()),
+                        gpui_component::scroll::Scrollbar::horizontal(&out.scroll)
+                            .scrollbar_show(gpui_component::scroll::ScrollbarShow::Always)
+                            .scroll_size(size(width, px(0.))),
                     )
-            }
-            body = body.child(inspector)
-        }
-        page.child(body)
+                    .child(gpui_component::scroll::Scrollbar::vertical(
+                        &out.rows_scroll,
+                    )),
+            )
+            .children(self.inspector(&ids, cx));
+        page.child(body).children(bottom_bar)
     }
 }
 
 impl Workspace {
-    fn export_panel(&self, data: bool, out: &Output, count: usize, cx: &mut Context<Self>) -> Div {
-        let p = self.palette();
-        let mut bar = p.strip().px_2().gap_1();
-        for (all, label) in [
-            (false, tr::visible(count)),
-            (
-                true,
-                if data {
-                    tr::whole_table()
-                } else {
-                    tr::whole_query()
-                }
-                .into(),
-            ),
-        ] {
-            bar = bar.child(
-                p.button(if all { "all-rows" } else { "filtered-rows" }, "", label)
-                    .when(out.all == all, |d| d.bg(p.selected).text_color(p.blue))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.doc_mut().output.all = all;
-                        cx.notify()
-                    })),
-            );
-        }
-        bar = bar.child(div().flex_1());
-        for (format, label) in [
-            (Format::Json, "JSON"),
-            (Format::Csv, "CSV"),
-            (Format::Xlsx, "Excel"),
-        ] {
-            bar = bar.child(
-                p.button(format.extension(), "", label)
-                    .when(out.format == format, |d| {
-                        d.bg(p.selected).text_color(p.blue)
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.doc_mut().output.format = format;
-                        cx.notify()
-                    })),
-            );
-        }
-        bar = bar.child(
-            p.button("save-export", "export", tr::save_dialog())
-                .text_color(if self.export.task.is_some() {
-                    p.muted
-                } else {
-                    p.blue
-                })
-                .on_click(cx.listener(move |s, _, _, cx| s.start_export(data, cx))),
-        );
-        let hint = if out.all {
-            tr::export_all()
-        } else if out.grid.truncated {
-            tr::export_preview()
-        } else {
-            tr::export_visible()
-        };
-        col().flex_none().child(bar).child(
-            div()
-                .px_3()
-                .py_1()
-                .text_xs()
-                .text_color(p.muted)
-                .child(hint),
-        )
-    }
-
     pub(super) fn export_status(&self, cx: &mut Context<Self>) -> Div {
         let p = self.palette();
         let bar = row().flex_1().min_w_0().justify_end();
@@ -606,6 +952,7 @@ impl Workspace {
                 )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     task.cancelled.store(true, Relaxed);
+                    task.stop.request();
                     cx.notify()
                 })),
             )
@@ -619,16 +966,19 @@ impl Workspace {
         }
     }
 
-    fn start_export(&mut self, data: bool, cx: &mut Context<Self>) {
+    fn start_export(&mut self, data: bool, format: Format, cx: &mut Context<Self>) {
         if self.export.task.is_some() {
             return;
         }
         let out = &self.doc().output;
-        let format = out.format;
         let rows = if out.all {
-            Rows::All(self.source.clone(), out.sql.clone())
+            Rows::all(self.source.clone(), out.grid.request.clone())
         } else {
-            Rows::Visible(out.grid.clone(), out.indices(cx).as_ref().clone())
+            Rows::Visible(
+                out.grid.clone(),
+                out.indices(cx).as_ref().clone(),
+                out.layout.order.clone(),
+            )
         };
         let name = if data {
             self.doc()

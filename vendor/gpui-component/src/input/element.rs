@@ -1254,7 +1254,7 @@ impl Element for TextElement {
         let focused = focus_handle.is_focused(window);
         let bounds = prepaint.bounds;
         let selected_range = self.state.read(cx).selected_range;
-        let visible_range = &prepaint.last_layout.visible_range;
+        let visible_range = prepaint.last_layout.visible_range.clone();
 
         window.handle_input(
             &focus_handle,
@@ -1273,18 +1273,8 @@ impl Element for TextElement {
             }
         }
 
-        // And reset focused_input when next_frame start
-        window.on_next_frame({
-            let state = self.state.clone();
-            move |window, cx| {
-                if !focused && Root::read(window, cx).focused_input.as_ref() == Some(&state) {
-                    Root::update(window, cx, |root, _, cx| {
-                        root.focused_input = None;
-                        cx.notify();
-                    });
-                }
-            }
-        });
+        // InputState::on_blur clears focused_input. Scheduling another frame here
+        // would keep idle windows drawing continuously.
 
         // Paint multi line text
         let line_height = window.line_height();
@@ -1329,142 +1319,131 @@ impl Element for TextElement {
             }
         }
 
-        // Paint indent guides
-        if let Some(path) = prepaint.indent_guides_path.take() {
-            window.paint_path(path, cx.theme().border.opacity(0.85));
-        }
+        // Keep horizontally scrolled text out of the gutter without covering
+        // the editor background or painting the active line a second time.
+        let text_mask = prepaint.line_numbers.as_ref().map(|_| {
+            let gutter = prepaint.last_layout.line_number_width - LINE_NUMBER_RIGHT_MARGIN;
+            let mut bounds = input_bounds;
+            bounds.origin.x += gutter;
+            bounds.size.width = (bounds.size.width - gutter).max(px(0.));
+            gpui::ContentMask { bounds }
+        });
+        window.with_content_mask(text_mask, |window| {
+            // Paint indent guides
+            if let Some(path) = prepaint.indent_guides_path.take() {
+                window.paint_path(path, cx.theme().border.opacity(0.85));
+            }
 
-        // Paint selections
-        if window.is_window_active() {
-            let secondary_selection = cx.theme().selection.saturation(0.1);
-            for (path, is_active) in prepaint.search_match_paths.iter() {
-                window.paint_path(path.clone(), secondary_selection);
+            // Paint selections
+            if window.is_window_active() {
+                let secondary_selection = cx.theme().selection.saturation(0.1);
+                for (path, is_active) in prepaint.search_match_paths.iter() {
+                    window.paint_path(path.clone(), secondary_selection);
 
-                if *is_active {
-                    window.paint_path(path.clone(), cx.theme().selection);
+                    if *is_active {
+                        window.paint_path(path.clone(), cx.theme().selection);
+                    }
+                }
+
+                if let Some(path) = prepaint.selection_path.take() {
+                    window.paint_path(path, cx.theme().selection);
+                }
+
+                // Paint hover highlight
+                if let Some(path) = prepaint.hover_highlight_path.take() {
+                    window.paint_path(path, secondary_selection);
                 }
             }
 
-            if let Some(path) = prepaint.selection_path.take() {
-                window.paint_path(path, cx.theme().selection);
+            // Paint document colors
+            for (path, color) in prepaint.document_color_paths.iter() {
+                window.paint_path(path.clone(), *color);
             }
 
-            // Paint hover highlight
-            if let Some(path) = prepaint.hover_highlight_path.take() {
-                window.paint_path(path, secondary_selection);
-            }
-        }
+            // Paint text with inline completion ghost line support
+            let mut offset_y = mask_offset_y + invisible_top_padding;
+            let ghost_lines = &prepaint.ghost_lines;
+            let has_ghost_lines = !ghost_lines.is_empty();
 
-        // Paint document colors
-        for (path, color) in prepaint.document_color_paths.iter() {
-            window.paint_path(path.clone(), *color);
-        }
-
-        // Paint text with inline completion ghost line support
-        let mut offset_y = mask_offset_y + invisible_top_padding;
-        let ghost_lines = &prepaint.ghost_lines;
-        let has_ghost_lines = !ghost_lines.is_empty();
-
-        for (ix, line) in prepaint.last_layout.lines.iter().enumerate() {
-            let row = visible_range.start + ix;
-            let p = point(
-                origin.x + prepaint.last_layout.line_number_width,
-                origin.y + offset_y,
-            );
-
-            // Paint the actual line
-            _ = line.paint(p, line_height, window, cx);
-            offset_y += line.size(line_height).height;
-
-            // After the cursor row, paint ghost lines (which shifts subsequent content down)
-            if has_ghost_lines && Some(row) == prepaint.current_row {
-                let ghost_x = origin.x + prepaint.last_layout.line_number_width;
-
-                for ghost_line in ghost_lines {
-                    let ghost_p = point(ghost_x, origin.y + offset_y);
-
-                    // Paint semi-transparent background for ghost line
-                    let ghost_bounds = Bounds::new(
-                        ghost_p,
-                        size(
-                            bounds.size.width - prepaint.last_layout.line_number_width,
-                            line_height,
-                        ),
-                    );
-                    window.paint_quad(fill(ghost_bounds, cx.theme().editor_background()));
-
-                    // Paint ghost line text
-                    _ = ghost_line.paint(ghost_p, line_height, window, cx);
-                    offset_y += line_height;
-                }
-            }
-        }
-
-        // DB Hero: use the actual wrapped, scrolled glyph position for the animation.
-        if let Some(caret) = &self.state.read(cx).smooth_caret {
-            if focused && window.is_window_active()
-                && let Some(mut bounds) = prepaint.cursor_bounds_with_scroll()
-            {
-                let (origin, alpha, animating) = caret.sample(
-                    bounds.origin, prepaint.cursor_scroll_offset, show_cursor, std::time::Instant::now(),
+            for (ix, line) in prepaint.last_layout.lines.iter().enumerate() {
+                let row = visible_range.start + ix;
+                let p = point(
+                    origin.x + prepaint.last_layout.line_number_width,
+                    origin.y + offset_y,
                 );
-                bounds.origin = origin;
-                let mut color = cx.theme().caret;
-                color.a *= alpha;
-                window.paint_quad(fill(bounds, color));
-                if animating {
-                    window.request_animation_frame();
+
+                // Paint the actual line
+                _ = line.paint(p, line_height, window, cx);
+                offset_y += line.size(line_height).height;
+
+                // After the cursor row, paint ghost lines (which shifts subsequent content down)
+                if has_ghost_lines && Some(row) == prepaint.current_row {
+                    let ghost_x = origin.x + prepaint.last_layout.line_number_width;
+
+                    for ghost_line in ghost_lines {
+                        let ghost_p = point(ghost_x, origin.y + offset_y);
+
+                        // Paint semi-transparent background for ghost line
+                        let ghost_bounds = Bounds::new(
+                            ghost_p,
+                            size(
+                                bounds.size.width - prepaint.last_layout.line_number_width,
+                                line_height,
+                            ),
+                        );
+                        window.paint_quad(fill(ghost_bounds, cx.theme().editor_background()));
+
+                        // Paint ghost line text
+                        _ = ghost_line.paint(ghost_p, line_height, window, cx);
+                        offset_y += line_height;
+                    }
                 }
-            } else {
-                caret.reset();
             }
-        } else if focused && show_cursor {
-            if let Some(cursor_bounds) = prepaint.cursor_bounds_with_scroll() {
-                window.paint_quad(fill(cursor_bounds, cx.theme().caret));
+
+            // DB Hero: use the actual wrapped, scrolled glyph position for the animation.
+            if let Some(caret) = &self.state.read(cx).smooth_caret
+                && cx.try_global::<crate::animation::Motion>().is_none_or(|motion| motion.0)
+            {
+                if focused && window.is_window_active()
+                    && let Some(mut bounds) = prepaint.cursor_bounds_with_scroll()
+                {
+                    let (origin, alpha, animating) = caret.sample(
+                        bounds.origin, prepaint.cursor_scroll_offset, show_cursor, std::time::Instant::now(),
+                    );
+                    bounds.origin = origin;
+                    let mut color = cx.theme().caret;
+                    color.a *= alpha;
+                    window.paint_quad(fill(bounds, color));
+                    if animating {
+                        window.request_animation_frame();
+                    }
+                } else {
+                    caret.reset();
+                }
+            } else if focused && show_cursor {
+                if let Some(cursor_bounds) = prepaint.cursor_bounds_with_scroll() {
+                    window.paint_quad(fill(cursor_bounds, cx.theme().caret));
+                }
             }
-        }
+        });
 
         // Paint line numbers
         let mut offset_y = px(0.);
         if let Some(line_numbers) = prepaint.line_numbers.as_ref() {
             offset_y += invisible_top_padding;
 
-            window.paint_quad(fill(
-                Bounds {
-                    origin: input_bounds.origin,
-                    size: size(
-                        prepaint.last_layout.line_number_width - LINE_NUMBER_RIGHT_MARGIN,
-                        input_bounds.size.height + prepaint.ghost_lines_height,
-                    ),
-                },
-                cx.theme().editor_background(),
-            ));
-
             // Each item is the normal lines.
             for (ix, lines) in line_numbers.iter().enumerate() {
                 let row = visible_range.start + ix;
 
                 let p = point(input_bounds.origin.x, origin.y + offset_y);
-                let is_active = prepaint.current_row == Some(row);
-
-                let height = line_height * lines.len() as f32;
-                // paint active line number background
-                if is_active {
-                    if let Some(bg_color) = active_line_color {
-                        window.paint_quad(fill(
-                            Bounds::new(p, size(prepaint.last_layout.line_number_width, height)),
-                            bg_color,
-                        ));
-                    }
-                }
-
                 for line in lines {
                     _ = line.paint(p, line_height, window, cx);
                     offset_y += line_height;
                 }
 
                 // Add ghost line height after cursor row for line numbers alignment
-                if !prepaint.ghost_lines.is_empty() && prepaint.current_row.is_some() {
+                if !prepaint.ghost_lines.is_empty() && prepaint.current_row == Some(row) {
                     offset_y += prepaint.ghost_lines_height;
                 }
             }
@@ -1476,11 +1455,12 @@ impl Element for TextElement {
             state.last_cursor = Some(state.cursor());
             state.set_input_bounds(input_bounds, cx);
             state.last_selected_range = Some(selected_range);
-            state.scroll_size = prepaint.scroll_size;
+            if state.scroll_size != prepaint.scroll_size {
+                state.scroll_size = prepaint.scroll_size;
+                cx.notify();
+            }
             state.update_scroll_offset(Some(prepaint.cursor_scroll_offset), cx);
             state.deferred_scroll_offset = None;
-
-            cx.notify();
         });
 
         if let Some(hitbox) = prepaint.hover_definition_hitbox.as_ref() {

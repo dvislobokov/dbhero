@@ -37,18 +37,16 @@ impl Workspace {
             )
         }
         if active == Page::Data {
-            tools = tools.child(div().flex_1()).child(
-                p.button(
-                    "refresh-table",
-                    "refresh",
-                    if self.doc().busy {
-                        tr::loading()
-                    } else {
-                        tr::refresh()
-                    },
-                )
-                .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
-            );
+            tools = tools
+                .child(div().flex_1())
+                .children(self.stop_control(cx))
+                .children(self.edit_tools(cx))
+                .when(!self.doc().busy() && !self.doc().output.editing(), |b| {
+                    b.child(
+                        p.button("refresh-table", "refresh", tr::refresh())
+                            .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
+                    )
+                });
         }
         if active != Page::Data && table.loaded {
             tools = tools.child(div().flex_1()).child(
@@ -62,7 +60,7 @@ impl Workspace {
         }
         let page = col().flex_1().child(tools);
         if active == Page::Data {
-            if self.doc().output.sql.is_empty() {
+            if !self.doc().output.started {
                 return page.child(
                     p.button("load-data", "run", tr::load_data())
                         .m_4()
@@ -74,16 +72,40 @@ impl Workspace {
         if !table.loaded {
             return page.child(self.metadata_status(i, cx));
         }
-        let mut content = col().flex_1().id(("structure", i)).overflow_scroll();
+        let mut content = col()
+            .flex_1()
+            .id(("structure", i))
+            .track_scroll(&self.doc().structure_scroll)
+            .overflow_scroll();
         if active == Page::Ddl {
             return page.child(
                 content
                     .p_4()
-                    .font_family("Consolas")
+                    .font_family(crate::ui::code_font())
                     .child(table.ddl.clone()),
             );
         }
+        let mut row_number = 0;
+        if !table.comment.is_empty() {
+            row_number += 1;
+            content = content.child(
+                row()
+                    .px_4()
+                    .py_2()
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(p.line)
+                    .child(bold(tr::table_comment()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(p.muted)
+                            .child(table.comment.clone()),
+                    ),
+            );
+        }
         for g in &table.groups {
+            row_number += 1;
             content = content.child(
                 p.strip()
                     .h(px(36.))
@@ -91,27 +113,44 @@ impl Workspace {
                     .child(bold(db::label(g.title)))
                     .child(div().text_color(p.muted).child(g.items.len().to_string())),
             );
-            for (name, detail) in &g.items {
+            for (position, (name, detail)) in g.items.iter().enumerate() {
+                let focused = self
+                    .doc()
+                    .member_focus
+                    .as_ref()
+                    .is_some_and(|(title, n)| *title == g.title && n == name);
+                if focused && self.doc().scroll_to_member.replace(false) {
+                    self.doc().structure_scroll.scroll_to_item(row_number);
+                }
+                row_number += 1;
                 let item = row()
+                    .when(focused, |d| d.bg(p.selected).text_color(p.blue))
                     .min_h(px(30.))
                     .flex_none()
                     .px_4()
                     .py_1()
                     .border_b_1()
                     .border_color(p.line)
-                    .font_family("Consolas")
+                    .font_family(crate::ui::code_font())
                     .child(div().w(px(232.)).child(name.clone()))
                     .child(div().flex_1().text_color(p.muted).child(detail.clone()));
                 let link = match g.title {
-                    db::FK if !self.source.pg() => detail.rsplit_once('.').map(|s| s.0),
-                    db::REFS if !self.source.pg() => name.rsplit_once('.').map(|s| s.0),
+                    db::FK | db::REFS => table
+                        .links
+                        .iter()
+                        .filter(|l| l.incoming == (g.title == db::REFS))
+                        .nth(position),
                     _ => None,
                 };
                 content = content.child(item.when_some(
-                    link.and_then(|link| self.tables.iter().position(|t| t.name == link)),
+                    link.and_then(|link| {
+                        self.tables
+                            .iter()
+                            .position(|t| t.name == link.table && t.schema == link.schema)
+                    }),
                     |d, k| {
                         d.child(
-                            p.button(("link", k), "right", tr::open())
+                            p.button((g.title, position), "right", tr::open())
                                 .text_color(p.blue)
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.open_table(k, Some(Page::Structure), w, cx)

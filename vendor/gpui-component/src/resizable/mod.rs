@@ -128,6 +128,12 @@ impl ResizableState {
         size_range: Range<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        // This runs during every layout. Notifying unchanged geometry schedules
+        // another frame even when no splitter is being dragged.
+        let panel = &self.panels[panel_ix];
+        if panel.bounds == bounds && panel.size_range == size_range {
+            return;
+        }
         let size = bounds.size.along(self.axis);
         // This check is only necessary to stop the very first panel from resizing on its own
         // it needs to be passed when the panel is freshly created so we get the initial size,

@@ -1,0 +1,317 @@
+//! Each tab owns one in-flight job. Reordering or closing a tab cannot redirect a reply.
+use super::*;
+mod journal;
+use db::Cancel;
+use editor::{Draft, Problem, Statement};
+pub use journal::Journal;
+use std::time::Duration;
+
+pub struct Job {
+    record: Option<journal::Entry>,
+    start: Instant,
+    cancel: Cancel,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.request();
+    }
+}
+impl Document {
+    pub fn busy(&self) -> bool {
+        self.job.is_some() || self.output.writing()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    Current,
+    Script,
+    Plan(bool),
+}
+
+pub struct Batch {
+    pub draft: Draft,
+    pub mode: Mode,
+    pub schema: Option<String>,
+    pub id: usize,
+}
+
+impl Workspace {
+    pub fn start_job(&mut self, tab: usize, cx: &mut Context<Self>) -> Cancel {
+        let start = Instant::now();
+        let cancel = Cancel::default();
+        let doc = &mut self.docs[tab];
+        let id = doc.id;
+        doc.job = Some(Job {
+            record: None,
+            start,
+            cancel: cancel.clone(),
+        });
+        doc.output.error = None;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(125))
+                    .await;
+                let active = this.update(cx, |v, cx| {
+                    let running = v
+                        .docs
+                        .iter()
+                        .find(|d| d.id == id)
+                        .and_then(|d| d.job.as_ref())
+                        .is_some_and(|job| job.start == start);
+                    if running && v.doc().id == id {
+                        cx.notify();
+                    }
+                    running
+                });
+                if !matches!(active, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+        cancel
+    }
+    pub fn stop_job(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = &self.doc().job {
+            job.cancel.request();
+            cx.notify();
+        }
+    }
+    pub fn stop_control(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let job = self.doc().job.as_ref()?;
+        let p = self.palette();
+        let label = if job.cancel.requested() {
+            tr::stopping()
+        } else {
+            tr::stop_query()
+        };
+        Some(
+            p.button(
+                "stop-query",
+                "stop",
+                format!("{label}  {:.1} s", job.start.elapsed().as_secs_f32()),
+            )
+            .text_color(p.bad)
+            .on_click(cx.listener(|s, _, _, cx| s.stop_job(cx))),
+        )
+    }
+
+    pub fn run(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.doc().busy() {
+            return;
+        }
+        if let Some(index) = self.doc().table_index() {
+            self.browse_table(
+                index,
+                self.doc()
+                    .output
+                    .grid
+                    .request
+                    .browse
+                    .clone()
+                    .unwrap_or_default(),
+                w,
+                cx,
+            );
+        } else {
+            self.request_batch(Mode::Current, w, cx);
+        }
+    }
+
+    pub fn request_batch(&mut self, mut mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
+        if self.doc().busy() {
+            return;
+        }
+        self.dismiss_completion(cx);
+        let doc = self.doc();
+        let Content::Sql(c) = &doc.content else {
+            return;
+        };
+        let mut draft =
+            Draft::capture(&c.editor, self.language.native, mode == Mode::Script, w, cx);
+        if self.source.pg()
+            && mode != Mode::Script
+            && let Some((analyze, sql)) = explain::prefix(draft.sql())
+        {
+            if mode == Mode::Current {
+                mode = Mode::Plan(analyze);
+            }
+            draft.range.start = draft.range.end - sql.len();
+        }
+        let batch = Batch {
+            draft,
+            mode,
+            id: doc.id,
+            schema: c.schema.clone(),
+        };
+        if mode == Mode::Plan(true) {
+            let answer = w.prompt(
+                PromptLevel::Warning,
+                tr::analyze_question(),
+                Some(tr::analyze_notice()),
+                &[tr::run(), tr::cancel()],
+                cx,
+            );
+            cx.spawn_in(w, async move |this, cx| {
+                if matches!(answer.await, Ok(0)) {
+                    let _ =
+                        cx.update(|w, cx| this.update(cx, |s, cx| s.prepare_batch(batch, w, cx)));
+                }
+            })
+            .detach();
+        } else {
+            self.prepare_batch(batch, w, cx);
+        }
+    }
+
+    pub fn batch_current(&self, batch: &Batch, cx: &App) -> bool {
+        self.doc().id == batch.id
+            && !self.doc().busy()
+            && matches!(&self.doc().content,Content::Sql(c) if c.schema==batch.schema && c.editor.read(cx).text()==batch.draft.text.as_ref())
+    }
+
+    pub fn dispatch(
+        &mut self,
+        batch: Batch,
+        mut statements: Vec<Statement>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.batch_current(&batch, cx) {
+            return;
+        }
+        let doc = self.doc_mut();
+        let c = doc.sql_mut().unwrap();
+        c.show_history = false;
+        c.validation = None;
+        c.editor.update(cx, |input, cx| {
+            if let Some(set) = input.diagnostics_mut() {
+                set.clear();
+            }
+            input.focus(w, cx);
+            cx.notify();
+        });
+        let prefs = Preferences::current(cx);
+        let record = (prefs.history_size > 0)
+            .then(|| journal::Entry::new(&batch, &self.catalog.namespace.database));
+        for statement in &mut statements {
+            statement.request.limit = prefs.page_size;
+        }
+        if let Mode::Plan(analyze) = batch.mode {
+            if let Some(statement) = statements.into_iter().next() {
+                self.start_plan(statement, analyze, cx);
+            }
+        } else {
+            self.execute(self.active, statements, false, w, cx);
+        }
+        if let Some(job) = self.doc_mut().job.as_mut() {
+            job.record = record;
+        }
+    }
+
+    pub fn page_to(&mut self, offset: usize, limit: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.doc().busy() || self.doc().output.editing() {
+            return;
+        }
+        let mut request = self.doc().output.grid.request.clone();
+        if request.expected.is_none() {
+            return;
+        }
+        request.offset = offset;
+        request.limit = limit;
+        self.execute(self.active, vec![Statement::plain(request)], true, w, cx);
+    }
+
+    pub fn execute(
+        &mut self,
+        tab: usize,
+        statements: Vec<Statement>,
+        paging: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.docs[tab].busy() || self.docs[tab].output.pending_edits() {
+            return;
+        }
+        if statements.is_empty() || statements.len() > 64 {
+            self.docs[tab].output.error = Some(Problem::message(if statements.is_empty() {
+                tr::enter_sql()
+            } else {
+                tr::too_many_results()
+            }));
+            cx.notify();
+            return;
+        }
+        if tab == self.active {
+            self.dismiss_completion(cx);
+        }
+        let doc = &mut self.docs[tab];
+        doc.output.plan.visible = false;
+        doc.output.started = true;
+        let id = doc.id;
+        let cancel = self.start_job(tab, cx);
+        let started = self.docs[tab].job.as_ref().map(|job| job.start);
+        let source = self.source.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { execute_batch(&source, statements, &cancel) });
+        cx.spawn_in(w, async move |this, cx| {
+            let (sets, mut error) = task.await;
+            if let Some(problem) = &mut error {
+                problem.previous = sets.is_empty();
+            }
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |v, cx| {
+                    // A catalog reload can revoke a report and cancel its job
+                    // while the same tab is already showing another report.
+                    if let Some(doc) = v.docs.iter_mut().find(|d| d.id == id)
+                        && doc.job.as_ref().map(|job| job.start) == started
+                    {
+                        doc.finish_job(
+                            sets.first().and_then(results::Set::namespace),
+                            error.is_some(),
+                        );
+                        if !sets.is_empty() {
+                            doc.output.publish(sets, paging, w, cx);
+                        }
+                        if let Some(problem) = &error
+                            && let Some(console) = doc.sql_mut()
+                        {
+                            problem.mark(&console.editor, cx);
+                        }
+                        doc.output.error = error;
+                        cx.notify();
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+}
+
+fn execute_batch(
+    source: &Source,
+    statements: Vec<Statement>,
+    cancel: &Cancel,
+) -> (Vec<results::Set>, Option<Problem>) {
+    let script = statements.len() > 1;
+    let mut sets = vec![];
+    for (n, mut statement) in statements.into_iter().enumerate() {
+        let start = Instant::now();
+        let request = std::mem::take(&mut statement.request);
+        match source.page(request, cancel) {
+            Ok(grid) => sets.push(results::Set::new(grid, start)),
+            Err(error) => {
+                let mut problem = statement.problem(error, cancel.requested());
+                if script {
+                    problem.message = tr::failed_statement(n + 1, &problem.message);
+                }
+                return (sets, Some(problem));
+            }
+        }
+    }
+    (sets, None)
+}

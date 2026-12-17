@@ -1,15 +1,34 @@
 use super::*;
 use crate::i18n::Language;
+use crate::results::presentation::GridOptions;
 use anyhow::{Context as _, Result};
+use gpui_component::input::InputEvent;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
+mod controls;
+mod sections;
+mod view;
+use sections::Tab;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub(super) struct Preferences {
+pub(crate) struct Preferences {
     language: Language,
-    pub(super) light: bool,
+    pub light: bool,
+    pub motion: bool,
+    pub translucent: bool,
+    pub editor_translucent: bool,
+    pub translucency: u8,
+    pub blur: bool,
     font_size: u8,
+    pub compact: bool,
+    pub grid: GridOptions,
+    pub page_size: usize,
+    pub indent: u8,
+    pub auto_suggest: bool,
+    pub uppercase: bool,
+    pub syntax_check: bool,
+    pub history_size: usize,
 }
 
 impl Default for Preferences {
@@ -17,12 +36,67 @@ impl Default for Preferences {
         Self {
             language: Language::Ru,
             light: false,
+            motion: true,
+            translucent: true,
+            editor_translucent: true,
+            translucency: 2,
+            blur: true,
             font_size: 15,
+            compact: false,
+            grid: GridOptions::default(),
+            page_size: db::LIMIT,
+            indent: 2,
+            auto_suggest: true,
+            uppercase: true,
+            syntax_check: true,
+            history_size: 30,
         }
     }
 }
 
+impl Global for Preferences {}
+
 impl Preferences {
+    pub fn panel_alpha(self) -> f32 {
+        if !self.translucent {
+            return 1.;
+        }
+        // Light surfaces need a white base even over a completely black desktop.
+        if self.light {
+            return match self.translucency {
+                1 => 0.97,
+                3 => 0.87,
+                _ => 0.93,
+            };
+        }
+        match self.translucency {
+            1 => 0.84,
+            3 => 0.62,
+            _ => 0.70,
+        }
+    }
+
+    pub fn editor_alpha(self) -> f32 {
+        if !self.editor_translucent {
+            return 1.;
+        }
+        if self.light {
+            return match self.translucency {
+                1 => 0.985,
+                3 => 0.925,
+                _ => 0.965,
+            };
+        }
+        match self.translucency {
+            1 => 0.90,
+            3 => 0.72,
+            _ => 0.80,
+        }
+    }
+
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
     pub(super) fn load() -> Result<Self> {
         Self::read(&profiles::path()?.with_file_name("settings.json"))
     }
@@ -35,6 +109,19 @@ impl Preferences {
         };
         let mut prefs: Self = serde_json::from_slice(&data)?;
         prefs.font_size = prefs.font_size.clamp(11, 28);
+        prefs.grid = prefs.grid.normalized();
+        if !(1..=3).contains(&prefs.translucency) {
+            prefs.translucency = Self::default().translucency;
+        }
+        if !(1..=10_000).contains(&prefs.page_size) {
+            prefs.page_size = db::LIMIT;
+        }
+        if ![2, 4].contains(&prefs.indent) {
+            prefs.indent = 2;
+        }
+        if ![0, 10, 30, 100].contains(&prefs.history_size) {
+            prefs.history_size = 30;
+        }
         Ok(prefs)
     }
 
@@ -49,21 +136,19 @@ impl Preferences {
     }
 
     pub(super) fn apply(self, cx: &mut App) {
+        cx.set_global(self);
         self.language.activate();
         set_theme(self.light, self.font_size, cx);
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Tab {
-    General,
-    Appearance,
-    Editor,
-}
-
 pub(super) struct Dialog {
     draft: Preferences,
     tab: Tab,
+    search: Entity<InputState>,
+    page_size: Entity<InputState>,
+    query: String,
+    scroll: ScrollHandle,
     focus: FocusHandle,
     previous: Option<FocusHandle>,
     error: Option<String>,
@@ -79,8 +164,47 @@ impl Shell {
         self.sessions[self.active]
             .view
             .update(cx, |v, cx| v.dismiss_completion(cx));
-        w.focus(&focus);
+        let search = cx.new(|cx| InputState::new(w, cx).placeholder(tr::grid_search()));
+        let page_size = cx.new(|cx| {
+            InputState::new(w, cx)
+                .default_value(self.preferences.page_size.to_string())
+                .validate(|s, _| s.len() <= 5 && s.bytes().all(|b| b.is_ascii_digit()))
+        });
+        cx.subscribe(&search, |shell, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(dialog) = &mut shell.settings
+                && dialog.search == field
+            {
+                dialog.query = field.read(cx).value().trim().to_lowercase();
+                if !dialog.tab.matches(&dialog.query)
+                    && let Some(tab) = Tab::ALL.into_iter().find(|t| t.matches(&dialog.query))
+                {
+                    dialog.tab = tab;
+                }
+                dialog.scroll = ScrollHandle::new();
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe(&page_size, |shell, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(dialog) = &mut shell.settings
+                && dialog.page_size == field
+            {
+                dialog.draft.page_size = field.read(cx).value().parse().unwrap_or_default();
+                if dialog.error.as_deref() == Some(tr::grid_limit_error()) {
+                    dialog.error = None;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        search.update(cx, |field, cx| field.focus(w, cx));
         self.settings = Some(Dialog {
+            search,
+            page_size,
+            query: String::new(),
+            scroll: ScrollHandle::new(),
             draft: self.preferences,
             tab: Tab::General,
             focus,
@@ -111,11 +235,30 @@ impl Shell {
     ) -> bool {
         let k = &event.keystroke;
         if let Some(dialog) = &self.settings {
+            let searching = dialog.search.read(cx).focus_handle(cx).is_focused(w);
+            let sizing = dialog.page_size.read(cx).focus_handle(cx).is_focused(w);
+            let editing = dialog.focus.is_focused(w) || searching || sizing;
             match k.key.as_str() {
-                "escape" => self.dismiss_settings(w, cx),
-                "enter" => self.save_settings(dialog.draft, w, cx),
-                _ => {}
+                "f" if k.modifiers.secondary() => dialog.search.update(cx, |field, cx| {
+                    field.focus(w, cx);
+                    field.select_all_text(cx)
+                }),
+                "escape" if editing && !dialog.query.is_empty() => dialog
+                    .search
+                    .update(cx, |field, cx| field.set_value("", w, cx)),
+                "escape" if editing => self.dismiss_settings(w, cx),
+                "enter" if searching && !dialog.query.is_empty() && !k.modifiers.secondary() => {
+                    dialog
+                        .search
+                        .update(cx, |field, cx| field.set_value("", w, cx));
+                    w.focus(&dialog.focus);
+                }
+                "enter" if editing || k.modifiers.secondary() => {
+                    self.save_settings(dialog.draft, w, cx)
+                }
+                _ => return false,
             }
+            w.prevent_default();
             return true;
         }
         if k.key == "," && k.modifiers.secondary() && self.manager.is_none() {
@@ -142,6 +285,36 @@ impl Shell {
     }
 
     fn save_settings(&mut self, draft: Preferences, w: &mut Window, cx: &mut Context<Self>) {
+        if !(1..=10_000).contains(&draft.page_size) {
+            if let Some(dialog) = &mut self.settings {
+                dialog
+                    .search
+                    .update(cx, |field, cx| field.set_value("", w, cx));
+                dialog.tab = Tab::Layout;
+                dialog.scroll = ScrollHandle::new();
+                dialog.error = Some(tr::grid_limit_error().to_owned());
+                dialog.page_size.update(cx, |field, cx| field.focus(w, cx));
+                cx.notify();
+            }
+            return;
+        }
+        if draft.grid.read_only
+            && !self.preferences.grid.read_only
+            && self.sessions.iter().any(|session| {
+                session
+                    .view
+                    .read(cx)
+                    .docs
+                    .iter()
+                    .any(|doc| doc.output.pending_edits() || doc.output.writing())
+            })
+        {
+            if let Some(dialog) = &mut self.settings {
+                dialog.error = Some(tr::grid_unsaved().to_owned());
+            }
+            cx.notify();
+            return;
+        }
         if let Err(e) =
             profiles::path().and_then(|path| draft.write(&path.with_file_name("settings.json")))
         {
@@ -153,18 +326,46 @@ impl Shell {
             cx.notify();
             return;
         }
-        let translate = draft.language != self.preferences.language;
+        let old = self.preferences;
+        let translate = draft.language != old.language;
         self.settings_unreadable = false;
         self.preferences = draft;
         draft.apply(cx);
+        crate::ui::apply_backdrop(draft, w, cx);
         for session in &self.sessions {
             session.view.update(cx, |v, cx| {
                 v.light = draft.light;
+                if draft.compact != old.compact {
+                    v.compact = draft.compact;
+                }
+                if !draft.auto_suggest {
+                    v.dismiss_completion(cx);
+                }
+                for doc in &mut v.docs {
+                    if draft.grid != old.grid {
+                        doc.output.configure_grid(draft.grid);
+                    }
+                    if let Some(c) = doc.sql_mut() {
+                        c.history.configure(draft.history_size, translate, w, cx);
+                        if !draft.syntax_check && old.syntax_check {
+                            c.validation = None;
+                            c.editor.update(cx, |input, cx| {
+                                if let Some(diagnostics) = input.diagnostics_mut() {
+                                    diagnostics.clear();
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }
+                }
+                if draft.syntax_check && !old.syntax_check {
+                    v.validate_later(v.doc().id, cx);
+                }
                 if translate {
                     for doc in &v.docs {
-                        doc.output
-                            .filter
-                            .update(cx, |field, cx| field.set_placeholder(tr::filter(), w, cx));
+                        doc.output.filter.update(cx, |field, cx| {
+                            field.set_placeholder(tr::loaded_rows_only(), w, cx)
+                        });
                     }
                     if let Some((_, input)) = &v.rename {
                         input.update(cx, |field, cx| {
@@ -187,174 +388,6 @@ impl Shell {
     }
 }
 
-impl Dialog {
-    pub(super) fn render(&self, p: Palette, cx: &mut Context<Shell>) -> Div {
-        let mut tabs = row().gap_1().px_4().border_b_1().border_color(p.line);
-        for (tab, icon, name) in [
-            (Tab::General, "settings", tr::general()),
-            (Tab::Appearance, "sun", tr::appearance()),
-            (Tab::Editor, "code", tr::editor()),
-        ] {
-            tabs = tabs.child(
-                p.button(("settings-tab", tab as usize), icon, name)
-                    .h(px(38.))
-                    .rounded_none()
-                    .when(self.tab == tab, |d| {
-                        d.text_color(p.blue).border_b_2().border_color(p.blue)
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(dialog) = &mut s.settings {
-                            dialog.tab = tab;
-                            cx.notify();
-                        }
-                    })),
-            );
-        }
-
-        let choice = |idx: usize, label: &'static str, value: Preferences| {
-            let selected = self.draft == value;
-            p.button(("setting", idx), "", label)
-                .h(px(34.))
-                .px_3()
-                .border_1()
-                .border_color(if selected { p.blue } else { p.line })
-                .when(selected, |d| {
-                    d.bg(p.selected)
-                        .text_color(p.blue)
-                        .child(glyph("check").text_color(p.blue))
-                })
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    if let Some(dialog) = &mut s.settings {
-                        dialog.draft = value;
-                        cx.notify();
-                    }
-                }))
-        };
-        let mut content = col().p_5().gap_3().flex_1();
-        content = match self.tab {
-            Tab::General => content.child(bold(tr::language())).child(row().children(
-                Language::ALL.into_iter().enumerate().map(|(i, language)| {
-                    choice(
-                        i,
-                        language.name(),
-                        Preferences {
-                            language,
-                            ..self.draft
-                        },
-                    )
-                }),
-            )),
-            Tab::Appearance => content.child(bold(tr::theme())).child(
-                row()
-                    .child(choice(
-                        0,
-                        tr::dark(),
-                        Preferences {
-                            light: false,
-                            ..self.draft
-                        },
-                    ))
-                    .child(choice(
-                        1,
-                        tr::light(),
-                        Preferences {
-                            light: true,
-                            ..self.draft
-                        },
-                    )),
-            ),
-            Tab::Editor => {
-                let adjust = |id, icon, delta: i8| {
-                    p.button(id, icon, "")
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(dialog) = &mut s.settings {
-                                dialog.draft.font_size = dialog
-                                    .draft
-                                    .font_size
-                                    .saturating_add_signed(delta)
-                                    .clamp(11, 28);
-                                cx.notify();
-                            }
-                        }))
-                };
-                content
-                    .child(
-                        row()
-                            .child(bold(tr::font_size()))
-                            .child(div().flex_1())
-                            .child(adjust("font-minus", "min", -1))
-                            .child(format!("{} px", self.draft.font_size))
-                            .child(adjust("font-plus", "plus", 1)),
-                    )
-                    .child(
-                        row()
-                            .p_3()
-                            .rounded_md()
-                            .bg(p.bg)
-                            .font_family("Consolas")
-                            .text_size(px(self.draft.font_size.into()))
-                            .child(div().text_color(p.blue).child("SELECT"))
-                            .child("id, name FROM customers;"),
-                    )
-            }
-        };
-        let draft = self.draft;
-        let panel =
-            col()
-                .w(px(552.))
-                .h(px(346.))
-                .max_w_full()
-                .max_h_full()
-                .bg(p.panel)
-                .border_1()
-                .border_color(p.line)
-                .rounded_lg()
-                .overflow_hidden()
-                .child(
-                    row()
-                        .px_4()
-                        .h(px(54.))
-                        .child(bold(tr::settings()).text_lg())
-                        .child(div().flex_1())
-                        .child(
-                            p.button("close-settings", "close", "")
-                                .on_click(cx.listener(|s, _, w, cx| s.dismiss_settings(w, cx))),
-                        ),
-                )
-                .child(tabs)
-                .child(content)
-                .when_some(self.error.clone(), |d, e| {
-                    d.child(div().px_4().pb_2().text_color(p.bad).line_clamp(2).child(e))
-                })
-                .child(
-                    row()
-                        .border_t_1()
-                        .border_color(p.line)
-                        .bg(p.bar)
-                        .px_4()
-                        .py_3()
-                        .justify_end()
-                        .child(
-                            p.button("cancel-settings", "", tr::cancel())
-                                .on_click(cx.listener(|s, _, w, cx| s.dismiss_settings(w, cx))),
-                        )
-                        .child(p.primary_button("save-settings", tr::save()).on_click(
-                            cx.listener(move |s, _, w, cx| s.save_settings(draft, w, cx)),
-                        )),
-                );
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(0x00000077))
-            .track_focus(&self.focus)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(panel)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Language, Preferences, Result, fs};
@@ -367,6 +400,14 @@ mod tests {
             language: Language::En,
             light: true,
             font_size: 19,
+            compact: true,
+            page_size: 500,
+            indent: 4,
+            uppercase: false,
+            syntax_check: false,
+            auto_suggest: false,
+            history_size: 100,
+            ..Preferences::default()
         };
         prefs.write(&path)?;
         assert_eq!(Preferences::read(&path)?, prefs);
@@ -380,9 +421,65 @@ mod tests {
         );
         fs::write(&path, r#"{"font_size":0}"#)?;
         assert_eq!(Preferences::read(&path)?.font_size, 11);
+        fs::write(
+            &path,
+            r#"{"indent":255, "page_size":922337, "history_size":246}"#,
+        )?;
+        assert_eq!(Preferences::read(&path)?, Preferences::default());
         fs::write(&path, b"{")?;
         assert!(Preferences::read(&path).is_err());
         assert_eq!(fs::read(&path)?, b"{");
+        Ok(())
+    }
+
+    #[test]
+    fn old_preferences_keep_sensible_styles_and_new_values_round_trip() -> Result<()> {
+        use crate::results::presentation::{DateStyle, EnterAction, Grouping, TimeZone};
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("settings.json");
+        fs::write(
+            &path,
+            r#"{"language":"ru","light":true,"history_size":10,"page_size":217}"#,
+        )?;
+        let mut prefs = Preferences::read(&path)?;
+        assert_eq!(prefs.page_size, 217);
+        assert!(
+            prefs.light
+                && prefs.motion
+                && prefs.blur
+                && prefs.translucent
+                && prefs.editor_translucent
+        );
+        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (0.93, 0.965));
+        prefs.light = false;
+        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (0.70, 0.80));
+        prefs.translucency = 1;
+        prefs.editor_translucent = false;
+        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (0.84, 1.));
+        prefs.translucency = 3;
+        prefs.translucent = false;
+        prefs.editor_translucent = true;
+        prefs.motion = false;
+        prefs.blur = false;
+        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (1., 0.72));
+        prefs.grid.pager_bottom = true;
+        prefs.grid.primary_desc = true;
+        prefs.grid.read_only = true;
+        prefs.grid.zone = TimeZone::Utc;
+        prefs.grid.date = DateStyle::DayFirst;
+        prefs.grid.grouping = Grouping::Space;
+        prefs.grid.enter = EnterAction::NextRow;
+        prefs.write(&path)?;
+        assert_eq!(Preferences::read(&path)?, prefs);
+        fs::write(
+            &path,
+            r#"{"translucency":77,"grid":{"font_size":90,"preview_chars":999999,"monospace":true}}"#,
+        )?;
+        let safe = Preferences::read(&path)?;
+        assert_eq!(safe.translucency, 2);
+        assert_eq!(safe.grid.font_size, 24);
+        assert_eq!(safe.grid.preview_chars, 160);
+        assert!(safe.grid.monospace && safe.grid.tab_wrap);
         Ok(())
     }
 }

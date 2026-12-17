@@ -27,6 +27,7 @@ pub(super) fn prefix(sql: &str) -> Option<(bool, &str)> {
 #[derive(Default)]
 pub(super) struct Panel {
     pub visible: bool,
+    context: String,
     state: PlanState,
     scroll: UniformListScrollHandle,
     selected: Option<usize>,
@@ -147,7 +148,12 @@ impl Plan {
     }
 }
 
-fn load(source: &Source, sql: String, analyze: bool) -> Result<Plan> {
+fn load(
+    source: &Source,
+    statement: &editor::Statement,
+    analyze: bool,
+    cancel: &db::Cancel,
+) -> Result<(Plan, db::Namespace)> {
     logging::operation(
         source,
         if analyze {
@@ -156,11 +162,11 @@ fn load(source: &Source, sql: String, analyze: bool) -> Result<Plan> {
             "explain"
         },
         || {
-            ensure!(!sql.is_empty(), tr::enter_select());
-            let value = db::pg::explain(source, &sql, analyze)?;
-            Plan::parse(value, sql)
+            ensure!(!statement.request.text().is_empty(), tr::enter_select());
+            let (value, ns) = db::pg::plan(source, &statement.request, analyze, cancel)?;
+            Ok((Plan::parse(value, statement.original_sql())?, ns))
         },
-        |plan| plan.nodes.len(),
+        |(plan, _)| plan.nodes.len(),
     )
 }
 
@@ -179,7 +185,7 @@ impl Workspace {
                     menu = menu.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
                         let _ = view.update(cx, |s, cx| {
                             if s.doc().id == id {
-                                s.request_plan(analyze, w, cx);
+                                s.request_batch(run::Mode::Plan(analyze), w, cx);
                             }
                         });
                     }));
@@ -188,82 +194,51 @@ impl Workspace {
             })
     }
 
-    pub(super) fn request_plan(&mut self, analyze: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let doc = self.doc();
-        let Content::Sql(c) = &doc.content else {
-            return;
-        };
-        if doc.busy || !self.source.pg() || c.dialect.is_some_and(|d| d != self.language.native) {
-            return;
-        }
-        let id = doc.id;
-        let text = c.execution_sql(self.language.native, w, cx);
-        let sql = prefix(&text)
-            .map_or(text.as_str(), |(_, sql)| sql)
-            .trim()
-            .trim_end_matches(';')
-            .trim_end()
-            .to_owned();
-        self.dismiss_completion(cx);
-        if !analyze {
-            return self.start_plan(sql, false, cx);
-        }
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            tr::analyze_question(),
-            Some(tr::analyze_notice()),
-            &[tr::run(), tr::cancel()],
-            cx,
-        );
-        cx.spawn_in(w, async move |this, cx| {
-            if matches!(answer.await, Ok(0)) {
-                let _ = cx.update(|w, cx| {
-                    this.update(cx, |s, cx| {
-                        if s.doc().id == id
-                            && !s.doc().busy
-                            && let Content::Sql(c) = &s.doc().content
-                            && c.execution_sql(s.language.native, w, cx) == text
-                        {
-                            s.start_plan(sql, true, cx);
-                        }
-                    })
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn start_plan(&mut self, sql: String, analyze: bool, cx: &mut Context<Self>) {
+    pub(super) fn start_plan(
+        &mut self,
+        statement: editor::Statement,
+        analyze: bool,
+        cx: &mut Context<Self>,
+    ) {
         let source = self.source.clone();
+        let cancel = self.start_job(self.active, cx);
         let doc = self.doc_mut();
         let id = doc.id;
-        doc.busy = true;
         doc.output.plan = Panel {
             visible: true,
             state: PlanState::Loading,
             ..Default::default()
         };
-        if let Some(c) = doc.sql_mut() {
-            c.show_history = false;
-        }
-        let job = cx
-            .background_executor()
-            .spawn(async move { load(&source, sql, analyze) });
+        let task = cx.background_executor().spawn(async move {
+            load(&source, &statement, analyze, &cancel)
+                .map_err(|e| statement.problem(e, cancel.requested()))
+        });
         cx.spawn(async move |this, cx| {
-            let result = job.await.map_err(|e| format!("{e:#}"));
-            let _ = this.update(cx, |s, cx| {
-                if let Some(doc) = s.docs.iter_mut().find(|d| d.id == id) {
-                    doc.busy = false;
+            let result = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(doc) = v.docs.iter_mut().find(|d| d.id == id) {
+                    doc.finish_job(result.as_ref().ok().map(|(_, ns)| ns), result.is_err());
                     doc.output.plan.state = match result {
-                        Ok(plan) => PlanState::Ready(plan),
-                        Err(error) => PlanState::Failed(error),
+                        Ok((plan, context)) => {
+                            doc.output.plan.context = format!(
+                                "{} · {}",
+                                context.label(),
+                                chrono::Local::now().format("%H:%M:%S")
+                            );
+                            PlanState::Ready(plan)
+                        }
+                        Err(e) => {
+                            if let Some(c) = doc.sql_mut() {
+                                e.mark(&c.editor, cx);
+                            }
+                            PlanState::Failed(e.message)
+                        }
                     };
                     cx.notify();
                 }
             });
         })
         .detach();
-        cx.notify();
     }
 
     pub(super) fn plan_panel(&self, mut bar: Div, cx: &mut Context<Self>) -> Div {
@@ -286,24 +261,32 @@ impl Workspace {
                 .child(div().text_color(p.muted).child(name.to_owned()))
                 .child(bold(tr::plan_ms(ms)))
         };
-        bar =
-            bar.child(div().flex_1())
-                .when_some(plan.planning, |bar, ms| {
-                    bar.child(summary(tr::planning(), ms))
-                })
-                .when_some(plan.execution, |bar, ms| {
-                    bar.child(summary(tr::execution(), ms))
-                })
-                .when(!analyzed, |bar| {
-                    bar.child(div().text_color(p.muted).child(tr::estimate_only()))
-                })
-                .child(p.button("copy-plan", "copy", "JSON").on_click(cx.listener(
-                    |s, _, _, cx| {
+        bar = bar
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(panel.context.clone()),
+            )
+            .when_some(plan.planning, |bar, ms| {
+                bar.child(summary(tr::planning(), ms))
+            })
+            .when_some(plan.execution, |bar, ms| {
+                bar.child(summary(tr::execution(), ms))
+            })
+            .when(!analyzed, |bar| {
+                bar.child(div().text_color(p.muted).child(tr::estimate_only()))
+            })
+            .child(
+                p.button("copy-plan", "copy", "JSON")
+                    .on_click(cx.listener(|s, _, _, cx| {
                         if let PlanState::Ready(plan) = &s.doc().output.plan.state {
                             cx.write_to_clipboard(ClipboardItem::new_string(plan.json.clone()));
                         }
-                    },
-                )));
+                    })),
+            );
         let head = row()
             .h(px(30.))
             .flex_none()
@@ -445,7 +428,7 @@ impl Workspace {
                                 )
                                 .child(
                                     num(format!("{:.3}", node.metric()), 86.)
-                                        .font_family("Consolas"),
+                                        .font_family(crate::ui::code_font()),
                                 ),
                         )
                     })
@@ -484,7 +467,13 @@ impl Workspace {
                                 .text_color(p.muted)
                                 .child(key.clone()),
                         )
-                        .child(div().flex_1().min_w_0().font_family("Consolas").child(text)),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_family(crate::ui::code_font())
+                                .child(text),
+                        ),
                 );
             }
             body = body.child(details);

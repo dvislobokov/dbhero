@@ -1249,7 +1249,7 @@ impl Render for PopupMenu {
             radius: cx.theme().radius.min(px(8.)),
         };
 
-        v_flex()
+        let panel = v_flex()
             .id("popup-menu")
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
@@ -1307,6 +1307,7 @@ impl Render for PopupMenu {
             .when(self.scrollable, |this| {
                 // TODO: When the menu is limited by `overflow_y_scroll`, the sub-menu will cannot be displayed.
                 this.vertical_scrollbar(&self.scroll_handle)
-            })
+            });
+        crate::animation::appear(panel, cx)
     }
 }

@@ -5,6 +5,7 @@ mod caret_tests;
 mod catalog;
 mod connect;
 mod db;
+mod designer;
 mod documents;
 mod editor;
 mod explain;
@@ -13,8 +14,12 @@ mod files;
 mod history;
 mod i18n;
 mod logging;
+mod monitor;
+mod parameters;
 mod profiles;
 mod results;
+mod run;
+mod scope;
 mod shell;
 mod ui;
 use db::{Source, Table};
@@ -26,6 +31,7 @@ use gpui_component::{
     input::{Input, InputState},
     resizable::{h_resizable, resizable_panel, v_resizable},
 };
+use shell::Preferences;
 use std::time::Instant;
 use ui::*;
 
@@ -53,6 +59,8 @@ struct Workspace {
     light: bool,
     compact: bool,
     export: results::ExportStatus,
+    parameters: Option<parameters::Dialog>,
+    definition: Option<editor::Definition>,
 }
 fn input(
     placeholder: &str,
@@ -80,24 +88,48 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let demo = matches!(source, Source::Demo);
-        let db::Catalog { tables, schemas } = catalog;
-        let catalog = catalog::State::new(schemas, &tables, source.pg());
+        let demo = matches!(source, Source::Demo(_));
+        let db::Catalog {
+            tables,
+            schemas,
+            namespace,
+            siblings,
+            monitoring,
+        } = catalog;
+        let mut catalog = catalog::State::new(schemas, &tables, source.pg());
+        catalog.namespace = namespace;
+        catalog.siblings = siblings;
+        catalog.monitoring = monitoring;
+        let preferred = tables
+            .iter()
+            .position(|t| t.name == "customers")
+            .or_else(|| {
+                tables.iter().position(|t| {
+                    !source.pg()
+                        || !matches!(t.schema.as_str(), "pg_catalog" | "information_schema")
+                })
+            });
         let sql = if demo {
             db::SAMPLE.to_owned()
         } else {
-            tables
-                .iter()
-                .find(|t| t.name == "customers")
-                .or_else(|| tables.first())
-                .map(Table::sql)
+            preferred
+                .map(|i| source.select(&tables[i]))
                 .unwrap_or_else(|| "SELECT 1;".to_owned())
         };
         let mut first = Document::console(0, tr::console_name(1), sql, window, cx);
         if demo {
             let start = Instant::now();
-            first.output.sql = db::SAMPLE.into();
-            first.output.complete(source.query(db::SAMPLE), start);
+            if let Ok(grid) = source.page(
+                db::Read {
+                    limit: Preferences::current(cx).page_size,
+                    ..db::SAMPLE.into()
+                },
+                &db::Cancel::default(),
+            ) {
+                first
+                    .output
+                    .publish(vec![results::Set::new(grid, start)], false, window, cx);
+            }
         }
         let mut s = Self {
             language: editor::Index::new(&source, &tables, &catalog),
@@ -115,15 +147,17 @@ impl Workspace {
             rename: None,
             tree_focus: cx.focus_handle(),
             light,
-            compact: false,
+            compact: Preferences::current(cx).compact,
             export: Default::default(),
+            parameters: None,
+            definition: None,
         };
+        cx.subscribe_in(&cx.entity(), window, |s, _, _: &catalog::Changed, w, cx| {
+            s.resume_tables(w, cx)
+        })
+        .detach();
         s.restore_tabs(window, cx);
-        s.current = s
-            .tables
-            .iter()
-            .position(|t| t.name == "customers")
-            .or_else(|| (!s.tables.is_empty()).then_some(0));
+        s.current = preferred;
         if let Some(i) = s.current {
             s.load_table(i, cx);
         }
@@ -131,37 +165,44 @@ impl Workspace {
     }
     fn sql(&self, console: &documents::Console, cx: &mut Context<Self>) -> Div {
         let p = self.palette();
-        let dialect = console.dialect.unwrap_or(self.language.native);
-        let live = dialect == self.language.native;
         let editor = col()
             .size_full()
             .child(
                 p.strip()
+                    .bg(ui::toolbar_tint(p.bar, cx))
                     .gap_1()
                     .px_1()
-                    .child(self.dialect_menu(dialect, cx))
-                    .when(!live, |bar| {
-                        bar.child(div().text_xs().text_color(p.muted).child(tr::editor_only()))
-                    })
-                    .when(live, |bar| {
+                    .child(self.scope_control(console, cx))
+                    .children(self.stop_control(cx))
+                    .when(!self.doc().busy(), |bar| {
                         bar.child(
-                            p.button(
-                                "run",
-                                "run",
-                                if self.doc().busy {
-                                    tr::running()
-                                } else {
-                                    tr::run()
-                                },
-                            )
-                            .text_color(p.blue)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
+                            p.button("run", "run", tr::run())
+                                .text_color(p.blue)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
+                        )
+                        .child(
+                            p.button("run-script", "script", "")
+                                .px_1()
+                                .tooltip(|w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tr::script_hint())
+                                        .build(w, cx)
+                                })
+                                .on_click(cx.listener(|s, _, w, cx| {
+                                    s.request_batch(run::Mode::Script, w, cx)
+                                })),
                         )
                     })
-                    .when(live && self.source.pg(), |bar| {
-                        bar.child(self.explain_button(cx))
-                    })
+                    .when(self.source.pg(), |bar| bar.child(self.explain_button(cx)))
+                    .child(
+                        p.button("format", "format", "")
+                            .px_1()
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr::format_hint())
+                                    .build(w, cx)
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| s.format_sql(w, cx))),
+                    )
                     .child(
                         p.button("complete", "code", "")
                             .px_1()
@@ -178,51 +219,45 @@ impl Workspace {
                             })),
                     )
                     .child(
+                        p.button("definition", "right", "")
+                            .px_1()
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr::go_to_object())
+                                    .build(w, cx)
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| s.go_to_object(w, cx))),
+                    )
+                    .child(
                         p.button("history", "time", tr::history())
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(c) = s.doc_mut().sql_mut() {
-                                    c.show_history = !c.show_history;
-                                }
-                                cx.notify()
-                            })),
+                            .when(console.show_history, |d| {
+                                d.bg(p.selected).text_color(p.blue)
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| s.toggle_history(w, cx))),
                     )
                     .child(div().flex_1())
                     .child(
-                        p.button("open-sql", "folder", tr::open())
+                        p.button("open-sql", "folder", "")
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr::open()).build(w, cx)
+                            })
                             .on_click(cx.listener(|s, _, w, cx| s.open_files(false, w, cx))),
                     )
-                    .child(p.button("save-sql", "save", tr::save()).on_click(
-                        cx.listener(|s, _, w, cx| s.save_sql(s.doc().id, false, None, w, cx)),
-                    )),
+                    .child(
+                        p.button("save-sql", "save", "")
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr::save()).build(w, cx)
+                            })
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.save_sql(s.doc().id, false, None, w, cx)
+                            })),
+                    ),
             )
             .when(!console.show_history, |d| {
                 d.child(self.editor_input(&console.editor, cx))
             })
             .when(console.show_history, |d| {
-                d.child(
-                    col()
-                        .id("hist")
-                        .overflow_y_scroll()
-                        .p_2()
-                        .when(console.history.is_empty(), |d| d.child(tr::empty_history()))
-                        .children(console.history.iter().enumerate().rev().map(|(i, sql)| {
-                            p.button(("hist", i), "time", sql.replace('\n', " "))
-                                .truncate()
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    if let Some(c) = s.doc_mut().sql_mut() {
-                                        c.editor.update(cx, |v, cx| {
-                                            v.set_value(c.history[i].clone(), w, cx)
-                                        });
-                                        c.show_history = false;
-                                    }
-                                    cx.notify()
-                                }))
-                        })),
-                )
+                d.child(self.history_view(console, cx).bg(p.bg))
             });
-        if !live {
-            return col().flex_1().child(editor);
-        }
         col().flex_1().child(
             v_resizable(("query-split", self.doc().id))
                 .child(
@@ -231,7 +266,7 @@ impl Workspace {
                         .size_range(px(110.)..px(1400.))
                         .child(editor),
                 )
-                .child(resizable_panel().child(self.results(cx))),
+                .child(resizable_panel().child(div().size_full().bg(p.bg).child(self.results(cx)))),
         )
     }
 }
@@ -241,23 +276,27 @@ impl Render for Workspace {
         let engine = if let Source::Postgres(profile) = &self.source {
             format!("PostgreSQL · {}", profile.mode().name())
         } else {
-            "SQLite".to_string()
+            self.language.native.label().to_string()
         };
         let content = {
             let page = match &self.doc().content {
                 Content::Sql(console) => self.sql(console, cx),
+                Content::Monitor(view) => self.monitor_page(view, cx),
                 Content::Table { index, page } => self.table_page(*index, *page, cx),
             };
-            col()
-                .flex_1()
-                .child(self.tabs(cx))
-                .child(col().id(("document", self.doc().id)).flex_1().child(page))
+            col().flex_1().child(self.tabs(cx)).child(
+                col()
+                    .id(("document", self.doc().id))
+                    .flex_1()
+                    .when(!self.doc().is_sql(), |v| v.bg(p.bg))
+                    .child(page),
+            )
         };
         col()
+            .relative()
             .size_full()
-            .font_family("Segoe UI")
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(13.))
-            .bg(p.bg)
             .text_color(p.text)
             .track_focus(&self.tree_focus)
             .capture_key_down(cx.listener(Self::shortcut))
@@ -267,16 +306,24 @@ impl Render for Workspace {
                 row()
                     .h(px(28.))
                     .flex_none()
-                    .bg(p.panel)
+                    .bg(ui::panel_tint(p.panel, cx))
                     .border_t_1()
                     .border_color(p.line)
                     .px_3()
                     .text_xs()
                     .child(div().rounded_full().bg(p.good).size(px(7.)))
-                    .child(if self.doc().busy {
+                    .child(if self.doc().output.writing() {
+                        tr::edit_progress()
+                    } else if self.doc().output.editing() {
+                        tr::edit_active()
+                    } else if self.doc().busy() {
                         tr::executing()
-                    } else if matches!(self.source, Source::Demo) {
+                    } else if matches!(self.source, Source::Demo(_)) {
                         tr::demo()
+                    } else if self.editable_table(cx) {
+                        tr::edit_manual()
+                    } else if self.doc().is_sql() {
+                        tr::read_only_console()
                     } else {
                         tr::read_only()
                     })
@@ -294,6 +341,10 @@ impl Render for Workspace {
                             .on_click(cx.listener(Self::open_connections)),
                     ),
             )
+            .children(self.export_menu(cx))
+            .children(self.parameter_dialog(cx))
+            .children(self.definition_view(cx))
+            .children(self.edit_dialog(cx))
     }
 }
 fn set_theme(light: bool, font_size: u8, cx: &mut App) {
@@ -307,11 +358,42 @@ fn set_theme(light: bool, font_size: u8, cx: &mut App) {
         cx,
     );
     let p = Palette::new(light);
+    let family = ui::system_font(cx);
     let t = Theme::global_mut(cx);
+    t.font_family = family;
     t.colors.background = p.bg.into();
     t.colors.foreground = p.text.into();
     t.colors.border = p.line.into();
-    t.mono_font_family = "Consolas".into();
+    t.colors.input = if light { rgb(0xc8d4e4) } else { p.line }.into();
+    t.colors.drag_border = p.blue.into();
+    t.colors.ring = p.blue.into();
+    t.colors.accent = p.selected.into();
+    t.colors.accent_foreground = p.text.into();
+    t.colors.popover = p.panel.into();
+    t.colors.popover_foreground = p.text.into();
+    t.colors.muted_foreground = p.muted.into();
+    t.colors.primary = rgb(0x236ac8).into();
+    t.colors.primary_hover = rgb(0x1e5eb6).into();
+    t.colors.primary_active = rgb(0x164e9b).into();
+    t.colors.primary_foreground = rgb(0xffffff).into();
+    t.colors.switch = rgb(if light { 0x8b96a1 } else { 0x586371 }).into();
+    t.colors.switch_thumb = rgb(0xffffff).into();
+    t.colors.secondary = p.bar.into();
+    t.colors.secondary_foreground = p.text.into();
+    t.colors.secondary_hover = p.hover.into();
+    t.colors.secondary_active = p.selected.into();
+    let style = &mut std::sync::Arc::make_mut(&mut t.highlight_theme).style;
+    ui::syntax_colors(&mut style.syntax, light);
+    style.editor_background = Some(p.bg.into());
+    style.editor_active_line = Some(
+        if light {
+            rgba(0x287ee812)
+        } else {
+            rgba(0x8ec1ff16)
+        }
+        .into(),
+    );
+    t.mono_font_family = crate::ui::code_font().into();
     t.mono_font_size = px(font_size.into());
 }
 fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
@@ -335,15 +417,26 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
                 .update(cx, |s, cx| s.should_close(w, cx))
                 .unwrap_or(true)
         });
-        cx.new(|cx| Root::new(view, window, cx))
+        cx.new(|cx| Root::new(view, window, cx).transparent_background())
     })?;
     Ok(())
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("DB Hero {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     logging::init();
     Application::new().with_assets(Icons).run(|cx| {
         gpui_component::init(cx);
+        designer::init(cx);
+        results::init(cx);
+        #[cfg(target_os = "linux")]
+        ui::select_code_font(cx);
         LanguageRegistry::singleton().register(
             "sql",
             &LanguageConfig::new(

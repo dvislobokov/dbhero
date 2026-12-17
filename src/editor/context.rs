@@ -6,7 +6,7 @@ pub struct Token {
     pub name: String,
     pub key: String,
     pub span: Range<usize>,
-    depth: usize,
+    pub(super) depth: usize,
 }
 impl Token {
     pub fn ident(&self) -> bool {
@@ -43,27 +43,59 @@ fn lex(sql: &str, pos: usize, d: Dialect) -> Option<Vec<Token>> {
 }
 
 // Keep separators outside literals and comments when locating a runnable statement.
+#[cfg(test)]
 pub fn statement(sql: &str, cursor: usize, d: Dialect) -> &str {
-    if !sql.contains(';') {
-        return sql.trim();
-    }
-    let tokens = tokenize(sql, 0, d, true).unwrap_or_default();
-    let mut last = None;
-    for group in tokens.split_inclusive(|t| t.key == ";") {
-        if group[0].key == ";" {
-            continue;
-        }
-        let end = group.last().unwrap().span.end;
-        let text = &sql[group[0].span.start..end];
-        if cursor <= end {
-            return text;
-        }
-        last = Some(text);
-    }
-    last.unwrap_or(sql.trim())
+    &sql[statement_span(sql, cursor, d)]
+}
+pub fn statement_span(sql: &str, cursor: usize, d: Dialect) -> Range<usize> {
+    let list = segments(sql, d);
+    let sample = list
+        .iter()
+        .find(|r| cursor <= r.end)
+        .or_else(|| list.last());
+    sample.cloned().unwrap_or(0..sql.len())
 }
 
-fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Option<Vec<Token>> {
+pub fn segments(sql: &str, d: Dialect) -> Vec<Range<usize>> {
+    let tokens = tokenize(sql, 0, d, true).unwrap_or_default();
+    let mut list = Vec::new();
+    let mut start = None;
+    let mut end = 0;
+    for t in tokens {
+        // A SQL Server batch separator must be the only command on its line.
+        let go = d == Dialect::Ms
+            && t.key == "GO"
+            && sql[..t.span.start]
+                .rsplit('\n')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            && sql[t.span.end..]
+                .split('\n')
+                .next()
+                .unwrap_or("")
+                .split("--")
+                .next()
+                .unwrap_or("")
+                .trim()
+                .is_empty();
+        if go || t.key == ";" {
+            if let Some(from) = start.take() {
+                list.push(from..if go { end } else { t.span.end });
+            }
+        } else {
+            start.get_or_insert(t.span.start);
+            end = t.span.end;
+        }
+    }
+    if let Some(from) = start {
+        list.push(from..end);
+    }
+    list
+}
+
+pub(super) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Option<Vec<Token>> {
     let mut out = vec![];
     let mut i = 0;
     let mut depth = 0usize;

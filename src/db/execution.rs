@@ -1,0 +1,180 @@
+//! Request state belongs to a single execution, never to the shared connection profile.
+use super::*;
+use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Namespace {
+    pub database: String,
+    pub current: Option<String>,
+    pub configured: String,
+    pub path: Vec<String>,
+}
+impl Namespace {
+    pub fn fixed(database: String, schema: String) -> Self {
+        Self {
+            database,
+            configured: schema.clone(),
+            current: Some(schema.clone()),
+            path: vec![schema],
+        }
+    }
+    pub fn check(&self, request: &Read) -> Result<()> {
+        if let Some(selected) = &request.schema {
+            ensure!(
+                self.current.as_ref() == Some(selected),
+                tr::schema_missing(selected)
+            );
+        }
+        if let Some(expected) = &request.expected {
+            ensure!(self == expected, tr::context_changed());
+        }
+        Ok(())
+    }
+    pub fn label(&self) -> String {
+        match self.current.as_deref() {
+            Some(s) if self.database == s => self.database.clone(),
+            schema => format!("{} · {}", self.database, schema.unwrap_or("—")),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Read {
+    pub sql: String,
+    pub schema: Option<String>,
+    // Captured at execution. Replays must use the same search path.
+    pub expected: Option<Namespace>,
+    pub offset: usize,
+    pub limit: usize,
+    pub browse: Option<browse::Browse>,
+}
+impl Default for Read {
+    fn default() -> Self {
+        Self {
+            sql: String::new(),
+            schema: None,
+            expected: None,
+            offset: 0,
+            limit: LIMIT,
+            browse: None,
+        }
+    }
+}
+impl From<String> for Read {
+    fn from(sql: String) -> Self {
+        Self {
+            sql,
+            ..Self::default()
+        }
+    }
+}
+impl From<&str> for Read {
+    fn from(sql: &str) -> Self {
+        sql.to_owned().into()
+    }
+}
+impl Read {
+    pub fn text(&self) -> &str {
+        self.sql.trim().trim_end_matches(';').trim_end()
+    }
+    pub fn end(&self) -> Result<usize> {
+        self.offset
+            .checked_add(self.limit)
+            .and_then(|n| n.checked_add(1))
+            .context(tr::invalid_page())
+    }
+    fn validate(&self) -> Result<()> {
+        ensure!(!self.text().is_empty(), tr::enter_sql());
+        ensure!(
+            (1..=10_000).contains(&self.limit) && self.end()? <= i64::MAX as usize,
+            tr::invalid_page()
+        );
+        Ok(())
+    }
+}
+
+type Interrupt = Box<dyn FnOnce() + Send + 'static>;
+
+#[derive(Clone, Default)]
+pub struct Cancel {
+    token: CancellationToken,
+    interrupt: Arc<Mutex<Option<Interrupt>>>,
+}
+pub(super) struct Registration<'a>(&'a Cancel);
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        self.0.interrupt.lock().unwrap().take();
+    }
+}
+impl Cancel {
+    pub fn requested(&self) -> bool {
+        self.token.is_cancelled()
+    }
+    pub fn check(&self) -> Result<()> {
+        ensure!(!self.requested(), tr::query_cancelled());
+        Ok(())
+    }
+    pub async fn cancelled(&self) {
+        self.token.cancelled().await;
+    }
+    pub fn request(&self) {
+        self.token.cancel();
+        if let Some(interrupt) = self.interrupt.lock().unwrap().take() {
+            // The control connection can take seconds. Never open it on the UI thread.
+            let _ = std::thread::Builder::new()
+                .name("dbhero-cancel".into())
+                .spawn(interrupt);
+        }
+    }
+    pub(super) fn register(
+        &self,
+        interrupt: impl FnOnce() + Send + 'static,
+    ) -> Result<Registration<'_>> {
+        let mut slot = self.interrupt.lock().unwrap();
+        self.check()?;
+        *slot = Some(Box::new(interrupt));
+        Ok(Registration(self))
+    }
+}
+
+impl Source {
+    #[cfg(test)]
+    pub fn query(&self, sql: &str) -> Result<Grid> {
+        self.page(sql.into(), &Cancel::default())
+    }
+    pub fn page(&self, mut read: Read, cancel: &Cancel) -> Result<Grid> {
+        crate::logging::operation(
+            self,
+            "query",
+            || {
+                let mut grid = Grid {
+                    limit: read.limit,
+                    ..Grid::default()
+                };
+                let namespace = self.scan(&read, true, cancel, &mut grid)?;
+                read.expected = Some(namespace);
+                grid.request = read;
+                Ok(grid)
+            },
+            |g| g.rows.len(),
+        )
+    }
+    pub fn scan(
+        &self,
+        read: &Read,
+        preview: bool,
+        cancel: &Cancel,
+        sink: &mut dyn RowSink,
+    ) -> Result<Namespace> {
+        read.validate()?;
+        cancel.check()?;
+        let result = match self {
+            Self::Postgres(_) => pg::scan(self, read, preview, cancel, sink),
+            Self::Server(profile) => profile.scan(read, preview, cancel, sink),
+            Self::Demo(_) | Self::File(_) => self.sqlite_scan(read, preview, cancel, sink),
+        };
+        cancel.check()?;
+        result
+    }
+}

@@ -50,10 +50,21 @@ impl Default for Options {
 
 pub struct Profile {
     config: Config,
+    endpoint: String,
     mode: Mode,
     connector: Option<MakeRustlsConnect>,
 }
 impl Profile {
+    pub(super) fn in_database(&self, database: &str) -> Source {
+        let mut config = self.config.clone();
+        config.dbname(database);
+        Source::Postgres(Arc::new(Self {
+            config,
+            endpoint: self.endpoint.clone(),
+            mode: self.mode,
+            connector: self.connector.clone(),
+        }))
+    }
     pub(crate) fn hash_source(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
         hash.update(format!(
@@ -66,6 +77,9 @@ impl Profile {
         ));
     }
 
+    pub fn endpoint(&self) -> String {
+        self.endpoint.clone()
+    }
     pub fn name(&self) -> &str {
         self.config.get_dbname().unwrap_or_default()
     }
@@ -116,6 +130,7 @@ impl Options {
         let connector = tls::build(self.mode, self.ca.as_deref(), self.identity, self.sni)?;
         Ok(Source::Postgres(Arc::new(Profile {
             config,
+            endpoint: format!("{}:{}", self.host, self.port),
             mode: self.mode,
             connector,
         })))
@@ -167,9 +182,76 @@ pub fn check(source: &Source) -> Result<String> {
         }
     ))
 }
+pub(super) fn namespace(
+    tx: &mut postgres::Transaction<'_>,
+    schema: Option<&str>,
+) -> Result<Namespace> {
+    if let Some(schema) = schema {
+        // quote_ident and a parameter keep even commas and quotes inside a single schema.
+        tx.query_one(
+            "SELECT pg_catalog.set_config('search_path',pg_catalog.quote_ident($1),true)",
+            &[&schema],
+        )?;
+    }
+    let row = tx.query_one(
+        "SELECT pg_catalog.current_database()::text,pg_catalog.current_schema()::text,
+        pg_catalog.current_setting('search_path'),pg_catalog.current_schemas(true)::text[]",
+        &[],
+    )?;
+    let ns = Namespace {
+        database: row.try_get(0)?,
+        current: row.try_get(1)?,
+        configured: row.try_get(2)?,
+        path: row.try_get(3)?,
+    };
+    if let Some(requested) = schema {
+        ensure!(
+            ns.current.as_deref() == Some(requested),
+            tr::schema_missing(requested)
+        );
+    }
+    Ok(ns)
+}
+
+fn register<'a>(
+    source: &Source,
+    client: &Client,
+    cancel: &'a Cancel,
+) -> Result<execution::Registration<'a>> {
+    let Source::Postgres(p) = source else {
+        bail!(tr::expect_pg())
+    };
+    let tls = p.connector.clone();
+    let token = client.cancel_token();
+    cancel.register(move || {
+        let sent = match tls {
+            Some(tls) => token.cancel_query(tls),
+            None => token.cancel_query(postgres::NoTls),
+        };
+        if sent.is_err() {
+            tracing::warn!("Could not send PostgreSQL cancellation");
+        }
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn explain(src: &Source, sql: &str, analyze: bool) -> Result<serde_json::Value> {
+    plan(src, &sql.into(), analyze, &Cancel::default()).map(|r| r.0)
+}
+
+pub(crate) fn plan(
+    src: &Source,
+    request: &Read,
+    analyze: bool,
+    cancel: &Cancel,
+) -> Result<(serde_json::Value, Namespace)> {
+    let sql = request.text();
     let mut client = connect(src)?;
+    let _registration = register(src, &client, cancel)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
+    let ns = namespace(&mut tx, request.schema.as_deref())?;
+    ns.check(request)?;
+    cancel.check()?;
     // Validate a single selectable statement. Plan the original query without the preview LIMIT.
     let statement = tx.prepare(&format!("SELECT * FROM (\n{sql}\n) AS db_hero_check"))?;
     ensure!(statement.params().is_empty(), tr::missing_parameters());
@@ -180,17 +262,27 @@ pub(crate) fn explain(src: &Source, sql: &str, analyze: bool) -> Result<serde_js
     };
     let row = tx.query_one(&format!("EXPLAIN ({options}) {sql}"), &[])?;
     tx.rollback()?;
-    Ok(row.try_get(0)?)
+    Ok((row.try_get(0)?, ns))
 }
 
-pub(super) fn scan(src: &Source, sql: &str, preview: bool, sink: &mut dyn RowSink) -> Result<()> {
+pub(super) fn scan(
+    src: &Source,
+    read: &Read,
+    preview: bool,
+    cancel: &Cancel,
+    sink: &mut dyn RowSink,
+) -> Result<Namespace> {
     use postgres::types::Type;
     let mut client = connect(src)?;
+    let _registration = register(src, &client, cancel)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
-    let text = sql.trim().trim_end_matches(';');
+    let ns = namespace(&mut tx, read.schema.as_deref())?;
+    ns.check(read)?;
+    cancel.check()?;
+    let text = read.text();
     let mut select = format!("SELECT * FROM (\n{text}\n) AS db_hero_result");
     if preview {
-        select.push_str(&format!(" LIMIT {}", LIMIT + 1));
+        select.push_str(&format!(" LIMIT {} OFFSET {}", read.limit + 1, read.offset));
     }
     // Parse a single read-only SELECT and get its types before using text results.
     let statement = tx.prepare(&select)?;
@@ -202,6 +294,23 @@ pub(super) fn scan(src: &Source, sql: &str, preview: bool, sink: &mut dyn RowSin
             .map(|c| c.name().into())
             .collect(),
     )?;
+    if preview {
+        sink.temporal_columns(
+            statement
+                .columns()
+                .iter()
+                .map(|column| match *column.type_() {
+                    Type::DATE => Some(Temporal::Date),
+                    Type::TIME => Some(Temporal::Time),
+                    Type::TIMETZ => Some(Temporal::TimeWithZone),
+                    Type::TIMESTAMP => Some(Temporal::Timestamp),
+                    Type::TIMESTAMPTZ => Some(Temporal::TimestampWithZone),
+                    _ => None,
+                })
+                .collect(),
+        );
+    }
+    cancel.check()?;
     if !preview {
         tx.execute(
             &format!("DECLARE dbhero_rows NO SCROLL CURSOR FOR {select}"),
@@ -209,6 +318,7 @@ pub(super) fn scan(src: &Source, sql: &str, preview: bool, sink: &mut dyn RowSin
         )?;
     }
     loop {
+        cancel.check()?;
         let batch = if preview {
             &select
         } else {
@@ -221,6 +331,7 @@ pub(super) fn scan(src: &Source, sql: &str, preview: bool, sink: &mut dyn RowSin
                 for (i, column) in statement.columns().iter().enumerate() {
                     let kind = match *column.type_() {
                         Type::BOOL => Kind::Bool,
+                        Type::BYTEA => Kind::Binary,
                         Type::INT2
                         | Type::INT4
                         | Type::INT8
@@ -243,7 +354,7 @@ pub(super) fn scan(src: &Source, sql: &str, preview: bool, sink: &mut dyn RowSin
         }
     }
     tx.rollback()?;
-    Ok(())
+    Ok(ns)
 }
 
 fn relation(schema: &str, name: String, kind: &str) -> Table {
@@ -251,6 +362,8 @@ fn relation(schema: &str, name: String, kind: &str) -> Table {
         schema: schema.into(),
         name,
         view: matches!(kind, "v" | "m"),
+        transactional: matches!(kind, "r" | "p")
+            && !matches!(schema, "pg_catalog" | "information_schema"),
         relation: match kind {
             "v" => "Views",
             "m" => "Materialized views",
@@ -264,15 +377,47 @@ fn relation(schema: &str, name: String, kind: &str) -> Table {
 
 pub(super) fn catalog(src: &Source) -> Result<Catalog> {
     let mut client = connect(src)?;
-    let mut out = Catalog::default();
-    for row in client.query(
+    let mut tx = client.build_transaction().read_only(true).start()?;
+    let mut out = Catalog {
+        namespace: namespace(&mut tx, None)?,
+        ..Default::default()
+    };
+    {
+        let mut probe = tx.transaction()?;
+        out.monitoring = stats::Access::detect(&mut probe).unwrap_or_default();
+        probe.rollback()?;
+    }
+    // Managed servers can hide pg_database. The current database must still
+    // open when the role cannot enumerate its neighbours.
+    {
+        let mut probe = tx.transaction()?;
+        let siblings = probe.query(
+            "SELECT datname::text FROM pg_catalog.pg_database
+         WHERE datallowconn AND NOT datistemplate AND datname <> pg_catalog.current_database()
+           AND pg_catalog.has_database_privilege(oid,'CONNECT') ORDER BY datname",
+            &[],
+        );
+        probe.rollback()?;
+        match siblings {
+            Ok(rows) => {
+                out.siblings = rows
+                    .into_iter()
+                    .map(|row| row.try_get(0))
+                    .collect::<Result<_, _>>()?
+            }
+            Err(e) if e.code() == Some(&postgres::error::SqlState::INSUFFICIENT_PRIVILEGE) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    for row in tx.query(
         "SELECT n.nspname, c.relname, c.relkind::text
          FROM pg_catalog.pg_namespace n LEFT JOIN pg_catalog.pg_class c
            ON c.relnamespace=n.oid AND c.relkind IN ('r','p','v','m','f')
           AND pg_catalog.has_table_privilege(c.oid,'SELECT')
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+         WHERE (n.nspname !~ '^pg_' OR n.nspname = 'pg_catalog')
            AND pg_catalog.has_schema_privilege(n.oid,'USAGE')
-         ORDER BY n.nspname, c.relkind='r' DESC, c.relkind, c.relname",
+         ORDER BY n.nspname IN ('pg_catalog','information_schema'), n.nspname,
+                  c.relkind='r' DESC, c.relkind, c.relname",
         &[],
     )? {
         let schema: String = row.try_get(0)?;
@@ -283,6 +428,7 @@ pub(super) fn catalog(src: &Source) -> Result<Catalog> {
             out.tables.push(relation(&schema, name, row.try_get(2)?));
         }
     }
+    tx.rollback()?;
     Ok(out)
 }
 
@@ -291,12 +437,13 @@ pub(super) fn describe(src: &Source, schema: &str, name: &str) -> Result<Table> 
     let mut tx = client.build_transaction().read_only(true).start()?;
     tx.batch_execute("SET LOCAL search_path TO pg_catalog")?;
     let row = tx.query_one(
-        "SELECT c.oid,c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        "SELECT c.oid,c.relkind::text,coalesce(obj_description(c.oid,'pg_class'),'') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname=$1 AND c.relname=$2 AND has_table_privilege(c.oid,'SELECT')",
         &[&schema, &name],
     )?;
     let id: u32 = row.try_get(0)?;
     let mut t = relation(schema, name.into(), row.try_get(1)?);
+    t.comment = row.try_get(2)?;
     if t.view {
         t.ddl = tx
             .query_one("SELECT pg_get_viewdef($1::oid,true)", &[&id])?
@@ -304,23 +451,45 @@ pub(super) fn describe(src: &Source, schema: &str, name: &str) -> Result<Table> 
     }
     // Read metadata for this relation only, including references from other schemas.
     for r in tx.query(
-        "SELECT attname,format_type(atttypid,atttypmod) ||
-            CASE WHEN attnotnull THEN ' NOT NULL' ELSE '' END ||
-            CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=attrelid AND i.indisprimary AND attnum=ANY(i.indkey))
-                 THEN ' · PK' ELSE '' END
-         FROM pg_attribute WHERE attrelid=$1 AND attnum>0 AND NOT attisdropped ORDER BY attnum",&[&id])?{
+        "SELECT a.attname,format_type(a.atttypid,a.atttypmod) ||
+            CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END ||
+            coalesce(' DEFAULT '||pg_get_expr(d.adbin,d.adrelid),'') ||
+            CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=a.attrelid AND i.indisprimary AND a.attnum=ANY(i.indkey))
+                 THEN ' · PK' ELSE '' END || coalesce(' · '||col_description(a.attrelid,a.attnum),''),
+            format_type(a.atttypid,a.atttypmod), NOT a.attnotnull, a.attgenerated <> '' OR a.attidentity = 'a',
+            a.atthasdef OR a.attidentity <> ''
+         FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+         WHERE a.attrelid=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum",&[&id])?{
+        t.fields.push(edit::Field {name:r.try_get(0)?,ty:r.try_get(2)?,nullable:r.try_get(3)?,generated:r.try_get(4)?,defaulted:r.try_get(5)?});
         t.add(COL,r.try_get(0)?,r.try_get(1)?)
     }
     for r in tx.query(
-        "SELECT conrelid=$1,confrelid=$1,contype::text,conname,pg_get_constraintdef(oid),conrelid::regclass::text
-         FROM pg_constraint WHERE conrelid=$1 OR (contype='f' AND confrelid=$1) ORDER BY conname",&[&id])?{
+        "SELECT k.conrelid=$1,k.confrelid=$1,k.contype::text,k.conname,pg_get_constraintdef(k.oid),
+                n.nspname,c.relname,fn.nspname,fc.relname,
+                ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY AS key(num,i)
+                     JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attnum=key.num ORDER BY key.i),
+                ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY AS key(num,i)
+                     JOIN pg_attribute a ON a.attrelid=k.confrelid AND a.attnum=key.num ORDER BY key.i)
+         FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+         LEFT JOIN pg_class fc ON fc.oid=k.confrelid LEFT JOIN pg_namespace fn ON fn.oid=fc.relnamespace
+         WHERE k.conrelid=$1 OR (k.contype='f' AND k.confrelid=$1) ORDER BY k.conname",&[&id])?{
         let detail:String=r.try_get(4)?;
+        let name:String=r.try_get(3)?;
+        let kind:&str=r.try_get(2)?;
+        let local:Vec<String>=r.try_get(9)?;
+        let foreign:Vec<String>=r.try_get(10)?;
         if r.try_get(0)?{
-            let kind=match r.try_get::<_,&str>(2)?{"f"=>FK,"p"|"u"=>KEY,_=>CHECK};
-            t.add(kind,r.try_get(3)?,detail.clone());
+            if kind=="p" {t.primary=local.clone();}
+            if kind=="f" {
+                t.links.push(Link{name:name.clone(),incoming:false,schema:r.try_get(7)?,table:r.try_get(8)?,columns:local.iter().cloned().zip(foreign.iter().cloned()).collect()});
+            }
+            t.add(match kind {"f"=>FK,"p"|"u"=>KEY,_=>CHECK},name.clone(),detail.clone());
         }
-        if r.try_get::<_,Option<bool>>(1)?.unwrap_or(false){
-            t.add(REFS,r.try_get(5)?,detail)
+        if kind=="f" && r.try_get::<_,bool>(1)? {
+            let schema:String=r.try_get(5)?;
+            let table:String=r.try_get(6)?;
+            t.add(REFS,format!("{schema}.{table} · {name}"),detail);
+            t.links.push(Link{name,incoming:true,schema,table,columns:foreign.into_iter().zip(local).collect()});
         }
     }
     for r in tx.query("SELECT relname,pg_get_indexdef(indexrelid) FROM pg_index JOIN pg_class ON oid=indexrelid WHERE indrelid=$1 ORDER BY relname",&[&id])?{

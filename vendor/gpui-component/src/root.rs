@@ -220,6 +220,7 @@ pub struct Root {
     pub notification: Entity<NotificationList>,
     sheet_size: Option<DefiniteLength>,
     view: AnyView,
+    paint_background: bool,
 }
 
 #[derive(Clone)]
@@ -246,7 +247,15 @@ impl Root {
             notification: cx.new(|cx| NotificationList::new(window, cx)),
             sheet_size: None,
             view: view.into(),
+            paint_background: true,
         }
+    }
+
+    /// Let the application paint individual translucent surfaces over the native window.
+    /// Retains opaque theme backgrounds for inputs, menus and dialogs.
+    pub fn transparent_background(mut self) -> Self {
+        self.paint_background = false;
+        self
     }
 
     pub fn update<F, R>(window: &mut Window, cx: &mut App, f: F) -> R
@@ -406,7 +415,7 @@ impl Render for Root {
                 .relative()
                 .size_full()
                 .font_family(cx.theme().font_family.clone())
-                .bg(cx.theme().background)
+                .when(self.paint_background, |root| root.bg(cx.theme().background))
                 .text_color(cx.theme().foreground)
                 .child(self.view.clone()),
         )

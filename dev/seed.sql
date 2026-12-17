@@ -9,6 +9,10 @@ INSERT INTO customers VALUES
 (3,'Лев Петров','lev@example.com','Тула',3);
 INSERT INTO orders(customer_id,total) SELECT id, id*100+i*25 FROM customers CROSS JOIN LATERAL generate_series(1,orders) i;
 CREATE VIEW top_customers AS SELECT name,orders FROM customers WHERE orders>5;
+-- Isolate tables created by the designer from the read-mostly sample schema.
+CREATE SCHEMA workbench AUTHORIZATION dbhero;
 GRANT USAGE ON SCHEMA public TO dbhero;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO dbhero;
+GRANT INSERT, UPDATE, DELETE ON TABLE public.customers, public.orders TO dbhero;
+GRANT USAGE ON SEQUENCE public.orders_id_seq TO dbhero;
 ALTER ROLE dbhero SET default_transaction_read_only = on;

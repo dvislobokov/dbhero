@@ -367,22 +367,14 @@ impl Suggestions {
             } else {
                 "("
             };
-            let signature = match name {
-                "COUNT" => "COUNT(*) / COUNT(expression)",
-                "CAST" => "CAST(expression AS type)",
-                "COALESCE" => "COALESCE(value, …)",
-                "date_trunc" => "date_trunc(unit, timestamp)",
-                "DATEADD" => "DATEADD(datepart, number, date)",
-                "DATE_FORMAT" => "DATE_FORMAT(date, format)",
-                "strftime" => "strftime(format, time, …)",
-                _ => "",
-            };
+            let signature = super::signature::builtin_arguments(&name.to_ascii_uppercase(), self.d)
+                .map(|args| format!("{name}({args})"));
             self.add(
                 name,
                 format!("{name}{suffix}"),
                 K::FUNCTION,
                 tr::function_hint(),
-                (!signature.is_empty()).then(|| signature.into()),
+                signature,
             );
         }
     }

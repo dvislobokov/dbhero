@@ -23,8 +23,14 @@ fn cursor_picks_one_statement_across_quotes_and_comments() {
 }
 
 fn index(source: Source) -> Arc<Index> {
-    let db::Catalog { schemas, tables } = source.catalog().unwrap();
-    let state = catalog::State::new(schemas, &tables, source.pg());
+    let db::Catalog {
+        schemas,
+        tables,
+        namespace,
+        ..
+    } = source.catalog().unwrap();
+    let mut state = catalog::State::new(schemas, &tables, source.pg());
+    state.namespace = namespace;
     Index::new(&source, &tables, &state)
 }
 fn items(index: &Index, d: Dialect, sql: &str) -> Vec<Choice> {
@@ -39,7 +45,7 @@ fn names(index: &Index, d: Dialect, sql: &str) -> Vec<String> {
 }
 #[test]
 fn clause_order() {
-    let i = index(Source::Demo);
+    let i = index(Source::demo());
     for (sql, expected) in [
         ("sel", "SELECT"),
         ("SELECT * FR", "FROM"),
@@ -74,7 +80,7 @@ fn clause_order() {
 }
 #[test]
 fn sqlite_catalog_and_aliases() {
-    let i = index(Source::Demo);
+    let i = index(Source::demo());
     for (sql, expected) in [
         ("SELECT * FROM ma", "main"),
         ("SELECT * FROM main.cu", "customers"),
@@ -117,7 +123,7 @@ fn sqlite_catalog_and_aliases() {
 }
 #[test]
 fn dialects_are_isolated() {
-    let i = index(Source::Demo);
+    let i = index(Source::demo());
     for (d, sql, want) in [
         (Ms, "SELECT TO", "TOP"),
         (Ms, "SELECT GETD", "GETDATE"),
@@ -155,7 +161,7 @@ fn literals_identifiers_and_unicode() {
 }
 #[test]
 fn postgres_routines_in_drafts() {
-    let i = index(Source::Demo);
+    let i = index(Source::demo());
     check_sizes(&i);
     assert!(items(&i, Sqlite, "SELECT pg_tablesize").is_empty());
     assert!(items(&i, Pg, "SELECT * FROM customers WHERE name='pg_tablesize").is_empty());
@@ -224,6 +230,7 @@ fn pg_routines_respect_visibility_and_quoted_names() {
             signature: "integer".into(),
             result: "bigint".into(),
             visible,
+            description: String::new(),
         });
     }
     i.cache.lock().unwrap().symbols = Some(symbols);
@@ -322,4 +329,96 @@ fn verify_pg(i: &Index) {
             .len()
             > 1000
     );
+}
+
+pub(crate) fn verify_scopes(source: Source) {
+    let i = index(source);
+    let in_scope = |sql: &str, scope: &str| {
+        let offset = sql.find('|').unwrap_or(sql.len());
+        let q = Query::parse(&sql.replace('|', ""), offset, Pg, false).unwrap();
+        i.suggest_in(&q, Pg, Some(scope))
+    };
+    for scope in ["public", "archive", "public"] {
+        let c = in_scope("SELECT o.| FROM orders o", scope);
+        assert_eq!(c.iter().any(|c| c.name == "note"), scope == "archive");
+        assert_eq!(c.iter().any(|c| c.name == "amount"), scope == "public");
+        let call = "SELECT qa_inc(";
+        let q = Query::parse(call, call.len(), Pg, false).unwrap();
+        let hint = i.signature(&q, Some(scope));
+        assert_eq!(hint.is_some(), scope == "archive");
+        if let Some(hint) = hint {
+            assert!(hint.label().contains("integer"));
+        }
+        let overloaded = "SELECT pg_catalog.date_trunc('week', ";
+        let q = Query::parse(overloaded, overloaded.len(), Pg, false).unwrap();
+        let mut hint = i.signature(&q, Some(scope)).unwrap();
+        assert!(hint.count() >= 2);
+        let current = hint.label().to_owned();
+        hint.cycle();
+        assert_ne!(hint.label(), current);
+        let routine = in_scope("SELECT qa_inc", scope);
+        assert_eq!(
+            routine[0].insert,
+            if scope == "public" {
+                "archive.qa_inc("
+            } else {
+                "qa_inc("
+            }
+        );
+        let t = in_scope("SELECT * FROM ord", scope);
+        assert_eq!(t[0].insert, format!("{scope}.orders"));
+    }
+}
+
+#[test]
+fn unavailable_routine_metadata_never_leaks_columns_across_schemas() {
+    let source = Source::demo();
+    let mut catalog = source.catalog().unwrap();
+    let mut state =
+        catalog::State::new(vec!["main".into(), "archive".into()], &catalog.tables, true);
+    state.namespace = catalog.namespace;
+    let binding = context::Binding {
+        table: "customers".into(),
+        ..Default::default()
+    };
+    let selected = Cache {
+        scope: Some("archive".into()),
+        ..Default::default()
+    };
+    let index = Index::new(&source, &catalog.tables, &state);
+    assert_eq!(
+        index.resolve(&binding, &Cache::default()).unwrap().0,
+        "main"
+    );
+    assert!(index.resolve(&binding, &selected).is_none());
+    catalog
+        .tables
+        .iter_mut()
+        .for_each(|t| t.schema = "archive".into());
+    let index = Index::new(&source, &catalog.tables, &state);
+    assert_eq!(index.resolve(&binding, &selected).unwrap().0, "archive");
+    assert!(index.resolve(&binding, &Cache::default()).is_none());
+}
+
+#[test]
+fn sqlite_call_keeps_the_selected_overload_as_the_cursor_moves() {
+    let i = index(Source::demo());
+    let hint = |sql: &str| {
+        i.signature(&Query::parse(sql, sql.len(), Sqlite, false).unwrap(), None)
+            .unwrap()
+    };
+    let mut first = hint("SELECT substr(");
+    assert_eq!(first.count(), 2);
+    first.cycle();
+    assert_eq!(first.label(), "substr(text, start, length)");
+    let mut second = hint("SELECT substr(name, ");
+    second.carry_selection(&first);
+    assert_eq!(second.number(), 2);
+    let (label, range) = second.display(72);
+    assert_eq!(&label[range], "start");
+    let mut third = hint("SELECT substr(name, 2, ");
+    third.carry_selection(&second);
+    assert_eq!(third.count(), 1);
+    let (label, range) = third.display(72);
+    assert_eq!(&label[range], "length");
 }

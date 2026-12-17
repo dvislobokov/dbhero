@@ -32,14 +32,21 @@ impl Format {
 }
 
 pub enum Rows {
-    Visible(Arc<Grid>, Vec<usize>),
-    All(Source, String),
+    Visible(Arc<Grid>, Vec<usize>, Vec<usize>),
+    All(Source, Box<crate::db::Read>),
+}
+
+impl Rows {
+    pub fn all(source: Source, read: crate::db::Read) -> Self {
+        Self::All(source, Box::new(read))
+    }
 }
 
 #[derive(Default)]
 pub struct Progress {
     pub written: AtomicUsize,
     pub cancelled: AtomicBool,
+    pub stop: crate::db::Cancel,
 }
 impl Progress {
     fn check(&self) -> Result<()> {
@@ -63,13 +70,15 @@ pub fn save(path: &Path, format: Format, rows: Rows, progress: &Progress) -> Res
     let mut output = Output::new(temp.as_file_mut(), format, progress)?;
     progress.check()?;
     match rows {
-        Rows::Visible(grid, indices) => {
-            output.columns(grid.columns.clone())?;
+        Rows::Visible(grid, indices, columns) => {
+            output.columns(columns.iter().map(|&j| grid.columns[j].clone()).collect())?;
             for i in indices {
-                output.write_row(&grid.rows[i])?;
+                output.write_row(columns.iter().map(|&j| &grid.rows[i][j]))?;
             }
         }
-        Rows::All(source, sql) => source.scan(&sql, false, &mut output)?,
+        Rows::All(source, read) => {
+            source.scan(&read, false, &progress.stop, &mut output)?;
+        }
     }
     progress.check()?;
     output.finish()?;
@@ -86,7 +95,7 @@ pub fn save(path: &Path, format: Format, rows: Rows, progress: &Progress) -> Res
 
 enum Writer<'a> {
     Json(BufWriter<&'a mut File>),
-    Csv(csv::Writer<&'a mut File>),
+    Csv(Box<csv::Writer<&'a mut File>>),
     Excel(Box<Workbook>, &'a mut File),
 }
 
@@ -115,11 +124,11 @@ impl<'a> Output<'a> {
             }
             Format::Csv => {
                 file.write_all(b"\xef\xbb\xbf")?;
-                Writer::Csv(
+                Writer::Csv(Box::new(
                     csv::WriterBuilder::new()
                         .terminator(csv::Terminator::CRLF)
                         .from_writer(file),
-                )
+                ))
             }
             Format::Xlsx => {
                 let mut book = Box::new(Workbook::new());
@@ -136,7 +145,7 @@ impl<'a> Output<'a> {
         })
     }
 
-    fn write_row(&mut self, cells: &[Cell]) -> Result<()> {
+    fn write_row<'c>(&mut self, cells: impl ExactSizeIterator<Item = &'c Cell>) -> Result<()> {
         self.progress.check()?;
         ensure!(
             cells.len() == self.columns.len(),
@@ -170,7 +179,7 @@ impl<'a> Output<'a> {
                 for cell in cells {
                     match cell.kind {
                         Kind::Null => out.write_field("")?,
-                        Kind::Text => out.write_field(csv_text(cell).as_bytes())?,
+                        Kind::Text | Kind::Binary => out.write_field(csv_text(cell).as_bytes())?,
                         _ => out.write_field(&cell.text)?,
                     }
                 }
@@ -180,7 +189,7 @@ impl<'a> Output<'a> {
                 ensure!(index < 1_048_575, tr::sheet_full());
                 let sheet = book.worksheet_from_index(0)?;
                 let row = (index + 1) as u32;
-                for (j, cell) in cells.iter().enumerate() {
+                for (j, cell) in cells.enumerate() {
                     let col = j as u16;
                     match cell.kind {
                         Kind::Null => sheet.write_blank(row, col, &Style::new())?,
@@ -254,7 +263,7 @@ impl RowSink for Output<'_> {
         Ok(())
     }
     fn row(&mut self, cells: Vec<Cell>) -> Result<()> {
-        self.write_row(&cells)
+        self.write_row(cells.iter())
     }
 }
 
@@ -264,8 +273,8 @@ mod tests {
     use std::{fs, io::Read};
 
     fn many() -> Rows {
-        Rows::All(
-            Source::Demo,
+        Rows::all(
+            Source::demo(),
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<12001)
         SELECT i, 'Казань, \"город\"' AS name, NULL AS missing, '001' AS code FROM n"
                 .into(),
@@ -315,14 +324,34 @@ mod tests {
     }
 
     #[test]
+    fn csv_uses_visible_columns_in_pinned_order() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("projection.csv");
+        let grid =
+            Arc::new(Source::demo().query("SELECT 1 a, 2 hidden, 3 c UNION ALL SELECT 4, 5, 6")?);
+        save(
+            &path,
+            Format::Csv,
+            Rows::Visible(grid, vec![1, 0], vec![2, 0]),
+            &Progress::default(),
+        )?;
+        let mut reader = csv::Reader::from_path(path)?;
+        assert_eq!(reader.headers()?.iter().collect::<Vec<_>>(), ["c", "a"]);
+        let records = reader.records().collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(records[0].iter().collect::<Vec<_>>(), ["6", "4"]);
+        assert_eq!(records[1].iter().collect::<Vec<_>>(), ["3", "1"]);
+        Ok(())
+    }
+
+    #[test]
     fn visible_order_types_and_duplicate_columns() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("filtered.json");
-        let grid=Arc::new(Source::Demo.query("SELECT id, 'NULL' AS x, NULL AS x, 'a'||char(10)||'b' AS txt FROM customers ORDER BY id")?);
+        let grid=Arc::new(Source::demo().query("SELECT id, 'NULL' AS x, NULL AS x, 'a'||char(10)||'b' AS txt FROM customers ORDER BY id")?);
         save(
             &path,
             Format::Json,
-            Rows::Visible(grid, vec![2, 0]),
+            Rows::Visible(grid, vec![2, 0], vec![0, 1, 2, 3]),
             &Progress::default(),
         )?;
         let rows: Vec<serde_json::Value> = serde_json::from_reader(File::open(path)?)?;
@@ -343,8 +372,8 @@ mod tests {
         let progress = Progress::default();
         progress.cancelled.store(true, Relaxed);
         assert!(save(&path, Format::Csv, many(), &progress).is_err());
-        let err = Rows::All(
-            Source::Demo,
+        let err = Rows::all(
+            Source::demo(),
             "SELECT 1 UNION ALL SELECT abs(-9223372036854775808)".into(),
         );
         assert!(save(&path, Format::Csv, err, &Progress::default()).is_err());
@@ -357,8 +386,8 @@ mod tests {
     fn csv_escapes_spreadsheet_formulas_and_not_numbers() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("safe.csv");
-        let rows = Rows::All(
-            Source::Demo,
+        let rows = Rows::all(
+            Source::demo(),
             "SELECT '=2+2' AS formula,-10 AS amount".into(),
         );
         save(&path, Format::Csv, rows, &Progress::default())?;

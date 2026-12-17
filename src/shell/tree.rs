@@ -1,7 +1,10 @@
-use super::{Session, Shell};
+use super::{
+    Session, Shell,
+    databases::{Intent, Opening},
+};
 use crate::i18n as tr;
 use crate::{Page, Workspace, browser, catalog, db, ui::*};
-use catalog::Branch;
+use catalog::{Branch, Scope};
 use db::catalog::{Category, PAGE_SIZE};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -16,10 +19,28 @@ use std::{
 };
 mod menu;
 
+fn flat_schema(v: &Workspace) -> bool {
+    matches!(
+        v.source.dialect(),
+        crate::editor::Dialect::Mysql | crate::editor::Dialect::Maria
+    )
+}
+fn scope_level(scope: Scope, v: &Workspace) -> usize {
+    match scope {
+        Scope::Server => 2,
+        Scope::Database => 3,
+        Scope::Schema(_) => 2 + usize::from(v.source.remote() && !flat_schema(v)),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Branches {
     revision: usize,
     root: bool,
+    database: bool,
+    database_objects: bool,
+    server_objects: bool,
+    virtual_views: bool,
     schemas: HashSet<String>,
     folded: HashSet<usize>,
     tables: BTreeSet<usize>,
@@ -27,9 +48,16 @@ pub(super) struct Branches {
     extra: HashSet<Branch>,
 }
 impl Branches {
+    pub(super) fn expand_schema(&mut self, schema: &str) {
+        self.root = true;
+        self.database = true;
+        self.schemas.insert(schema.to_owned());
+    }
+
     pub(super) fn new(view: &Workspace) -> Self {
         let mut b = Self {
             root: true,
+            database: true,
             ..Default::default()
         };
         if let Some(i) = view.current {
@@ -41,20 +69,45 @@ impl Branches {
         }
         b
     }
-    pub(super) fn sync(&mut self, view: &Workspace) {
+    pub(super) fn expanded_scopes(&self, v: &Workspace) -> Vec<Scope> {
+        let mut scopes: Vec<_> = v
+            .catalog
+            .schemas
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| self.schemas.contains(&s.0))
+            .map(|(i, _)| Scope::Schema(i))
+            .collect();
+        if self.database_objects {
+            scopes.push(Scope::Database)
+        }
+        if self.server_objects {
+            scopes.push(Scope::Server)
+        }
+        scopes
+    }
+    pub(super) fn sync(&mut self, view: &Workspace) -> bool {
         if self.revision != view.catalog.revision {
             self.revision = view.catalog.revision;
             self.folded.clear();
             self.tables.clear();
             self.groups.clear();
             self.extra.clear();
+            return true;
         }
+        false
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Node {
     Root,
+    Database,
+    Sibling(usize),
+    DatabaseObjects,
+    ServerObjects,
+    VirtualViews,
+    Sessions,
     Error,
     Schema(usize),
     Folder(usize, usize),
@@ -65,6 +118,13 @@ enum Node {
     Extra(Branch),
     Pager(Branch),
     Entry(Branch, usize),
+}
+impl Node {
+    fn member(&self, table: &crate::db::Table) -> Option<(&'static str, String)> {
+        let Member(_, g, n) = *self else { return None };
+        let group = table.groups.get(g)?;
+        Some((group.title, group.items.get(n)?.0.clone()))
+    }
 }
 use Node::*;
 
@@ -92,7 +152,10 @@ impl Rows {
         }
     }
     pub(super) fn root(&self, s: usize) -> usize {
-        self.runs[self.runs.partition_point(|r| r.session < s)].start
+        self.runs
+            .iter()
+            .find(|r| r.session == s && r.first == Root)
+            .map_or(0, |r| r.start)
     }
     fn at(&self, index: usize) -> (usize, Node) {
         let r = &self.runs[self.runs.partition_point(|r| r.start <= index) - 1];
@@ -100,6 +163,7 @@ impl Rows {
         (
             r.session,
             match r.first {
+                Sibling(i) => Sibling(i + offset),
                 Table(i) => Table(i + offset),
                 Member(i, g, n) => Member(i, g, n + offset),
                 Entry(k, n) => Entry(k, n + offset),
@@ -165,63 +229,201 @@ impl Rows {
         }
         self.push(s, Table(next), range.end - next);
     }
-    fn append(&mut self, s: usize, session: &Session, q: &str, cx: &App) {
+    fn append(&mut self, s: usize, sessions: &[Session], q: &str, cx: &App) {
+        let session = &sessions[s];
         let v = session.view.read(cx);
         let b = &session.branches;
         self.push(s, Root, 1);
-        if v.catalog.refresh_error.is_some() {
-            self.push(s, Error, 1);
-        }
         if !b.root && q.is_empty() {
             return;
         }
-        let all =
-            session.name.to_lowercase().contains(q) || v.source.label().to_lowercase().contains(q);
-        let kinds = if v.source.pg() {
-            db::catalog::PG
+        let filter = if session.name.to_lowercase().contains(q) {
+            ""
         } else {
-            db::catalog::SQLITE
+            q
         };
+        self.database(s, session, filter, cx);
+        if !v.source.remote() {
+            return;
+        }
+
+        // Maintain server order when an unopened database becomes a workspace.
+        let mut children = sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| child.parent == Some(session.view.entity_id()))
+            .map(|(i, child)| (child.view.read(cx).source.label(), i))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if children.is_empty() && filter.is_empty() {
+            self.push(s, Sibling(0), v.catalog.siblings.len());
+        } else {
+            for (i, name) in v.catalog.siblings.iter().enumerate() {
+                if let Some(index) = children.remove(name) {
+                    self.database(index, &sessions[index], filter, cx);
+                } else if filter.is_empty() || name.to_lowercase().contains(filter) {
+                    self.sibling(s, i);
+                }
+            }
+        }
+        // Never lose a workspace if a later privilege change hides its name.
+        for index in children.into_values() {
+            self.database(index, &sessions[index], filter, cx);
+        }
+        if v.source.pg() {
+            self.section(s, session, Scope::Server, filter, cx);
+        }
+    }
+
+    fn sibling(&mut self, s: usize, index: usize) {
+        if let Some(Run {
+            start,
+            session,
+            first: Sibling(first),
+        }) = self.runs.last()
+            && *session == s
+            && first + (self.len - start) == index
+        {
+            self.len += 1;
+        } else {
+            self.push(s, Sibling(index), 1);
+        }
+    }
+
+    fn database(&mut self, s: usize, session: &Session, q: &str, cx: &App) {
+        let v = session.view.read(cx);
+        let b = &session.branches;
+        let filter = if v.source.label().to_lowercase().contains(q) {
+            ""
+        } else {
+            q
+        };
+        let remote = v.source.remote();
+        let start = self.runs.len();
+        if remote {
+            self.push(s, Database, 1);
+        }
+        if v.catalog.refresh_error.is_some() {
+            self.push(s, Error, 1);
+        }
+        if remote && !b.database && q.is_empty() {
+            return;
+        }
+        use crate::editor::Dialect;
+        let kinds = match v.source.dialect() {
+            Dialect::Pg => db::catalog::PG,
+            Dialect::Maria => db::catalog::MARIA,
+            Dialect::Mysql => db::catalog::MYSQL,
+            Dialect::Ms => db::catalog::MS,
+            _ => db::catalog::SQLITE,
+        };
+        let flat = flat_schema(v);
         for (i, (schema, _)) in v.catalog.schemas.iter().enumerate() {
-            let start = self.runs.len();
-            self.push(s, Schema(i), 1);
-            if !b.schemas.contains(schema) && q.is_empty() {
-                continue;
-            }
-            let filter = (!all && !schema.to_lowercase().contains(q)).then_some(q);
-            for range in &v.catalog.folders[i] {
-                self.folder(s, &v.tables, b, range.clone(), filter);
-            }
-            for &kind in kinds {
-                let k = (i, kind);
-                let page = v.catalog.groups.get(&k);
-                let entries = page.and_then(|r| r.as_ref().ok());
-                let matches = filter.is_none_or(|q| kind.label().to_lowercase().contains(q));
-                if !matches
-                    && !entries
-                        .is_some_and(|p| p.items.iter().any(|(n, _)| n.to_lowercase().contains(q)))
-                {
+            if !flat {
+                self.push(s, Schema(i), 1);
+                if !b.schemas.contains(schema) && q.is_empty() {
                     continue;
                 }
-                self.push(s, Extra(k), 1);
-                if b.extra.contains(&k) || (!q.is_empty() && page.is_some()) {
+            }
+            let before = self.runs.len();
+            let query =
+                (!filter.is_empty() && !schema.to_lowercase().contains(filter)).then_some(filter);
+            for range in &v.catalog.folders[i] {
+                self.folder(s, &v.tables, b, range.clone(), query);
+            }
+            self.extras(s, session, Scope::Schema(i), kinds, query, cx);
+            if !flat && query.is_some() && self.runs.len() == before {
+                self.pop_header();
+            }
+        }
+        if v.source.pg() {
+            self.section(s, session, Scope::Database, filter, cx);
+            let all = filter.is_empty() || tr::virtual_views().to_lowercase().contains(filter);
+            if v.catalog.monitoring.has(db::stats::Report::Sessions)
+                && (all || tr::sessions().to_lowercase().contains(filter))
+            {
+                self.push(s, VirtualViews, 1);
+                if b.virtual_views || !q.is_empty() {
+                    self.push(s, Sessions, 1);
+                }
+            }
+        }
+        if remote && !filter.is_empty() && self.runs.len() == start + 1 {
+            self.pop_header();
+        }
+    }
+
+    fn pop_header(&mut self) {
+        self.runs.pop();
+        self.len -= 1;
+    }
+
+    fn section(&mut self, s: usize, session: &Session, scope: Scope, q: &str, cx: &App) {
+        let (node, label, open) = match scope {
+            Scope::Database => (
+                DatabaseObjects,
+                tr::database_objects(),
+                session.branches.database_objects,
+            ),
+            Scope::Server => (
+                ServerObjects,
+                tr::server_objects(),
+                session.branches.server_objects,
+            ),
+            Scope::Schema(_) => unreachable!(),
+        };
+        self.push(s, node, 1);
+        let before = self.runs.len();
+        let query = (!q.is_empty() && !label.to_lowercase().contains(q)).then_some(q);
+        if open || !q.is_empty() {
+            self.extras(s, session, scope, scope.pg_categories(), query, cx);
+            if query.is_some() && self.runs.len() == before {
+                self.pop_header();
+            }
+        }
+    }
+    fn extras(
+        &mut self,
+        s: usize,
+        session: &Session,
+        scope: Scope,
+        kinds: &[Category],
+        filter: Option<&str>,
+        cx: &App,
+    ) {
+        let v = session.view.read(cx);
+        let b = &session.branches;
+        for &kind in kinds {
+            let k = (scope, kind);
+            let page = v.catalog.groups.get(&k);
+            if page.is_none() && v.catalog.counts.get(&scope).and_then(|c| c.get(&kind)) == Some(&0)
+            {
+                continue;
+            }
+            let entries = page.and_then(|r| r.as_ref().ok());
+            let matches = filter.is_none_or(|q| kind.label().to_lowercase().contains(q));
+            let q = filter.unwrap_or_default();
+            if !matches
+                && !entries
+                    .is_some_and(|p| p.items.iter().any(|(n, _)| n.to_lowercase().contains(q)))
+            {
+                continue;
+            }
+            self.push(s, Extra(k), 1);
+            if b.extra.contains(&k) || (filter.is_some() && page.is_some()) {
+                if entries.is_none_or(|p| p.more || p.page > 0 || p.items.is_empty()) {
                     self.push(s, Pager(k), 1);
-                    if let Some(p) = entries {
-                        if matches {
-                            self.push(s, Entry(k, 0), p.items.len());
-                        } else {
-                            for (n, (name, _)) in p.items.iter().enumerate() {
-                                if name.to_lowercase().contains(q) {
-                                    self.push(s, Entry(k, n), 1);
-                                }
+                }
+                if let Some(p) = entries {
+                    if matches {
+                        self.push(s, Entry(k, 0), p.items.len());
+                    } else {
+                        for (n, (name, _)) in p.items.iter().enumerate() {
+                            if name.to_lowercase().contains(q) {
+                                self.push(s, Entry(k, n), 1);
                             }
                         }
                     }
                 }
-            }
-            if filter.is_some() && self.runs.len() == start + 1 {
-                self.runs.pop();
-                self.len -= 1;
             }
         }
     }
@@ -231,7 +433,7 @@ pub(super) struct Tree {
     pub(super) find: Entity<InputState>,
     pub(super) rows: Rows,
     pub(super) scroll: UniformListScrollHandle,
-    query: String,
+    pub(super) query: String,
 }
 impl Tree {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>) -> Self {
@@ -257,7 +459,9 @@ impl Shell {
     pub(super) fn reindex(&mut self, cx: &mut Context<Self>) {
         let mut rows = Rows::default();
         for (i, s) in self.sessions.iter().enumerate() {
-            rows.append(i, s, &self.tree.query, cx);
+            if s.parent.is_none() {
+                rows.append(i, &self.sessions, &self.tree.query, cx);
+            }
         }
         self.tree.rows = rows;
         cx.notify();
@@ -276,11 +480,12 @@ impl Shell {
         .track_scroll(self.tree.scroll.clone());
         col()
             .size_full()
-            .bg(p.panel)
+            .bg(panel_tint(p.panel, cx))
             .border_r_1()
             .border_color(p.line)
             .child(
                 p.strip()
+                    .bg(gpui::transparent_black())
                     .gap_1()
                     .child(bold(tr::objects()).min_w_0().truncate())
                     .child(div().flex_1())
@@ -363,6 +568,7 @@ impl Shell {
             28.
         });
         let searching = !self.tree.query.is_empty();
+        let sublevel = usize::from(v.source.remote() && !flat_schema(v));
         let mut info = String::new();
         let mut color = p.muted;
         let (level, open, icon, title) = match node {
@@ -370,11 +576,62 @@ impl Shell {
                 let name = v.source.label();
                 if v.catalog.refreshing() {
                     info = tr::refreshing().into();
+                } else if v.source.remote() {
+                    info = (v.catalog.siblings.len() + 1).to_string();
                 } else if name != session.name {
                     info = name;
                 }
                 (0, Some(b.root || searching), "", session.name.clone())
             }
+            Database => {
+                info = if v.catalog.refreshing() {
+                    tr::refreshing().to_owned()
+                } else if flat_schema(v) {
+                    v.tables.len().to_string()
+                } else {
+                    v.catalog.schemas.len().to_string()
+                };
+                (
+                    1,
+                    Some(b.database || searching),
+                    "database",
+                    v.source.label(),
+                )
+            }
+            Sibling(i) => {
+                let name = &v.catalog.siblings[i];
+                info = match session.opening.get(name) {
+                    Some(Opening::Loading(..)) => tr::loading().to_owned(),
+                    Some(Opening::Failed(e)) => {
+                        color = p.bad;
+                        e.clone()
+                    }
+                    None => "…".into(),
+                };
+                (1, Some(false), "database", name.clone())
+            }
+            DatabaseObjects => (
+                2,
+                Some(b.database_objects || searching),
+                "db",
+                tr::database_objects().into(),
+            ),
+            ServerObjects => (
+                1,
+                Some(b.server_objects || searching),
+                "server",
+                tr::server_objects().into(),
+            ),
+            VirtualViews => {
+                info = "1".into();
+                (
+                    2,
+                    Some(b.virtual_views || searching),
+                    "folder",
+                    tr::virtual_views().into(),
+                )
+            }
+            Sessions => (3, None, "sessions", tr::sessions().into()),
             Error => {
                 color = p.bad;
                 (
@@ -387,7 +644,7 @@ impl Shell {
             Schema(i) => {
                 let name = &v.catalog.schemas[i].0;
                 (
-                    1,
+                    1 + sublevel,
                     Some(b.schemas.contains(name) || searching),
                     "schema",
                     name.clone(),
@@ -396,7 +653,7 @@ impl Shell {
             Folder(i, len) => {
                 info = len.to_string();
                 (
-                    2,
+                    2 + sublevel,
                     Some(!b.folded.contains(&i) || searching),
                     "folder",
                     db::label(v.tables[i].relation).to_owned(),
@@ -405,7 +662,7 @@ impl Shell {
             Table(i) => {
                 let t = &v.tables[i];
                 (
-                    3,
+                    3 + sublevel,
                     Some(b.tables.contains(&i) || searching && t.loaded),
                     if t.view { "panel" } else { "grid" },
                     t.name.clone(),
@@ -418,13 +675,13 @@ impl Shell {
                 } else {
                     tr::loading_structure().into()
                 };
-                (4, None, "refresh", label)
+                (4 + sublevel, None, "refresh", label)
             }
             Group(i, g) => {
                 let group = &v.tables[i].groups[g];
                 info = group.items.len().to_string();
                 (
-                    4,
+                    4 + sublevel,
                     Some(b.groups.contains(&(i, group.title)) || searching),
                     browser::symbol(group.title),
                     db::label(group.title).into(),
@@ -445,9 +702,16 @@ impl Shell {
                 } else {
                     browser::symbol(group.title)
                 };
-                (5, None, icon, name.clone())
+                (5 + sublevel, None, icon, name.clone())
             }
             Extra(k) => {
+                if let Some(count) = v.catalog.counts.get(&k.0).and_then(|c| c.get(&k.1)) {
+                    info = count.to_string();
+                } else if let Some(Ok(page)) = v.catalog.groups.get(&k)
+                    && !page.more
+                {
+                    info = (page.page * PAGE_SIZE + page.items.len()).to_string()
+                }
                 let icon = match k.1 {
                     Category::Functions
                     | Category::Procedures
@@ -458,7 +722,7 @@ impl Shell {
                     _ => "folder",
                 };
                 (
-                    2,
+                    scope_level(k.0, v),
                     Some(b.extra.contains(&k) || searching && v.catalog.groups.contains_key(&k)),
                     icon,
                     k.1.label().into(),
@@ -471,11 +735,12 @@ impl Shell {
                 };
                 let (name, detail) = &page.items[n];
                 info = k.1.detail(detail);
-                (3, None, "", name.clone())
+                (scope_level(k.0, v) + 1, None, "doc", name.clone())
             }
         };
         let selected = active && matches!(node,Table(i) if v.current==Some(i));
         let root = node == Root;
+        let active_root = self.sessions[self.active].belongs_to(session.view.entity_id());
         let mut line = row()
             .id("line")
             .gap_1()
@@ -487,8 +752,12 @@ impl Shell {
             .hover(move |d| d.bg(p.hover))
             .when(selected, |d| d.bg(p.selected))
             .when(root, |d| {
-                d.font_weight(FontWeight::SEMIBOLD)
-                    .when(active, |d| d.bg(p.selected).text_color(p.blue))
+                d.font_weight(FontWeight::SEMIBOLD).when(active_root, |d| {
+                    d.when(!p.light, |d| d.bg(p.selected)).text_color(p.blue)
+                })
+            })
+            .when(active && node == Database, |d| {
+                d.text_color(p.blue).font_weight(FontWeight::SEMIBOLD)
             })
             .when(color == p.bad, |d| d.text_color(p.bad))
             .on_click(cx.listener(move |shell, e: &ClickEvent, w, cx| {
@@ -500,19 +769,28 @@ impl Shell {
                     .w(px(18.))
                     .h(h)
                     .px_0()
-                    .on_click(cx.listener(move |shell, _, _, cx| {
+                    .on_click(cx.listener(move |shell, _, w, cx| {
                         cx.stop_propagation();
-                        shell.toggle(s, node, cx);
+                        shell.toggle(s, node, w, cx);
                     })),
             );
         } else {
             line = line.child(div().w(px(12.)).flex_none());
         }
         if root {
-            line = line.child(logo(if v.source.pg() { 2 } else { 1 }, 18.));
+            line = line.child(logo(v.source.driver(), 18.));
         } else if !icon.is_empty() {
-            line =
-                line.child(glyph(icon).text_color(if open == Some(true) { p.blue } else { color }));
+            let tint = match node {
+                Sessions | VirtualViews => rgb(if self.preferences.light {
+                    0x7e40be
+                } else {
+                    0xc096ed
+                }),
+                Database | Sibling(_) | Folder(..) | Extra(_) => p.blue,
+                _ if open == Some(true) => p.blue,
+                _ => color,
+            };
+            line = line.child(glyph(icon).text_color(tint));
         }
         if matches!(node, Entry(..) | Status(..) | Error) || title.len() > 26 || info.len() > 18 {
             let hint = if info.is_empty() {
@@ -566,7 +844,7 @@ impl Shell {
         let line = row()
             .id(id)
             .h(h)
-            .pl(px(44.))
+            .pl(px(12. * (1 + scope_level(key.0, view.read(cx))) as f32))
             .gap_1()
             .text_xs()
             .text_color(p.muted);
@@ -595,15 +873,33 @@ impl Shell {
         .into_any_element()
     }
 
-    fn toggle(&mut self, s: usize, node: Node, cx: &mut Context<Self>) {
+    fn toggle(&mut self, s: usize, node: Node, w: &mut Window, cx: &mut Context<Self>) {
+        if let Sibling(i) = node {
+            return self.open_database(s, i, Intent::Expand, w, cx);
+        }
         let session = &mut self.sessions[s];
         let b = &mut session.branches;
         session.view.update(cx, |v, cx| match node {
             Root => b.root = !b.root,
+            Database => b.database = !b.database,
+            DatabaseObjects => {
+                b.database_objects = !b.database_objects;
+                if b.database_objects {
+                    v.load_counts(Scope::Database, cx)
+                }
+            }
+            ServerObjects => {
+                b.server_objects = !b.server_objects;
+                if b.server_objects {
+                    v.load_counts(Scope::Server, cx)
+                }
+            }
+            VirtualViews => b.virtual_views = !b.virtual_views,
             Schema(i) => {
                 let name = &v.catalog.schemas[i].0;
                 if !b.schemas.remove(name) {
                     b.schemas.insert(name.clone());
+                    v.load_counts(Scope::Schema(i), cx);
                 }
             }
             Folder(i, _) => {
@@ -633,6 +929,12 @@ impl Shell {
         });
         self.reindex(cx);
     }
+    fn show_sessions(&mut self, s: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.select(s, w, cx);
+        self.sessions[s].view.update(cx, |v, cx| {
+            v.open_monitor(Some(db::stats::Report::Sessions), w, cx)
+        });
+    }
     fn click(
         &mut self,
         s: usize,
@@ -643,13 +945,33 @@ impl Shell {
     ) {
         match node {
             Root => {
-                let was_active = s == self.active;
-                self.select(s, w, cx);
-                if was_active || !self.sessions[s].branches.root {
-                    self.toggle(s, node, cx);
+                let owner = self.sessions[s].view.entity_id();
+                if self.sessions[self.active].belongs_to(owner) {
+                    self.toggle(s, node, w, cx);
+                } else {
+                    self.select(s, w, cx);
+                    self.sessions[s].branches.root = true;
+                    self.reindex(cx);
                 }
             }
-            Schema(_) | Folder(..) | Extra(_) => self.toggle(s, node, cx),
+            Database => {
+                if s == self.active {
+                    self.toggle(s, node, w, cx)
+                } else {
+                    self.select(s, w, cx);
+                    self.sessions[s].branches.database = true;
+                    self.reindex(cx);
+                }
+            }
+            Sibling(i) => self.open_database(s, i, Intent::Activate, w, cx),
+            Sessions => {
+                if double {
+                    self.show_sessions(s, w, cx)
+                }
+            }
+            Schema(_) | Folder(..) | Extra(_) | DatabaseObjects | ServerObjects | VirtualViews => {
+                self.toggle(s, node, w, cx)
+            }
             Table(i) | Group(i, _) | Member(i, ..) => {
                 if self.active != s {
                     self.select(s, w, cx);
@@ -657,6 +979,8 @@ impl Shell {
                 self.sessions[s].view.update(cx, |v, cx| {
                     if !matches!(node, Table(_)) {
                         v.open_table(i, Some(Page::Structure), w, cx);
+                        let focus = node.member(&v.tables[i]);
+                        v.doc_mut().focus_member(focus);
                     } else if double {
                         v.open_table(i, None, w, cx);
                     } else {
@@ -674,8 +998,11 @@ impl Shell {
                 .view
                 .update(cx, |v, cx| v.refresh_catalog(cx)),
             Entry(k, n) => {
-                if let Some(Ok(p)) = self.sessions[s].view.read(cx).catalog.groups.get(&k) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(p.items[n].0.clone()));
+                if double {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.show_catalog_entry(k, n, w, cx));
                 }
             }
             Pager(_) => {}
@@ -721,6 +1048,26 @@ mod tests {
         assert_eq!(rows.len, 1);
     }
 
+    #[test]
+    fn loaded_children_are_nested_without_reordering_the_other_connections() {
+        let mut rows = Rows::default();
+        rows.push(0, Root, 1);
+        rows.push(0, Database, 1);
+        for i in 0..10_000 {
+            rows.sibling(0, i);
+        }
+        rows.push(2, Database, 1);
+        for i in 10_001..20_000 {
+            rows.sibling(0, i);
+        }
+        rows.push(0, ServerObjects, 1);
+        rows.push(1, Root, 1);
+        assert_eq!(rows.runs.len(), 7);
+        assert_eq!(rows.at(10_001), (0, Sibling(9999)));
+        assert_eq!(rows.at(10_002), (2, Database));
+        assert_eq!(rows.at(10_003), (0, Sibling(10_001)));
+        assert_eq!(rows.at(rows.root(1)), (1, Root));
+    }
     #[test]
     fn search_keeps_absolute_indices_for_context_menu() {
         let tables: Vec<_> = (0..300)

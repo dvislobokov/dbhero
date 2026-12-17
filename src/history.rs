@@ -27,7 +27,7 @@ mod tests {
             pinned: position == 0,
             content: Saved::Sql {
                 text: format!("SELECT 'тест {position}'"),
-                dialect: Some(crate::editor::Dialect::Pg),
+                schema: Some("archive".into()),
                 path: Some("example.sql".into()),
                 original: Some("SELECT 1".into()),
                 cursor: lsp_types::Position::new(0, 7),
@@ -62,7 +62,7 @@ mod tests {
             text,
             cursor,
             original,
-            dialect,
+            schema,
             path,
         } = &saved.open[1].content
         else {
@@ -71,7 +71,7 @@ mod tests {
         assert_eq!(text, "SELECT 'тест 1'");
         assert_eq!(cursor.character, 7);
         assert_eq!(original.as_deref(), Some("SELECT 1"));
-        assert_eq!(*dialect, Some(crate::editor::Dialect::Pg));
+        assert_eq!(schema.as_deref(), Some("archive"));
         assert_eq!(path.as_deref(), Some(std::path::Path::new("example.sql")));
     }
 
@@ -91,7 +91,7 @@ mod tests {
         let a = Source::File("first/data.sqlite".into());
         let b = Source::File("second/data.sqlite".into());
         assert_ne!(source_key(&a), source_key(&b));
-        assert_ne!(source_key(&a), source_key(&Source::Demo));
+        assert_ne!(source_key(&a), source_key(&Source::demo()));
     }
 
     #[test]
@@ -114,9 +114,11 @@ struct Tab {
 
 #[derive(Clone, Serialize, Deserialize)]
 enum Saved {
+    Monitor,
     Sql {
         text: String,
-        dialect: Option<editor::Dialect>,
+        #[serde(default)]
+        schema: Option<String>,
         path: Option<PathBuf>,
         original: Option<String>,
         cursor: lsp_types::Position,
@@ -139,11 +141,12 @@ struct Snapshot {
 impl Tab {
     fn capture(doc: &Document, position: usize, tables: &[Table], cx: &App) -> Self {
         let content = match &doc.content {
+            Content::Monitor(_) => Saved::Monitor,
             Content::Sql(c) => {
                 let input = c.editor.read(cx);
                 Saved::Sql {
                     text: input.value().to_string(),
-                    dialect: c.dialect,
+                    schema: c.schema.clone(),
                     path: c.path.clone(),
                     original: c.dirty.then(|| c.saved.clone()),
                     cursor: input.cursor_position(),
@@ -171,16 +174,22 @@ impl Tab {
     ) -> Option<Document> {
         let id = workspace.allocate_id();
         let mut doc = match &self.content {
+            Saved::Monitor => {
+                if !workspace.catalog.monitoring.available() {
+                    return None;
+                }
+                Document::monitor(id, w, cx)
+            }
             Saved::Sql {
                 text,
-                dialect,
+                schema,
                 path,
                 original,
                 cursor,
             } => {
                 let mut doc = Document::console(id, self.name.clone(), text.clone(), w, cx);
                 let c = doc.sql_mut()?;
-                c.set_dialect(*dialect, cx);
+                c.schema.clone_from(schema);
                 c.path = path.clone();
                 if let Some(original) = original {
                     c.saved.clone_from(original);
@@ -223,14 +232,15 @@ impl Tab {
                 self.name.clone()
             }
             Saved::Table { .. } => self.name.clone(),
+            Saved::Monitor => tr::statistics().into(),
         }
     }
 }
 
-fn source_key(source: &Source) -> String {
+pub(super) fn source_key(source: &Source) -> String {
     let mut hash = Sha256::new();
     match source {
-        Source::Demo => hash.update(b"demo"),
+        Source::Demo(_) => hash.update(b"demo"),
         Source::File(path) => {
             hash.update(b"sqlite");
             hash.update(
@@ -242,6 +252,7 @@ fn source_key(source: &Source) -> String {
             );
         }
         Source::Postgres(profile) => profile.hash_source(&mut hash),
+        Source::Server(profile) => profile.hash_source(&mut hash),
     }
     format!("{:x}", hash.finalize())
 }
@@ -397,6 +408,11 @@ impl Workspace {
             return;
         };
         Arc::make_mut(&mut self.history.closed).remove(index);
+        if doc.is_monitor()
+            && let Some(i) = self.docs.iter().position(Document::is_monitor)
+        {
+            return self.activate(i, w, cx);
+        }
         if let Some(table) = doc.table_index()
             && let Some(i) = self
                 .docs

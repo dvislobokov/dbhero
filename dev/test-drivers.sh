@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Isolated databases for the ignored driver tests. Does not read dev/.env or use the shared lab.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ "${ACCEPT_EULA:-N}" != Y ]]; then
+    echo "Set ACCEPT_EULA=Y only if you accept the SQL Server 2022 Developer license." >&2
+    exit 2
+fi
+export DBHERO_TEST_HOST=127.0.0.1 DBHERO_TDS_HOST=127.0.0.1 DBHERO_TEST_DB=dbhero_test
+DBHERO_PASSWORD="DbH1!$(openssl rand -hex 16)"
+admin="QaA2!$(openssl rand -hex 20)"
+export DBHERO_PASSWORD DBHERO_TEST_WRITES=dbhero_test
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    echo "::add-mask::$DBHERO_PASSWORD"
+    echo "::add-mask::$admin"
+fi
+declare -a ids=()
+cleanup() {
+    for id in "${ids[@]}"; do docker rm -fv "$id" >/dev/null || true; done
+}
+trap cleanup EXIT
+start() {
+    local id
+    id=$(docker run -d "$@")
+    ids+=("$id")
+}
+start -p 127.0.0.1::5432 -e POSTGRES_PASSWORD="$admin" -e POSTGRES_DB=dbhero_test postgres:16-alpine
+start -p 127.0.0.1::3306 -e MARIADB_DATABASE=dbhero_test -e MARIADB_ROOT_PASSWORD="$admin" mariadb:11.4
+start -p 127.0.0.1::3306 -e MYSQL_DATABASE=dbhero_test -e MYSQL_ROOT_PASSWORD="$admin" mysql:8.4
+start -p 127.0.0.1::1433 -e MSSQL_PID=Developer -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$admin" mcr.microsoft.com/mssql/server:2022-latest
+port() { docker port "$1" "$2/tcp" | sed -n 's/^127\.0\.0\.1://p'; }
+DBHERO_PG_PORT=$(port "${ids[0]}" 5432)
+DBHERO_MARIA_PORT=$(port "${ids[1]}" 3306)
+DBHERO_MYSQL_PORT=$(port "${ids[2]}" 3306)
+DBHERO_TDS_PORT=$(port "${ids[3]}" 1433)
+export DBHERO_PG_PORT DBHERO_MARIA_PORT DBHERO_MYSQL_PORT DBHERO_TDS_PORT
+pg() { docker exec -i -e PGPASSWORD="$admin" "${ids[0]}" psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -d dbhero_test; }
+maria() { docker exec -i -e MYSQL_PWD="$admin" "${ids[1]}" mariadb --protocol=TCP -u root dbhero_test; }
+my() { docker exec -i -e MYSQL_PWD="$admin" "${ids[2]}" mysql --protocol=TCP -u root dbhero_test; }
+ms() { docker exec -i -e SQLCMDPASSWORD="$admin" "${ids[3]}" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b; }
+for db in pg maria my ms; do
+    echo "Waiting for $db"
+    for attempt in {1..90}; do
+        if "$db" <<<"SELECT 1;" >/dev/null 2>&1; then break; fi
+        if [[ $attempt == 90 ]]; then echo "$db timed out" >&2; exit 1; fi
+        sleep 2
+    done
+done
+pg <<<"CREATE ROLE dbhero LOGIN PASSWORD '$DBHERO_PASSWORD';"
+pg <dev/fixtures/postgres.sql
+for db in maria my; do
+    "$db" <dev/fixtures/mysql.sql
+    "$db" <<SQL
+CREATE USER 'dbhero'@'%' IDENTIFIED BY '$DBHERO_PASSWORD';
+GRANT SELECT, SHOW VIEW, EXECUTE, CREATE, REFERENCES, INDEX ON dbhero_test.* TO 'dbhero'@'%';
+GRANT INSERT, UPDATE, DELETE ON dbhero_test.qa_edits TO 'dbhero'@'%';
+SQL
+done
+ms <<SQL
+CREATE DATABASE dbhero_test;
+GO
+CREATE LOGIN dbhero WITH PASSWORD='$DBHERO_PASSWORD', DEFAULT_DATABASE=dbhero_test;
+GO
+SQL
+{ echo 'USE dbhero_test;'; echo 'GO'; cat dev/fixtures/mssql.sql; } | ms
+
+runner=(cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero --)
+if [[ $# -eq 1 ]]; then runner=("$1"); fi
+run_tests() { "${runner[@]}" "$@" --ignored --test-threads=1; }
+run_tests db::lab:: db::create:: db::edit::tests::server_transactions
+
+# These grants and revocations apply only to the throwaway PostgreSQL container.
+pg <<<"GRANT pg_read_all_stats TO dbhero;"
+run_tests db::stats::tests::privileged_monitoring
+pg <<'SQL'
+REVOKE pg_read_all_stats FROM dbhero;
+REVOKE SELECT ON pg_catalog.pg_stat_activity, pg_catalog.pg_stat_database, pg_catalog.pg_database FROM PUBLIC;
+SQL
+run_tests db::stats::tests::restricted_catalog_still_opens

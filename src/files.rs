@@ -11,6 +11,8 @@ use std::{
 #[derive(Serialize, Deserialize)]
 struct Layout {
     database: String,
+    #[serde(default)]
+    source_key: Option<String>,
     postgres: bool,
     active: usize,
     tabs: Vec<SavedTab>,
@@ -22,9 +24,10 @@ struct SavedTab {
 }
 #[derive(Serialize, Deserialize)]
 enum SavedContent {
+    Monitor,
     Sql {
         #[serde(default)]
-        dialect: Option<editor::Dialect>,
+        schema: Option<String>,
         name: String,
         text: String,
     },
@@ -229,6 +232,7 @@ impl Workspace {
         );
         let layout = Layout {
             database: self.source.label(),
+            source_key: Some(history::source_key(&self.source)),
             postgres: self.source.pg(),
             active: self.active,
             tabs: self
@@ -237,8 +241,9 @@ impl Workspace {
                 .map(|d| SavedTab {
                     pinned: d.pinned,
                     document: match &d.content {
+                        Content::Monitor(_) => SavedContent::Monitor,
                         Content::Sql(c) => SavedContent::Sql {
-                            dialect: c.dialect,
+                            schema: c.schema.clone(),
                             name: d.name.clone(),
                             text: c.editor.read(cx).value().to_string(),
                         },
@@ -280,7 +285,14 @@ impl Workspace {
     }
 
     fn restore(&mut self, layout: Layout, w: &mut Window, cx: &mut Context<Self>) {
-        if layout.database != self.source.label() || layout.postgres != self.source.pg() {
+        if layout.database != self.source.label()
+            || layout.postgres != self.source.pg()
+            || (layout.source_key.is_none() && matches!(self.source, Source::Server(_)))
+            || layout
+                .source_key
+                .as_ref()
+                .is_some_and(|key| key != &history::source_key(&self.source))
+        {
             report(anyhow::anyhow!(tr::wrong_database()), w, cx);
             return;
         }
@@ -288,14 +300,23 @@ impl Workspace {
         let mut missing = 0;
         for (i, saved) in layout.tabs.into_iter().enumerate() {
             let mut doc = match saved.document {
-                SavedContent::Sql {
-                    name,
-                    text,
-                    dialect,
-                } => {
+                SavedContent::Monitor => {
+                    if !self.catalog.monitoring.available() {
+                        missing += 1;
+                        continue;
+                    }
+                    if let Some(old) = self.docs.iter().find(|d| d.is_monitor()) {
+                        if i == layout.active {
+                            selected = Some(old.id)
+                        }
+                        continue;
+                    }
+                    Document::monitor(self.allocate_id(), w, cx)
+                }
+                SavedContent::Sql { name, text, schema } => {
                     let mut doc = Document::console(self.allocate_id(), name, text, w, cx);
                     if let Some(c) = doc.sql_mut() {
-                        c.set_dialect(dialect, cx);
+                        c.schema = schema;
                     }
                     doc
                 }
@@ -370,9 +391,18 @@ mod tests {
     }
 
     #[test]
+    fn legacy_dialect_cannot_override_the_source() {
+        let old = r#"{"Sql":{"name":"x","text":"SELECT 1","dialect":"Ms"}}"#;
+        let saved: SavedContent = serde_json::from_str(old).unwrap();
+        assert!(matches!(saved, SavedContent::Sql { schema: None, .. }));
+        assert!(!serde_json::to_string(&saved).unwrap().contains("dialect"));
+    }
+
+    #[test]
     fn layout_roundtrip_preserves_schema_and_sql() {
         let layout = Layout {
             active: 1,
+            source_key: None,
             postgres: true,
             database: "shop".into(),
             tabs: vec![
@@ -387,7 +417,7 @@ mod tests {
                 SavedTab {
                     pinned: false,
                     document: SavedContent::Sql {
-                        dialect: Some(crate::editor::Dialect::Ms),
+                        schema: Some("archive".into()),
                         name: "Март".into(),
                         text: "SELECT 42;".into(),
                     },
@@ -402,7 +432,7 @@ mod tests {
             matches!(&restored.tabs[0].document,SavedContent::Table{schema,name,page:Page::Structure} if schema=="archive" && name=="orders")
         );
         assert!(
-            matches!(&restored.tabs[1].document,SavedContent::Sql{name,text,dialect:Some(crate::editor::Dialect::Ms)} if name=="Март" && text=="SELECT 42;")
+            matches!(&restored.tabs[1].document,SavedContent::Sql{name,text,schema:Some(ns)} if ns=="archive" && name=="Март" && text=="SELECT 42;")
         );
     }
 }

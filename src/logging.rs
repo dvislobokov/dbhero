@@ -95,6 +95,12 @@ pub(crate) fn kind(error: &anyhow::Error) -> String {
         }
         return "PostgreSQL connection".into();
     }
+    if let Some(mysql::Error::MySqlError(e)) = error.downcast_ref::<mysql::Error>() {
+        return format!("SQLSTATE {} ({})", e.state, e.code);
+    }
+    if let Some(e) = error.downcast_ref::<tiberius::error::Error>() {
+        return format!("TDS {:?}", e.code());
+    }
     if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>() {
         return format!("SQLite {:?}", sqlite.sqlite_error_code());
     }
@@ -110,9 +116,10 @@ pub fn operation<T>(
     count: impl FnOnce(&T) -> usize,
 ) -> anyhow::Result<T> {
     let engine = match source {
-        Source::Demo => "sqlite-demo",
+        Source::Demo(_) => "sqlite-demo",
         Source::File(_) => "sqlite",
         Source::Postgres(_) => "postgres",
+        Source::Server(p) => p.engine.dialect().label(),
     };
     let start = std::time::Instant::now();
     tracing::debug!(engine, action, "Начало операции");
@@ -142,7 +149,7 @@ mod tests {
         const PROBE: &str = "DB_HERO_LOG_TEST_CHILD";
         if let Some(dir) = std::env::var_os(PROBE) {
             setup(Some(&Path::new(&dir).join("logs/test.log")));
-            let _ = Source::Demo.query("SELECT 'secret_test_value'");
+            let _ = Source::demo().query("SELECT 'secret_test_value'");
             tracing::warn!(target: "postgres", "driver_test_value");
             panic!("hover style already set");
         }

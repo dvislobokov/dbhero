@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn sample() {
-    let grid = Source::Demo.query(SAMPLE).unwrap();
+    let grid = Source::demo().query(SAMPLE).unwrap();
     assert_eq!(grid.rows.len(), 12);
     assert_eq!(grid.rows[0][1], "Марк Белов");
 }
@@ -16,12 +16,12 @@ fn read_only() {
         "PRAGMA query_only=0",
         "SELECT zeroblob(2000000)",
     ] {
-        assert!(Source::Demo.query(bad).is_err(), "{bad}")
+        assert!(Source::demo().query(bad).is_err(), "{bad}")
     }
 }
 #[test]
 fn empty() {
-    let g = Source::Demo
+    let g = Source::demo()
         .query("SELECT city FROM customers WHERE 0")
         .unwrap();
     assert!(g.rows.is_empty());
@@ -29,7 +29,7 @@ fn empty() {
 }
 #[test]
 fn limits() {
-    let g = Source::Demo
+    let g = Source::demo()
         .query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n) SELECT i FROM n")
         .unwrap();
     assert!(g.truncated);
@@ -37,14 +37,14 @@ fn limits() {
 }
 #[test]
 fn introspection() {
-    let tables = Source::Demo.catalog().unwrap().tables;
+    let tables = Source::demo().catalog().unwrap().tables;
     assert!(tables.iter().all(|t| !t.loaded && t.groups.is_empty()));
-    let t = Source::Demo.describe("main", "customers").unwrap();
+    let t = Source::demo().describe("main", "customers").unwrap();
     for group in [COL, KEY, IDX, FK, REFS, TRIGGER] {
         assert!(t.groups.iter().any(|g| g.title == group), "{group}")
     }
     for t in tables {
-        Source::Demo.query(&t.sql()).unwrap();
+        Source::demo().query(&t.sql()).unwrap();
     }
 }
 #[test]
@@ -97,7 +97,7 @@ fn postgres_lab() {
         let rows: Vec<Vec<_>> = grid
             .rows
             .into_iter()
-            .map(|row| row.into_iter().map(|c| c.text).collect())
+            .map(|row| row.iter().map(|c| c.text.clone()).collect())
             .collect();
         if let Some(previous) = previous {
             assert_eq!(rows, previous);
@@ -107,7 +107,7 @@ fn postgres_lab() {
     use crate::export::{Format, Progress, Rows, save};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("postgres.json");
-    let rows = Rows::All(
+    let rows = Rows::all(
         source.clone(),
         "SELECT i, i%2=0 AS even, NULL::text AS empty FROM generate_series(1,12001) AS i".into(),
     );
@@ -245,7 +245,10 @@ fn postgres_mtls() {
                     current_setting('statement_timeout')",
             )
             .unwrap();
-        assert_eq!(session.rows[0], ["dbhero", "DB Hero TLS test", "7s"]);
+        assert_eq!(
+            session.rows[0].as_slice(),
+            ["dbhero", "DB Hero TLS test", "7s"]
+        );
         source.catalog().unwrap();
     }
     for mode in Mode::ALL {
@@ -270,15 +273,15 @@ fn postgres_mtls() {
 #[test]
 fn sqlite_object_pages() {
     for &kind in catalog::SQLITE {
-        let rows = Source::Demo.objects("main", kind, 0).unwrap();
+        let rows = Source::demo().objects("main", kind, 0).unwrap();
         assert!(rows.items.len() <= catalog::PAGE_SIZE);
         if kind == catalog::Category::Functions {
             assert!(rows.more);
-            let next = Source::Demo.objects("main", kind, 1).unwrap();
+            let next = Source::demo().objects("main", kind, 1).unwrap();
             assert!(!next.items.is_empty());
             assert_ne!(rows.items, next.items);
         }
     }
-    let order = Source::Demo.describe("main", "orders").unwrap();
+    let order = Source::demo().describe("main", "orders").unwrap();
     assert!(order.groups.iter().any(|g| g.title == FK));
 }

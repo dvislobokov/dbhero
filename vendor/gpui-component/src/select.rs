@@ -884,7 +884,7 @@ where
                                     Length::Auto => this.w(bounds.size.width + px(2.)),
                                     Length::Definite(w) => this.w(w),
                                 })
-                                .child(
+                                .child(crate::animation::appear(
                                     v_flex()
                                         .occlude()
                                         .mt_1p5()
@@ -905,7 +905,8 @@ where
                                                 .max_h(rems(20.))
                                                 .paddings(Edges::all(px(4.))),
                                         ),
-                                )
+                                    cx,
+                                ))
                                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                                     this.escape(&Cancel, window, cx);
                                 })),
@@ -1128,7 +1129,17 @@ impl RenderOnce for SelectListItem {
             .refine_style(&self.style)
             .when(!self.disabled, |this| {
                 this.when(!self.selected, |this| {
-                    this.hover(|this| this.bg(cx.theme().accent.alpha(0.7)))
+                    let color = cx.theme().accent.alpha(0.7);
+                    if crate::animation::enabled(cx) {
+                        this.hover(|s| s.cursor_pointer())
+                            .child(crate::animation::hover_fill(
+                                color,
+                                cx.theme().radius,
+                                false,
+                            ))
+                    } else {
+                        this.hover(|s| s.bg(color))
+                    }
                 })
             })
             .when(self.selected, |this| this.bg(cx.theme().accent))

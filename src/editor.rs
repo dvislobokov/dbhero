@@ -12,16 +12,24 @@ use std::{
     time::{Duration, Instant},
 };
 mod context;
+mod definition;
+mod draft;
+pub use definition::Definition;
 mod grammar;
+mod tools;
+pub use draft::{Draft, Problem, Statement};
 mod popup;
 mod provider;
+mod signature;
 use context::Query;
-pub use context::statement;
+#[cfg(test)]
+use context::statement;
 pub use popup::Completion;
 pub use provider::attach;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Dialect {
+    #[default]
     Pg,
     Sqlite,
     Ms,
@@ -31,7 +39,7 @@ pub enum Dialect {
 }
 use Dialect::*;
 impl Dialect {
-    fn mysql(self) -> bool {
+    pub(crate) fn mysql(self) -> bool {
         matches!(self, Mysql | Maria)
     }
     pub fn label(self) -> &'static str {
@@ -44,7 +52,7 @@ impl Dialect {
             Mongo => "MongoDB",
         }
     }
-    fn ident(self, name: &str, force: bool) -> String {
+    pub(crate) fn ident(self, name: &str, force: bool) -> String {
         let bare = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
         if !force
@@ -119,6 +127,8 @@ impl Dialect {
 #[derive(Default)]
 struct Cache {
     symbols: Option<Symbols>,
+    scope: Option<String>,
+    previous: Option<(Option<String>, Symbols)>,
     columns: HashMap<Relation, Columns>,
     retry: Option<Instant>,
 }
@@ -127,9 +137,18 @@ impl Cache {
         self.retry
             .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
     }
-    fn load(&mut self, source: &Source) {
+    fn load(&mut self, source: &Source, schema: Option<&str>) {
+        if self.scope.as_deref() != schema {
+            let cached = self.previous.take();
+            self.previous = self.symbols.take().map(|s| (self.scope.take(), s));
+            self.symbols = cached
+                .filter(|(scope, _)| scope.as_deref() == schema)
+                .map(|(_, s)| s);
+            self.scope = schema.map(str::to_owned);
+            self.retry = None;
+        }
         if self.symbols.is_none() && self.ready() {
-            match source.symbols() {
+            match source.symbols_in(schema) {
                 Ok(s) => self.symbols = Some(s),
                 Err(_) => self.retry = Some(Instant::now()),
             }
@@ -141,6 +160,7 @@ pub struct Index {
     source: Source,
     pub native: Dialect,
     schemas: Vec<String>,
+    default_path: Vec<String>,
     tables: Vec<(Relation, &'static str)>,
     cache: Mutex<Cache>,
 }
@@ -148,7 +168,8 @@ impl Index {
     pub fn new(source: &Source, tables: &[Table], catalog: &catalog::State) -> Arc<Self> {
         Arc::new(Self {
             source: source.clone(),
-            native: if source.pg() { Pg } else { Sqlite },
+            native: source.dialect(),
+            default_path: catalog.namespace.path.clone(),
             schemas: catalog
                 .schemas
                 .iter()
@@ -161,7 +182,7 @@ impl Index {
             cache: Mutex::default(),
         })
     }
-    fn resolve(&self, b: &context::Binding, symbols: Option<&Symbols>) -> Option<Relation> {
+    fn resolve(&self, b: &context::Binding, cache: &Cache) -> Option<Relation> {
         if let Some(schema) = &b.schema {
             return self
                 .tables
@@ -170,26 +191,27 @@ impl Index {
                 .find(|(s, t)| s.eq_ignore_ascii_case(schema) && t.eq_ignore_ascii_case(&b.table))
                 .cloned();
         }
-        let mut candidates = self
-            .tables
+        // A metadata timeout must not redirect an unqualified reference to a different namespace.
+        let path_rank = |name: &str| {
+            if let Some(symbols) = &cache.symbols {
+                return symbols.path.iter().position(|s| s == name);
+            }
+            if let Some(ref scope) = cache.scope {
+                return match name {
+                    "pg_catalog" if self.native == Pg => Some(0),
+                    ns if ns == scope => Some(1),
+                    _ => None,
+                };
+            }
+            self.default_path.iter().position(|s| s == name)
+        };
+        self.tables
             .iter()
             .map(|t| &t.0)
-            .filter(|(_, name)| name.eq_ignore_ascii_case(&b.table));
-        if let Some(symbols) = symbols {
-            candidates
-                .filter_map(|r| {
-                    symbols
-                        .path
-                        .iter()
-                        .position(|s| s == &r.0)
-                        .map(|pos| (pos, r))
-                })
-                .min_by_key(|(pos, _)| *pos)
-                .map(|(_, r)| r.clone())
-        } else {
-            let first = candidates.next()?;
-            candidates.next().is_none().then(|| first.clone())
-        }
+            .filter(|(_, name)| name.eq_ignore_ascii_case(&b.table))
+            .filter_map(|r| path_rank(&r.0).map(|pos| (pos, r)))
+            .min_by_key(|(pos, _)| *pos)
+            .map(|(_, r)| r.clone())
     }
     fn columns(&self, q: &Query, out: &mut Suggestions, cache: &mut Cache, live: bool) {
         let qualifier = q.qualifier.as_ref();
@@ -209,7 +231,7 @@ impl Index {
                 for name in &b.fields {
                     out.name(name, K::FIELD, &b.alias);
                 }
-            } else if live && let Some(key) = self.resolve(b, cache.symbols.as_ref()) {
+            } else if live && let Some(key) = self.resolve(b, cache) {
                 sources.push((key, b.alias.clone()));
             }
         }
@@ -232,7 +254,7 @@ impl Index {
                     table: qual.clone(),
                     ..Default::default()
                 },
-                cache.symbols.as_ref(),
+                cache,
             ) {
                 sources.push((key, qual.clone()));
             }
@@ -269,7 +291,11 @@ impl Index {
             }
         }
     }
+    #[cfg(test)]
     fn suggest(&self, q: &Query, d: Dialect) -> Vec<Choice> {
+        self.suggest_in(q, d, None)
+    }
+    fn suggest_in(&self, q: &Query, d: Dialect, scope: Option<&str>) -> Vec<Choice> {
         let mut out = Suggestions::new(q, d);
         if d == Mongo {
             out.mongo(q);
@@ -305,12 +331,21 @@ impl Index {
                 }
             }
             if live {
-                for ((ns, table), kind) in &self.tables {
+                let preferred = scope.filter(|_| qual.is_none());
+                let (local, other) = (
+                    self.tables
+                        .iter()
+                        .filter(|((ns, _), _)| preferred == Some(ns.as_str())),
+                    self.tables
+                        .iter()
+                        .filter(|((ns, _), _)| preferred != Some(ns.as_str())),
+                );
+                for ((ns, table), kind) in local.chain(other) {
                     if qual.is_some_and(|s| !s.eq_ignore_ascii_case(ns)) || !out.accepts(table) {
                         continue;
                     }
                     let mut insert = d.ident(table, q.quoted);
-                    if qual.is_none() && d == Pg {
+                    if qual.is_none() && matches!(d, Pg | Ms) {
                         insert = format!("{}.{}", d.ident(ns, false), insert);
                     }
                     out.add(
@@ -348,7 +383,7 @@ impl Index {
         let mut shared = live.then(|| self.cache.lock().unwrap_or_else(|e| e.into_inner()));
         let cache = shared.as_deref_mut().unwrap_or(&mut offline);
         if live {
-            cache.load(&self.source);
+            cache.load(&self.source, scope);
         }
         if mode == Mode::Expr && !schema {
             self.columns(q, &mut out, cache, live);
@@ -424,7 +459,11 @@ impl Index {
                     if !q.has_paren {
                         insert.push_str(if sym.signature.is_empty() { "()" } else { "(" });
                     }
-                    doc = Some(format!("{}({}) {}", sym.name, sym.signature, sym.result));
+                    let mut signature = format!("{}({}) {}", sym.name, sym.signature, sym.result);
+                    if !sym.description.is_empty() {
+                        signature.push_str(&format!("\n{}", sym.description));
+                    }
+                    doc = Some(signature);
                     if sym.schema.is_empty() {
                         format!("({})", sym.signature)
                     } else {
@@ -580,7 +619,7 @@ impl Suggestions {
     }
 }
 
-// Also available when drafting PostgreSQL in a console with no PostgreSQL connection.
+// Available when fetching PostgreSQL routine metadata fails.
 const PG_ROUTINES: &[(&str, &str)] = &[
     ("pg_table_size", "regclass"),
     ("pg_total_relation_size", "regclass"),
@@ -598,3 +637,5 @@ const PG_ROUTINES: &[(&str, &str)] = &[
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::verify_scopes;

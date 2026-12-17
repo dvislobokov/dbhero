@@ -204,6 +204,17 @@ pub struct ThemeStyle {
     font_weight: Option<FontWeightContent>,
 }
 
+impl ThemeStyle {
+    /// Replace the foreground while preserving the font attributes of the theme.
+    pub fn foreground(style: Option<Self>, color: Hsla) -> Self {
+        Self {
+            color: Some(color),
+            font_style: style.and_then(|s| s.font_style),
+            font_weight: style.and_then(|s| s.font_weight),
+        }
+    }
+}
+
 impl From<ThemeStyle> for HighlightStyle {
     fn from(style: ThemeStyle) -> Self {
         HighlightStyle {

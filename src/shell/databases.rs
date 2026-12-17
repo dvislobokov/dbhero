@@ -1,0 +1,121 @@
+use super::*;
+
+/// A background expansion may be upgraded to an explicit activation while loading.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Intent {
+    Expand,
+    Activate,
+    Console,
+}
+pub(super) enum Opening {
+    Loading(Intent, EntityId),
+    Failed(String),
+}
+
+impl Session {
+    pub(super) fn belongs_to(&self, root: EntityId) -> bool {
+        self.view.entity_id() == root || self.parent == Some(root)
+    }
+    pub(super) fn prime_counts(&self, cx: &mut App) {
+        let v = self.view.read(cx);
+        if v.source.pg() {
+            let scopes = self.branches.expanded_scopes(v);
+            self.view.update(cx, |v, cx| {
+                for scope in scopes {
+                    v.load_counts(scope, cx);
+                }
+            });
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn open_database(
+        &mut self,
+        owner: usize,
+        index: usize,
+        intent: Intent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = self.sessions[self.active].view.entity_id();
+        let session = &mut self.sessions[owner];
+        let id = session.view.entity_id();
+        let workspace = session.view.read(cx);
+        let Some(name) = workspace.catalog.siblings.get(index).cloned() else {
+            return;
+        };
+        if let Some(Opening::Loading(previous, from)) = session.opening.get_mut(&name) {
+            if intent != Intent::Expand {
+                *previous = intent;
+                *from = active;
+            }
+            return;
+        }
+        session
+            .opening
+            .insert(name.clone(), Opening::Loading(intent, active));
+        let source = workspace.source.clone();
+        let database = name.clone();
+        let task = cx.background_executor().spawn(async move {
+            let source = source.in_database(&database)?;
+            let catalog = source.catalog()?;
+            let history = history::History::load(&source);
+            Ok::<_, anyhow::Error>((source, catalog, history))
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |shell, cx| {
+                    let Some(root) = shell.sessions.iter_mut().find(|s| s.view.entity_id() == id)
+                    else {
+                        return;
+                    };
+                    let Some(Opening::Loading(intent, from)) = root.opening.remove(&name) else {
+                        return;
+                    };
+                    match result {
+                        Ok((source, catalog, history)) => {
+                            let label = format!("{} · {name}", root.name);
+                            let focus = w.focused(cx);
+                            let view = cx.new(|cx| {
+                                Workspace::new(
+                                    source,
+                                    catalog,
+                                    history,
+                                    shell.preferences.light,
+                                    w,
+                                    cx,
+                                )
+                            });
+                            let i = shell.attach(label, view, Some(id), w, cx);
+                            if intent == Intent::Console {
+                                shell.sessions[i]
+                                    .view
+                                    .update(cx, |v, cx| v.new_console(w, cx));
+                            }
+                            if intent != Intent::Expand
+                                && shell.sessions[shell.active].view.entity_id() == from
+                                && shell.manager.is_none()
+                                && shell.settings.is_none()
+                            {
+                                shell.select(i, w, cx);
+                            } else if let Some(handle) = focus {
+                                w.focus(&handle);
+                            }
+                        }
+                        Err(e) => {
+                            root.opening.insert(
+                                name,
+                                Opening::Failed(format!("{} · {e:#}", tr::database_load_error())),
+                            );
+                        }
+                    }
+                    shell.reindex(cx);
+                })
+            });
+        })
+        .detach();
+        self.reindex(cx);
+    }
+}

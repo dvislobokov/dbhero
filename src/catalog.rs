@@ -9,21 +9,47 @@ use std::{
 pub struct Changed;
 impl EventEmitter<Changed> for Workspace {}
 
-pub type Branch = (usize, Category);
+#[derive(Clone, Copy, Hash, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Schema(usize),
+    Database,
+    Server,
+}
+impl Scope {
+    pub fn pg_categories(self) -> &'static [Category] {
+        match self {
+            Self::Schema(_) => db::catalog::PG,
+            Self::Database => db::catalog::PG_DATABASE,
+            Self::Server => db::catalog::PG_SERVER,
+        }
+    }
+    pub fn name(self, state: &State) -> Option<&str> {
+        match self {
+            Self::Schema(i) => state.schemas.get(i).map(|s| s.0.as_str()),
+            _ => None,
+        }
+    }
+}
+pub type Branch = (Scope, Category);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Request {
     Refresh,
     Table(usize),
     Group(Branch, usize),
+    Count(Scope),
 }
 enum Reply {
     Refresh(db::Catalog),
     Table(Table),
     Group(Entries),
+    Count(db::catalog::Counts),
 }
 
 #[derive(Default)]
 pub struct State {
+    pub monitoring: db::stats::Access,
+    pub namespace: db::Namespace,
+    pub siblings: Vec<String>,
     pub revision: usize,
     pub refresh_error: Option<String>,
     pub schemas: Vec<(String, Range<usize>)>,
@@ -31,10 +57,11 @@ pub struct State {
     queue: VecDeque<Request>,
     pub groups: HashMap<Branch, Result<Entries, String>>,
     pub errors: HashMap<usize, String>,
+    pub counts: HashMap<Scope, db::catalog::Counts>,
 }
 impl State {
     pub fn new(mut names: Vec<String>, tables: &[Table], pg: bool) -> Self {
-        if pg {
+        if pg && !names.iter().any(|name| name == "pg_catalog") {
             names.push("pg_catalog".into());
         }
         let mut start = 0;
@@ -110,6 +137,9 @@ impl Workspace {
         }
         self.current = self.current.and_then(find);
         let mut state = State::new(catalog.schemas, &catalog.tables, self.source.pg());
+        state.namespace = catalog.namespace;
+        state.siblings = catalog.siblings;
+        state.monitoring = catalog.monitoring;
         state.revision = self.catalog.revision + 1;
         self.language = editor::Index::new(&self.source, &catalog.tables, &state);
         self.catalog = state;
@@ -117,12 +147,20 @@ impl Workspace {
         Ok(())
     }
     pub fn load_table(&mut self, i: usize, cx: &mut Context<Self>) {
-        if !self.tables[i].loaded {
+        if !self.tables[i].loaded && !self.catalog.queue.contains(&Request::Table(i)) {
             self.catalog.errors.remove(&i);
             cx.emit(Changed);
             if self.catalog.enqueue(Request::Table(i)) {
                 self.next_metadata(cx);
             }
+        }
+    }
+    pub fn load_counts(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if self.source.pg()
+            && !self.catalog.counts.contains_key(&scope)
+            && self.catalog.enqueue(Request::Count(scope))
+        {
+            self.next_metadata(cx);
         }
     }
     pub fn load_group(&mut self, key: Branch, page: usize, cx: &mut Context<Self>) {
@@ -142,12 +180,21 @@ impl Workspace {
         let (schema, name) = match request {
             Request::Refresh => Default::default(),
             Request::Table(i) => (self.tables[i].schema.clone(), self.tables[i].name.clone()),
-            Request::Group((i, _), _) => (self.catalog.schemas[i].0.clone(), String::new()),
+            Request::Group((scope, _), _) | Request::Count(scope) => (
+                scope.name(&self.catalog).unwrap_or_default().to_owned(),
+                String::new(),
+            ),
         };
         let task = cx.background_executor().spawn(async move {
             match request {
                 Request::Refresh => source.catalog().map(Reply::Refresh),
                 Request::Table(_) => source.describe(&schema, &name).map(Reply::Table),
+                Request::Count(scope) => source
+                    .pg_counts(
+                        matches!(scope, Scope::Schema(_)).then_some(schema.as_str()),
+                        scope.pg_categories(),
+                    )
+                    .map(Reply::Count),
                 Request::Group((_, kind), page) => {
                     source.objects(&schema, kind, page).map(Reply::Group)
                 }
@@ -160,6 +207,12 @@ impl Workspace {
                 s.catalog.queue.pop_front();
                 match (request, result) {
                     (Request::Refresh, Ok(Reply::Refresh(catalog))) => {
+                        // Access can change even when a dropped table prevents
+                        // replacing the catalog of objects used by open tabs.
+                        if s.catalog.monitoring != catalog.monitoring {
+                            s.catalog.monitoring = catalog.monitoring.clone();
+                            s.reset_monitor_access(cx);
+                        }
                         if let Err(e) = s.replace_catalog(catalog) {
                             s.catalog.refresh_error = Some(e);
                         } else {
@@ -176,6 +229,11 @@ impl Workspace {
                     (Request::Table(i), Err(e)) => {
                         s.catalog.errors.insert(i, e);
                     }
+                    (Request::Count(scope), Ok(Reply::Count(counts))) => {
+                        s.catalog.counts.insert(scope, counts);
+                    }
+                    // Counts are optional. Keep the categories usable under limited rights.
+                    (Request::Count(_), Err(_)) => {}
                     (Request::Group(key, _), Ok(Reply::Group(entries))) => {
                         s.catalog.groups.insert(key, Ok(entries));
                     }
@@ -231,7 +289,10 @@ mod tests {
         assert_eq!(state.schemas[3].0, "pg_catalog");
         assert!(state.enqueue(Request::Table(1)));
         assert!(!state.enqueue(Request::Table(1)));
-        assert!(!state.enqueue(Request::Group((1, Category::Types), 0)));
+        assert!(!state.enqueue(Request::Group(
+            (super::Scope::Schema(1), Category::Types),
+            0
+        )));
         assert_eq!(state.queue.len(), 2);
     }
 }

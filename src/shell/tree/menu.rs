@@ -1,12 +1,17 @@
 use super::*;
 use crate::i18n as tr;
-use crate::{Document, db::quote};
+use crate::{Document, Source};
 
 #[derive(Clone, Copy)]
 enum Action {
     Activate,
+    CreateTable,
+    Monitor,
     Toggle,
     New,
+    UseSchema,
+    Insert,
+    Definition,
     Connections,
     Close,
     Reload,
@@ -16,6 +21,27 @@ enum Action {
     RefreshTable,
     ReloadGroup,
 }
+
+// MySQL and MariaDB flatten the schema into the database row. SQLite also
+// exposes the action on the file itself, including when it has no tables.
+fn create_schema(node: Node, v: &Workspace) -> Option<&str> {
+    let dialect = v.source.dialect();
+    let target = match node {
+        Root if dialect == crate::editor::Dialect::Sqlite => "main",
+        Database if dialect.mysql() => v.catalog.namespace.database.as_str(),
+        Schema(i) => &v.catalog.schemas.get(i)?.0,
+        Folder(i, _) => {
+            let table = v.tables.get(i)?;
+            if !matches!(table.relation, "Tables" | "Partitioned tables") {
+                return None;
+            }
+            &table.schema
+        }
+        _ => return None,
+    };
+    db::create::supports(dialect, target).then_some(target)
+}
+
 impl Shell {
     pub(super) fn tree_menu(
         &self,
@@ -27,6 +53,7 @@ impl Shell {
         let shell = cx.weak_entity();
         let workspace = self.sessions[s].view.downgrade();
         let revision = self.sessions[s].view.read(cx).catalog.revision;
+        let self_active = s == self.active;
         let searching = !self.tree.query.is_empty();
         move |mut menu, _, cx| {
             let Some(view) = workspace.upgrade() else {
@@ -65,21 +92,36 @@ impl Shell {
                         else {
                             return;
                         };
+                        if s.sessions[i].view.read(cx).catalog.revision != revision {
+                            return;
+                        }
                         s.select(i, w, cx);
                         s.sessions[i].view.update(cx, |v, cx| {
-                            let doc = Document::console(
+                            let mut doc = Document::console(
                                 v.allocate_id(),
                                 name.clone(),
                                 text.clone(),
                                 w,
                                 cx,
                             );
+                            if v.source.pg() {
+                                doc.sql_mut().unwrap().schema = match node {
+                                    Schema(i) => Some(v.catalog.schemas[i].0.clone()),
+                                    Table(i) | Group(i, _) | Member(i, ..) => {
+                                        Some(v.tables[i].schema.clone())
+                                    }
+                                    _ => None,
+                                };
+                            }
                             v.add_doc(doc, w, cx);
                         })
                     });
                 })
             };
             use self::Action::*;
+            if create_schema(node, v).is_some() {
+                menu = menu.item(item(crate::designer::messages::create(), CreateTable));
+            }
             match node {
                 Root => {
                     menu = menu
@@ -88,46 +130,101 @@ impl Shell {
                         .item(item(tr::refresh_objects(), Reload))
                         .item(copy(tr::copy_database(), v.source.label()));
                 }
+                Database => {
+                    menu = menu
+                        .item(item(tr::open_database(), Activate))
+                        .item(item(tr::database_console(), New))
+                        .item(item(tr::refresh_catalog(), Reload))
+                        .item(copy(tr::copy_database(), v.source.label()));
+                    if v.catalog.monitoring.has(db::stats::Report::Sessions) {
+                        menu = menu.item(item(tr::open_sessions(), Definition));
+                    }
+                }
+                Sibling(i) => {
+                    let name = &v.catalog.siblings[i];
+                    menu = menu
+                        .item(item(tr::open_database(), Activate))
+                        .item(item(tr::database_console(), New))
+                        .item(copy(tr::copy_database(), name.clone()));
+                }
+                DatabaseObjects | ServerObjects => {
+                    menu = menu.item(item(tr::refresh_objects(), Reload))
+                }
+                Sessions | VirtualViews => {
+                    menu = menu.item(item(tr::open_sessions(), Definition)).item(copy(
+                        tr::copy_select(),
+                        v.catalog
+                            .monitoring
+                            .sql(db::stats::Report::Sessions, 60, None)
+                            .unwrap_or_default(),
+                    ));
+                }
                 Schema(i) => {
                     let name = &v.catalog.schemas[i].0;
-                    let query = if v.source.pg() {
+                    let query = if matches!(v.source, Source::File(_) | Source::Demo(_)) {
                         format!(
-                            "SELECT table_name, table_type\nFROM information_schema.tables\nWHERE table_schema = E'{}'\nORDER BY table_name;",
-                            name.replace('\\', "\\\\").replace('\'', "''")
+                            "SELECT name, type\nFROM {}.sqlite_schema\nORDER BY name;",
+                            v.source.ident(name)
                         )
                     } else {
                         format!(
-                            "SELECT name, type\nFROM {}.sqlite_schema\nORDER BY name;",
-                            quote(name)
+                            "SELECT table_name, table_type\nFROM information_schema.tables\nWHERE table_schema = {}\nORDER BY table_name;",
+                            v.source.dialect().text_literal(name)
                         )
                     };
                     menu = menu
                         .item(sql(tr::schema_sql(), name.clone(), query))
-                        .item(item(tr::connection_console(), New))
+                        .item(item(
+                            if v.source.pg() {
+                                tr::schema_console()
+                            } else {
+                                tr::connection_console()
+                            },
+                            New,
+                        ));
+                    if v.source.pg() && self_active && v.doc().is_sql() {
+                        menu =
+                            menu.item(item(tr::use_schema(), UseSchema).disabled(v.doc().busy()));
+                    }
+                    menu = menu
                         .item(item(tr::refresh_catalog(), Reload))
                         .separator()
                         .item(copy(tr::copy_schema(), name.clone()))
-                        .item(copy(tr::copy_identifier(), quote(name)));
+                        .item(copy(tr::copy_identifier(), v.source.ident(name)));
                 }
                 Table(i) | Group(i, _) | Member(i, ..) => {
                     let t = &v.tables[i];
-                    let full = format!("{}.{}", quote(&t.schema), quote(&t.name));
-                    let mut select = t.sql();
+                    let full = v.source.table_name(&t.schema, &t.name);
+                    let mut select = v.source.select(t);
                     let mut target = full.clone();
                     let mut name = t.name.clone();
                     if let Member(_, g, n) = node {
                         let group = &t.groups[g];
                         let (member, detail) = &group.items[n];
                         name = member.clone();
-                        target = format!("{full}.{}", quote(member));
+                        target = format!("{full}.{}", v.source.ident(member));
                         if group.title == db::COL {
-                            select = format!("SELECT {} FROM {full};", quote(member));
+                            let ident = v.source.ident(member);
+                            select = format!("SELECT {ident} FROM {full};");
+                            if self_active
+                                && matches!(&v.doc().content,crate::Content::Sql(c) if !c.show_history)
+                            {
+                                menu = menu.item(item(tr::insert_identifier(), Insert));
+                            }
+                            menu = menu.item(sql(
+                                tr::where_console(),
+                                t.name.clone(),
+                                format!("SELECT * FROM {full}\nWHERE {ident} = :value;"),
+                            ));
                         }
                         menu = menu.item(copy(tr::copy_description(), detail.clone()));
                     }
                     menu = menu
                         .item(item(tr::open_data(), Data))
                         .item(item(tr::open_structure(), Structure));
+                    if !t.comment.is_empty() {
+                        menu = menu.item(copy(tr::copy_table_comment(), t.comment.clone()));
+                    }
                     if !t.ddl.is_empty() {
                         menu = menu
                             .item(item(tr::open_ddl(), Ddl))
@@ -141,13 +238,16 @@ impl Shell {
                         .item(copy(tr::copy_qualified(), target))
                         .item(copy(tr::copy_select(), select));
                 }
-                Folder(..) => menu = menu.item(item(tr::refresh_catalog(), Reload)),
+                Folder(_, _) => {
+                    menu = menu.item(item(tr::refresh_catalog(), Reload));
+                }
                 Extra(_) => menu = menu.item(item(tr::refresh_list(), ReloadGroup)),
                 Entry(k, n) => {
                     if let Some(Ok(page)) = v.catalog.groups.get(&k)
                         && let Some((name, detail)) = page.items.get(n)
                     {
                         menu = menu
+                            .item(item(tr::view_definition(), Definition))
                             .item(copy(tr::copy_signature(), name.clone()))
                             .item(copy(tr::copy_description(), k.1.detail(detail)))
                             .item(item(tr::refresh_list(), ReloadGroup));
@@ -166,6 +266,11 @@ impl Shell {
                     }
                 }
                 Pager(_) => {}
+            }
+            if matches!(node, Root | Database | VirtualViews | Sessions)
+                && v.catalog.monitoring.available()
+            {
+                menu = menu.item(item(tr::statistics(), Monitor));
             }
             if let Some(open) = open
                 && (!searching || matches!(node, Extra(_)))
@@ -194,14 +299,44 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         use self::Action::*;
+        if let Sibling(i) = node {
+            let intent = match action {
+                New => Intent::Console,
+                Toggle => Intent::Expand,
+                _ => Intent::Activate,
+            };
+            return self.open_database(s, i, intent, w, cx);
+        }
         match action {
-            Toggle => self.toggle(s, node, cx),
+            Toggle => self.toggle(s, node, w, cx),
             Activate => self.select(s, w, cx),
+            CreateTable => {
+                let view = self.sessions[s].view.read(cx);
+                if let Some(schema) = create_schema(node, view) {
+                    self.create_table(s, schema.to_owned(), w, cx);
+                }
+            }
+            Monitor => {
+                self.select(s, w, cx);
+                self.sessions[s]
+                    .view
+                    .update(cx, |v, cx| v.open_monitor(None, w, cx))
+            }
             Connections => self.manage(w, cx),
             Close => self.close(s, w, cx),
             Reload => self.sessions[s]
                 .view
                 .update(cx, |v, cx| v.refresh_catalog(cx)),
+            Definition => {
+                if matches!(node, Sessions | VirtualViews | Database) {
+                    self.show_sessions(s, w, cx);
+                } else if let Entry(k, n) = node {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.show_catalog_entry(k, n, w, cx));
+                }
+            }
             ReloadGroup => {
                 if let Extra(k) | Entry(k, _) = node {
                     self.sessions[s].branches.extra.insert(k);
@@ -227,7 +362,26 @@ impl Shell {
                     });
                 }
             }
-            New | Data | Structure | Ddl => {
+            Insert => {
+                if s != self.active {
+                    return;
+                }
+                if let Member(i, ..) = node {
+                    self.sessions[s].view.update(cx, |v, cx| {
+                        if let Some((db::COL, name)) = node.member(&v.tables[i])
+                            && let crate::Content::Sql(c) = &v.doc().content
+                            && !c.show_history
+                        {
+                            let ident = v.source.ident(&name);
+                            c.editor.update(cx, |input, cx| {
+                                input.focus(w, cx);
+                                input.replace_text_in_range(None, &ident, w, cx);
+                            });
+                        }
+                    });
+                }
+            }
+            New | UseSchema | Data | Structure | Ddl => {
                 self.select(s, w, cx);
                 self.sessions[s].view.update(cx, |v, cx| {
                     if let Table(i) | Group(i, _) | Member(i, ..) = node {
@@ -241,8 +395,19 @@ impl Shell {
                             w,
                             cx,
                         );
+                        if matches!(action, Structure) {
+                            let focus = node.member(&v.tables[i]);
+                            v.doc_mut().focus_member(focus);
+                        }
                     } else {
-                        v.new_console(w, cx);
+                        if matches!(action, New) {
+                            v.new_console(w, cx);
+                        }
+                        if let Schema(i) = node
+                            && v.source.pg()
+                        {
+                            v.set_schema(Some(v.catalog.schemas[i].0.clone()), w, cx);
+                        }
                     }
                 });
             }

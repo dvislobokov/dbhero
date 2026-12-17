@@ -2,6 +2,62 @@ use gpui::{prelude::*, *};
 use gpui_component_assets::Assets;
 use std::borrow::Cow;
 
+// Resolve the family once on theme changes. GPUI retries missing names on every text run.
+pub fn system_font(cx: &App) -> SharedString {
+    let preferred = if cfg!(windows) {
+        "Segoe UI"
+    } else if cfg!(target_os = "linux") {
+        "Adwaita Sans"
+    } else {
+        ".SystemUIFont"
+    };
+    let system = cx.text_system();
+    let id = system.resolve_font(&font(preferred));
+    system
+        .get_font_for_id(id)
+        .map(|resolved| resolved.family)
+        .unwrap_or_else(|| preferred.into())
+}
+
+// GPUI resolves fonts by family name. A missing family may fall back to a proportional UI font.
+#[cfg(target_os = "linux")]
+static MONO_FONT: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+pub fn select_code_font(cx: &App) {
+    MONO_FONT.get_or_init(|| {
+        let installed = cx.text_system().all_font_names();
+        [
+            "JetBrains Mono",
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Source Code Pro",
+            "Adwaita Mono",
+            "Fira Code",
+            "Ubuntu Mono",
+        ]
+        .into_iter()
+        .find(|name| installed.iter().any(|family| family == name))
+        .unwrap_or("monospace")
+    });
+}
+
+pub fn code_font() -> &'static str {
+    #[cfg(target_os = "linux")]
+    {
+        MONO_FONT.get().copied().unwrap_or("monospace")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "Menlo"
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        "Consolas"
+    }
+}
+
 pub struct Icons;
 impl AssetSource for Icons {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -12,8 +68,17 @@ impl AssetSource for Icons {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         let d = match path {
+            "pencil" => "M15 5l4 4M4 20l5-1L21 7l-4-4L5 15z",
+            "trash" => "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+            "undo" => "M3 11l6-6M3 11l6 6M4 11h10a6 6 0 0 1 6 6v2",
             "function" => "M15 4 Q10 1 9 7 L6 18 Q5 22 2 20 M4 10 H13 M14 13 L21 21 M21 13 L14 21",
             "types" => "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
+            "database" => {
+                "M5 5V2h15a2 2 0 0 1 2 2v14h-3M4 6h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"
+            }
+            "server" => "M2 3h20v7H2zM2 14h20v7H2zM5 6.5h2M5 17.5h2",
+            "activity" => "M2 12h5l3-9 4 18 3-9h5",
+            "sessions" => "M2 3h20v16H2zM2 8h20M6 3v16M9 14h2l2-3 2 5 2-2h2",
             "schema" => "M8 2h8v6H8zM2 16h7v6H2zM15 16h7v6h-7zM12 8v4M5.5 16v-4h13v4",
             "folder" => "M2 5h8l2 3h10v12H2Z",
             "columns" => "M3 4h18v16H3ZM9 4v16M15 4v16",
@@ -37,6 +102,7 @@ impl AssetSource for Icons {
             "down" => "M6 9l6 6 6-6",
             "collapse" => "M6 3l6 6 6-6M6 21l6-6 6 6",
             "right" => "M9 6l6 6-6 6",
+            "first" => "M5 5v14M18 5l-7 7 7 7",
             "left" => "M15 6l-6 6 6 6",
             "key" => "M21 7a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 11l-10 10h5v-3h3v-3l4-4",
             "doc" => "M4 3h16v18H4Z M8 8h8M8 12h8M8 16h4",
@@ -45,11 +111,14 @@ impl AssetSource for Icons {
             "close" => "M5 5l14 14M19 5L5 19",
             "min" => "M4 12h16",
             "max" => "M4 4h16v16H4Z",
+            "stop" => "M5 5h14v14H5Z",
+            "script" => "M3 4h16M3 9h11M3 14h6M3 19h6M14 12l7 5-7 5Z",
             "run" => "M5 3l15 9-15 9Z",
             "format" => "M3 5h18M3 10h12M3 15h8M13 21l8-8",
             "check" => "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M7 12l3 3 7-7",
             "filter" => "M2 4h20l-8 9v6l-4 2v-8Z",
             "copy" => "M8 8h13v13H8Z M4 16H3V3h13v1",
+            "sheet" => "M5 2h10l4 4v16H5ZM14 2v5h5M8 11h8v7H8ZM12 11v7M8 14.5h8",
             "export" => "M12 2v13M7 10l5 5 5-5M3 16v5h18v-5",
             "sun" => {
                 "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M19 5l-1 1M6 18l-1 1"
@@ -97,6 +166,7 @@ pub fn logo(index: usize, side: f32) -> Img {
 }
 #[derive(Copy, Clone)]
 pub struct Palette {
+    pub light: bool,
     pub bg: Rgba,
     pub panel: Rgba,
     pub bar: Rgba,
@@ -113,15 +183,16 @@ impl Palette {
     pub fn new(light: bool) -> Self {
         let c = |d, l| rgb(if light { l } else { d });
         Self {
-            bg: c(0x18191b, 0xffffff),
-            panel: c(0x1d1e20, 0xf7f8f9),
-            bar: c(0x212225, 0xf4f5f6),
-            line: c(0x34363a, 0xdfe1e5),
-            text: c(0xeceef1, 0x1b1d20),
-            muted: c(0xa0a5ae, 0x5e6570),
-            blue: c(0x8ec1ff, 0x125ba8),
-            selected: c(0x223d60, 0xd9eaff),
-            hover: c(0x2d3035, 0xe7edf5),
+            light,
+            bg: c(0x17191c, 0xfcfdff),
+            panel: c(0x1b1e22, 0xf4f8ff),
+            bar: c(0x202328, 0xeff4fb),
+            line: c(0x34383e, 0xd6dfea),
+            text: c(0xeceef1, 0x172538),
+            muted: c(0xaab2bc, 0x4b5c72),
+            blue: c(0x8ec1ff, 0x0757b3),
+            selected: c(0x223d60, 0xd3e7ff),
+            hover: c(0x31363d, 0xe0ebfa),
             good: c(0x80d2a6, 0x0e7047),
             bad: c(0xff9f99, 0xb22421),
         }
@@ -157,7 +228,14 @@ impl Palette {
             .flex_none()
             .rounded(px(4.))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .relative()
+            .hover(|s| s.cursor_pointer())
+            .active(|s| s.opacity(0.82))
+            .child(gpui_component::animation::hover_fill(
+                hover.into(),
+                px(4.),
+                false,
+            ))
     }
     pub fn strip(&self) -> Div {
         row()
@@ -184,4 +262,147 @@ pub fn glyph(name: &'static str) -> Svg {
 }
 pub fn bold(label: impl Into<SharedString>) -> Div {
     div().font_weight(FontWeight::SEMIBOLD).child(label.into())
+}
+
+// Panels and editor paint their backgrounds exactly once. Applying opacity to
+// a container would also fade text, the caret, SVG icons and selected rows.
+pub fn panel_tint(color: Rgba, cx: &App) -> Background {
+    panel_surface(color, crate::Preferences::current(cx))
+}
+pub fn editor_tint(color: Rgba, cx: &App) -> Background {
+    editor_surface(color, crate::Preferences::current(cx))
+}
+pub fn toolbar_tint(color: Rgba, cx: &App) -> Background {
+    let prefs = crate::Preferences::current(cx);
+    if prefs.light && prefs.translucent {
+        return surface(
+            rgb(0xfafeff),
+            rgb(0xf0f6ff),
+            (1. + prefs.panel_alpha()) * 0.5,
+            160.,
+        );
+    }
+    panel_surface(color, prefs)
+}
+pub fn panel_surface(color: Rgba, prefs: crate::Preferences) -> Background {
+    let top = if prefs.light { 0xeaf3ff } else { 0x2a394c };
+    surface(color, rgb(top), prefs.panel_alpha(), 160.)
+}
+pub fn editor_surface(color: Rgba, prefs: crate::Preferences) -> Background {
+    let top = if prefs.light { 0xf3f9ff } else { 0x1e2936 };
+    surface(color, rgb(top), prefs.editor_alpha(), 130.)
+}
+fn surface(color: Rgba, tint: Rgba, alpha: f32, angle: f32) -> Background {
+    if alpha >= 1. {
+        return color.into();
+    }
+    let lift = ((1. - alpha) * 2.8).min(1.);
+    let start = Rgba {
+        r: color.r + (tint.r - color.r) * lift,
+        g: color.g + (tint.g - color.g) * lift,
+        b: color.b + (tint.b - color.b) * lift,
+        a: alpha,
+    };
+    linear_gradient(
+        angle,
+        linear_color_stop(start, 0.),
+        linear_color_stop(Rgba { a: alpha, ..color }, 1.),
+    )
+}
+fn backdrop(prefs: crate::Preferences) -> WindowBackgroundAppearance {
+    if !prefs.translucent && !prefs.editor_translucent {
+        WindowBackgroundAppearance::Opaque
+    } else if prefs.blur {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Transparent
+    }
+}
+pub fn apply_backdrop(prefs: crate::Preferences, w: &mut Window, cx: &mut App) {
+    cx.set_global(gpui_component::animation::Motion(prefs.motion));
+    w.set_background_appearance(backdrop(prefs));
+}
+
+pub fn sql_keyword(light: bool) -> Rgba {
+    rgb(if light { 0x184f90 } else { 0xffd18b })
+}
+
+// Keep the SQL tokens legible when a light window sits behind the dark editor.
+pub fn syntax_colors(s: &mut gpui_component::highlighter::SyntaxColors, light: bool) {
+    // The SQL grammar classifies ASC, DESC, NULLS FIRST and DEFAULT as attributes.
+    for slot in [&mut s.keyword, &mut s.attribute] {
+        *slot = Some(gpui_component::highlighter::ThemeStyle::foreground(
+            *slot,
+            sql_keyword(light).into(),
+        ));
+    }
+    for (slot, dark, paper) in [
+        (&mut s.string, 0xb7e6ac, 0x185732),
+        (&mut s.function, 0xb6d9ff, 0x45377f),
+        (&mut s.number, 0xb2e9df, 0x0b5858),
+        (&mut s.constant, 0xf5c1df, 0x7d2c53),
+        (&mut s.boolean, 0xf5c1df, 0x7d2c53),
+        (&mut s.type_, 0xc9ceff, 0x503982),
+        (&mut s.property, 0xb6d9ff, 0x184f90),
+        (&mut s.variable, 0xf5d5b9, 0x753a17),
+        (&mut s.comment, 0xb0becb, 0x3c5064),
+        (&mut s.operator, 0xe2e7f0, 0x26374a),
+    ] {
+        let color = rgb(if light { paper } else { dark });
+        *slot = Some(gpui_component::highlighter::ThemeStyle::foreground(
+            *slot,
+            color.into(),
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Palette, WindowBackgroundAppearance, backdrop};
+    use crate::Preferences;
+
+    #[test]
+    fn backdrop_follows_each_surface_and_blur_setting() {
+        use WindowBackgroundAppearance::*;
+        let mut p = Preferences::default();
+        for panels in [true, false] {
+            for editor in [true, false] {
+                p.translucent = panels;
+                p.editor_translucent = editor;
+                assert_eq!(p.panel_alpha() < 1., panels);
+                assert_eq!(p.editor_alpha() < 1., editor);
+                p.blur = true;
+                assert_eq!(backdrop(p), if panels || editor { Blurred } else { Opaque });
+                p.blur = false;
+                assert_eq!(
+                    backdrop(p),
+                    if panels || editor {
+                        Transparent
+                    } else {
+                        Opaque
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn light_surfaces_remain_light_even_over_black() {
+        let mut p = Preferences::default();
+        let light = Palette::new(true);
+        let mut last = (1., 1.);
+        for level in 1..=3 {
+            p.translucency = level;
+            p.light = false;
+            let dark = (p.panel_alpha(), p.editor_alpha());
+            p.light = true;
+            let alpha = (p.panel_alpha(), p.editor_alpha());
+            assert!(alpha.0 > dark.0 && alpha.1 > dark.1);
+            assert!(alpha.0 < last.0 && alpha.1 < last.1);
+            assert!(alpha.0 < alpha.1);
+            assert!(light.panel.r * alpha.0 > 0.82);
+            assert!(light.bg.r * alpha.1 > 0.90);
+            last = alpha;
+        }
+    }
 }
