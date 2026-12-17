@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 
 pub const PAGE_SIZE: usize = 64;
 #[derive(Clone, Copy, Hash, Eq, PartialEq, Debug)]
@@ -40,18 +41,18 @@ pub const SQLITE: &[Category] = &[
 impl Category {
     pub fn label(self) -> &'static str {
         match self {
-            Functions => "Функции",
-            Procedures => "Процедуры",
-            Aggregates => "Агрегаты",
-            WindowFunctions => "Оконные функции",
-            Types => "Типы",
-            Domains => "Домены",
-            Sequences => "Последовательности",
-            Operators => "Операторы",
-            Collations => "Правила сортировки",
-            Extensions => "Расширения",
-            Modules => "Модули",
-            Storage => "Классы хранения",
+            Functions => tr::functions(),
+            Procedures => tr::procedures(),
+            Aggregates => tr::aggregates(),
+            WindowFunctions => tr::window_functions(),
+            Types => tr::types(),
+            Domains => tr::domains(),
+            Sequences => tr::sequences(),
+            Operators => tr::operators(),
+            Collations => tr::collations(),
+            Extensions => tr::extensions(),
+            Modules => tr::modules(),
+            Storage => tr::storage_classes(),
         }
     }
 }
@@ -61,13 +62,45 @@ pub struct Entries {
     pub more: bool,
     pub page: usize,
 }
+
+impl Category {
+    // Translate only metadata produced by our catalog queries, never object names.
+    pub fn detail(self, value: &str) -> String {
+        match (self, value) {
+            (Modules, "Virtual table") => tr::virtual_table().into(),
+            (Collations, "String comparison") => tr::string_comparison().into(),
+            (Storage, "No value") => tr::null_value().into(),
+            (Storage, "Integer") => tr::integer().into(),
+            (Storage, "Real") => tr::real().into(),
+            (Storage, "Text") => tr::text().into(),
+            (Storage, "Bytes") => tr::bytes().into(),
+            (Sequences, _) if let Some((ty, n)) = value.rsplit_once(" · step ") => {
+                format!("{ty} · {} {n}", tr::step())
+            }
+            (Functions | Aggregates | WindowFunctions, _)
+                if let Some((enc, tag)) = value.rsplit_once(" · ")
+                    && matches!(tag, "extension" | "built-in") =>
+            {
+                format!(
+                    "{enc} · {}",
+                    if tag == "extension" {
+                        tr::extension_hint()
+                    } else {
+                        tr::builtin()
+                    }
+                )
+            }
+            _ => value.to_owned(),
+        }
+    }
+}
 impl Source {
     pub fn objects(&self, schema: &str, kind: Category, page: usize) -> Result<Entries> {
         crate::logging::operation(
             self,
             "objects",
             || {
-                let offset = page.checked_mul(PAGE_SIZE).context("Неверная страница")? as i64;
+                let offset = page.checked_mul(PAGE_SIZE).context(tr::invalid_page())? as i64;
                 let mut items = if self.pg() {
                     postgres_items(self, schema, kind, offset)?
                 } else {
@@ -106,7 +139,7 @@ fn postgres_items(
                   AND has_type_privilege(t.oid,'USAGE') ORDER BY t.typname,t.oid".into(),
         Domains=>"SELECT typname,format_type(typbasetype,typtypmod) FROM pg_type
                 WHERE typnamespace=$1 AND typtype='d' AND has_type_privilege(oid,'USAGE') ORDER BY typname".into(),
-        Sequences=>"SELECT c.relname,format_type(s.seqtypid,NULL)||' · шаг '||s.seqincrement::text
+        Sequences=>"SELECT c.relname,format_type(s.seqtypid,NULL)||' · step '||s.seqincrement::text
                 FROM pg_class c JOIN pg_sequence s ON s.seqrelid=c.oid WHERE c.relnamespace=$1
                 AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(s.seqrelid,'SELECT,USAGE,UPDATE')
                          ELSE false END ORDER BY c.relname".into(),
@@ -115,7 +148,7 @@ fn postgres_items(
         Collations=>"SELECT collname,COALESCE(collcollate,collprovider::text) FROM pg_collation
                 WHERE collnamespace=$1 ORDER BY collname,oid".into(),
         Extensions=>"SELECT extname,extversion FROM pg_extension WHERE extnamespace=$1 ORDER BY extname".into(),
-        _=>bail!("Категория недоступна для PostgreSQL")
+        _=>bail!(tr::pg_category())
     };
     let mut client = pg::connect(source)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
@@ -141,13 +174,13 @@ fn sqlite_items(source: &Source, kind: Category, offset: i64) -> Result<Vec<(Str
         Functions|Aggregates|WindowFunctions=>{
             let code=match kind{Functions=>"s",Aggregates=>"a",_=>"w"};
             format!("SELECT name||'('||CASE WHEN narg=-1 THEN '…' ELSE narg END||')',
-                enc||CASE builtin WHEN 1 THEN ' · встроенная' ELSE ' · расширение' END
+                enc||CASE builtin WHEN 1 THEN ' · built-in' ELSE ' · extension' END
                 FROM pragma_function_list WHERE type='{code}' ORDER BY name,narg,enc")
         }
-        Modules=>"SELECT name,'Виртуальная таблица' FROM pragma_module_list ORDER BY name".into(),
-        Collations=>"SELECT name,'Сравнение строк' FROM pragma_collation_list ORDER BY name".into(),
-        Storage=>"SELECT column1,column2 FROM (VALUES ('NULL','Нет значения'),('INTEGER','Целое'),('REAL','Вещественное'),('TEXT','Текст'),('BLOB','Байты'))".into(),
-        _=>bail!("Категория недоступна для SQLite")
+        Modules=>"SELECT name,'Virtual table' FROM pragma_module_list ORDER BY name".into(),
+        Collations=>"SELECT name,'String comparison' FROM pragma_collation_list ORDER BY name".into(),
+        Storage=>"SELECT column1,column2 FROM (VALUES ('NULL','No value'),('INTEGER','Integer'),('REAL','Real'),('TEXT','Text'),('BLOB','Bytes'))".into(),
+        _=>bail!(tr::sqlite_category())
     };
     let db = source.sqlite()?;
     let mut statement = db.prepare(&format!("{sql} LIMIT ?1 OFFSET ?2"))?;

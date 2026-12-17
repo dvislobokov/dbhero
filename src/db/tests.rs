@@ -236,7 +236,7 @@ fn postgres_mtls() {
         let source = settings(identity).prepare().unwrap();
         let report = pg::check(&source).unwrap();
         assert!(
-            report.contains("TLS") && report.contains("клиентский сертификат"),
+            report.contains("TLS") && report.contains(crate::i18n::using_cert()),
             "{report}"
         );
         let session = source

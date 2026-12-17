@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use anyhow::Context as _;
 use db::pg::{self, Mode};
 use gpui_component::input::InputEvent;
@@ -50,47 +51,49 @@ struct Form {
     pub message: String,
     error: bool,
 }
-const NAMES: [&str; 8] = [
-    "Демобаза",
-    "SQLite",
-    "PostgreSQL",
-    "MySQL",
-    "SQL Server",
-    "MongoDB",
-    "MariaDB",
-    "Redis",
-];
+fn names() -> [&'static str; 8] {
+    [
+        tr::demo(),
+        "SQLite",
+        "PostgreSQL",
+        "MySQL",
+        "SQL Server",
+        "MongoDB",
+        "MariaDB",
+        "Redis",
+    ]
+}
 
 impl Form {
     fn new(w: &mut Window, cx: &mut Context<Manager>) -> Self {
         let defaults = pg::Options::default();
         let mut fields = Vec::new();
         for (key, placeholder, value) in [
-            (File, "Путь к файлу", String::new()),
-            (Host, "Имя сервера", defaults.host),
-            (Port, "Порт", defaults.port.to_string()),
-            (Database, "База данных", defaults.db),
-            (User, "Пользователь", String::new()),
-            (Password, "Пароль", String::new()),
-            (Ca, "Системные центры сертификации", String::new()),
-            (Cert, "Сертификат и цепочка PEM", String::new()),
-            (Key, "Закрытый ключ PEM", String::new()),
-            (Pfx, "Контейнер .p12 или .pfx", String::new()),
-            (KeyPassword, "Если задан", String::new()),
-            (Address, "Автоматически по имени хоста", String::new()),
-            (Application, "Имя приложения", defaults.app_name),
+            (File, tr::file_path(), String::new()),
+            (Host, tr::server_name(), defaults.host),
+            (Port, tr::port(), defaults.port.to_string()),
+            (Database, tr::database(), defaults.db),
+            (User, tr::username(), String::new()),
+            (Password, tr::password(), String::new()),
+            (Ca, tr::system_ca(), String::new()),
+            (Cert, tr::cert_chain(), String::new()),
+            (Key, tr::pem_key(), String::new()),
+            (Pfx, tr::pfx_container(), String::new()),
+            (KeyPassword, tr::if_set(), String::new()),
+            (Address, tr::resolve_host(), String::new()),
+            (Application, tr::app_name(), defaults.app_name),
             (
                 ConnectTimeout,
-                "В секундах",
+                tr::seconds(),
                 defaults.connect_timeout.to_string(),
             ),
             (
                 Statement,
-                "В миллисекундах",
+                tr::milliseconds(),
                 defaults.statement_timeout.to_string(),
             ),
-            (Keepalive, "В секундах", defaults.keepalive.to_string()),
-            (Name, "Автоматически по имени базы", String::new()),
+            (Keepalive, tr::seconds(), defaults.keepalive.to_string()),
+            (Name, tr::use_db_name(), String::new()),
         ] {
             debug_assert_eq!(fields.len(), key as usize);
             let input = cx.new(|cx| {
@@ -132,7 +135,7 @@ impl Form {
             0 => return Ok(None),
             1 => {
                 let file = std::path::PathBuf::from(text(File));
-                anyhow::ensure!(!file.as_os_str().is_empty(), "Выберите файл SQLite");
+                anyhow::ensure!(!file.as_os_str().is_empty(), tr::choose_sqlite());
                 if name.is_empty() {
                     name = file
                         .file_name()
@@ -165,7 +168,7 @@ impl Form {
                 }
                 Settings::Postgres {
                     host: text(Host),
-                    port: text(Port).parse().context("Проверьте порт")?,
+                    port: text(Port).parse().context(tr::check_port())?,
                     database: text(Database),
                     ssl_mode: self.mode,
                     client,
@@ -174,18 +177,12 @@ impl Form {
                     hostaddr: if addr.is_empty() {
                         None
                     } else {
-                        Some(addr.parse().context("Неверный IP-адрес")?)
+                        Some(addr.parse().context(tr::invalid_ip())?)
                     },
                     application: text(Application),
-                    connect_timeout: text(ConnectTimeout)
-                        .parse()
-                        .context("Проверьте тайм-аут подключения")?,
-                    statement_timeout: text(Statement)
-                        .parse()
-                        .context("Проверьте тайм-аут запроса")?,
-                    keepalive: text(Keepalive)
-                        .parse()
-                        .context("Проверьте интервал keepalive")?,
+                    connect_timeout: text(ConnectTimeout).parse().context(tr::check_timeout())?,
+                    statement_timeout: text(Statement).parse().context(tr::check_query_timeout())?,
+                    keepalive: text(Keepalive).parse().context(tr::check_keepalive())?,
                     channel_binding: match self.binding {
                         ChannelBinding::Disable => Binding::Disable,
                         ChannelBinding::Require => Binding::Require,
@@ -193,7 +190,7 @@ impl Form {
                     },
                 }
             }
-            _ => anyhow::bail!("Драйвер недоступен"),
+            _ => anyhow::bail!(tr::driver_unavailable()),
         };
         Ok(Some((Profile::new(name, settings), secrets)))
     }
@@ -307,7 +304,7 @@ impl Manager {
         }
         self.busy = true;
         self.form.error = false;
-        self.form.message = "Чтение профиля…".into();
+        self.form.message = tr::reading_profile().into();
         let profile = self.profiles[i].clone();
         let read = cx.background_executor().spawn(async move {
             let secrets = profile.read_secrets();
@@ -355,9 +352,9 @@ impl Manager {
         };
         let answer = w.prompt(
             PromptLevel::Warning,
-            "Удалить сохранённое подключение?",
-            Some("Профиль и данные входа будут удалены. Открытые вкладки останутся."),
-            &["Удалить", "Отмена"],
+            tr::delete_question(),
+            Some(tr::delete_notice()),
+            &[tr::delete(), tr::cancel()],
             cx,
         );
         self.busy = true;
@@ -399,7 +396,7 @@ impl Manager {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Выбрать файл".into()),
+            prompt: Some(tr::choose_file().into()),
         });
         cx.spawn_in(w, async move |this, cx| {
             if let Ok(Ok(Some(files))) = picker.await
@@ -434,12 +431,12 @@ impl Manager {
         };
         tracing::info!(
             apply,
-            driver = NAMES[self.form.driver],
+            driver = names()[self.form.driver],
             "Проверка соединения"
         );
         self.busy = true;
         self.form.error = false;
-        self.form.message = "Проверка соединения…".into();
+        self.form.message = tr::testing().into();
         let remember = self.remember;
         let editing = self.editing;
         let task = cx.background_executor().spawn(async move {
@@ -452,7 +449,7 @@ impl Manager {
                 return Ok::<_, anyhow::Error>((
                     src,
                     db::Catalog::default(),
-                    format!("Подключено · {detail}"),
+                    tr::connected(detail),
                     history::History::default(),
                 ));
             }
@@ -467,7 +464,7 @@ impl Manager {
                     src.label()
                 }
             } else {
-                format!("Соединение установлено · объектов {}", tables.tables.len())
+                tr::connected_objects(tables.tables.len())
             };
             let history = if apply {
                 history::History::load(&src)
@@ -518,7 +515,7 @@ impl Render for Manager {
             .id("profiles")
             .overflow_y_scroll();
         if !self.profiles.is_empty() {
-            side = side.child(bold("Сохранённые").p_2());
+            side = side.child(bold(tr::saved_profiles()).p_2());
             for (i, profile) in self.profiles.iter().enumerate() {
                 side = side.child(
                     p.button(("profile", i), "", "")
@@ -536,8 +533,8 @@ impl Render for Manager {
                 );
             }
         }
-        side = side.child(bold("Новое подключение").p_2());
-        for (i, name) in NAMES.iter().enumerate() {
+        side = side.child(bold(tr::new_connection()).p_2());
+        for (i, name) in names().iter().enumerate() {
             if i == 3 {
                 side = side.child(
                     div()
@@ -546,7 +543,7 @@ impl Render for Manager {
                         .mb_1()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Драйверы в планах"),
+                        .child(tr::planned_drivers()),
                 )
             }
             let item = row()
@@ -566,7 +563,7 @@ impl Render for Manager {
                         })
                         .on_click(cx.listener(move |s, _, w, cx| {
                             if !s.busy {
-                                tracing::debug!(driver = NAMES[i], "Выбор драйвера");
+                                tracing::debug!(driver = names()[i], "Выбор драйвера");
                                 if s.editing.is_some() || s.form.driver != i {
                                     s.form = Form::new(w, cx);
                                     s.editing = None;
@@ -587,11 +584,11 @@ impl Render for Manager {
                 .gap_3()
                 .mb_0()
                 .child(logo(f.driver, 36.))
-                .child(bold(NAMES[f.driver]).text_lg())
+                .child(bold(names()[f.driver]).text_lg())
                 .child(div().flex_1())
                 .when(self.editing.is_some(), |d| {
                     d.child(
-                        p.button("delete-profile", "", "Удалить профиль")
+                        p.button("delete-profile", "", tr::delete_profile())
                             .text_color(p.bad)
                             .on_click(cx.listener(|s, _, w, cx| s.delete(w, cx))),
                     )
@@ -613,7 +610,7 @@ impl Render for Manager {
                 )
                 .when(matches!(key, File | Ca | Cert | Key | Pfx), |d| {
                     d.child(
-                        p.button(("browse", key as usize), "folder", "Обзор")
+                        p.button(("browse", key as usize), "folder", tr::browse())
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 if !s.busy {
                                     s.pick(key, w, cx)
@@ -627,9 +624,9 @@ impl Render for Manager {
         if f.driver == 2 {
             let mut tabs = row().gap_1().flex_none().border_b_1().border_color(p.line);
             for (tab, name, icon) in [
-                (Tab::General, "Основные", "db"),
+                (Tab::General, tr::general(), "db"),
                 (Tab::Tls, "SSL / TLS", "shield"),
-                (Tab::Advanced, "Дополнительно", "settings"),
+                (Tab::Advanced, tr::advanced(), "settings"),
             ] {
                 tabs = tabs.child(
                     p.button(name, icon, name)
@@ -654,145 +651,143 @@ impl Render for Manager {
             );
         }
         match f.driver {
-            0 => panel = panel.child("SQLite в памяти · shop_demo").child(tip(
-                "Таблицы клиентов и заказов, индексы, связи, представление и триггер. Данные доступны только для чтения.",
-            )),
+            0 => {
+                panel = panel
+                    .child(tr::demo_sqlite())
+                    .child(tip(tr::demo_description()))
+            }
             1 => {
                 panel = panel
-                    .child(field(Name,"Название"))
-                    .child(field(File, "Файл"))
-                    .child(tip("Файл открывается только для чтения."))
+                    .child(field(Name, tr::name()))
+                    .child(field(File, tr::file()))
+                    .child(tip(tr::file_read_only()))
             }
-            _ => {
-                match f.tab {
-                    Tab::General => panel = panel
-                        .child(field(Name,"Название"))
-                        .child(field(Host, "Хост"))
-                        .child(field(Port, "Порт"))
-                        .child(field(Database, "База данных"))
-                        .child(field(User, "Пользователь"))
-                        .child(field(Password, "Пароль"))
-                        .child(tip(
-                            "Логин и пароли сохраняются только в системном хранилище. Для входа по сертификату пароль базы можно не указывать.",
-                        )),
-                    Tab::Tls => {
-                        let mut modes = row().gap_1().flex_none();
-                        for mode in Mode::ALL {
-                            modes = modes.child(
-                                p.button(mode.name(), "", mode.name())
-                                    .px_2()
-                                    .when(f.mode == mode, |d| d.bg(p.selected).text_color(p.blue))
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        if !s.busy {
-                                            s.form.mode = mode;
-                                            s.form.message.clear();
-                                            cx.notify()
-                                        }
-                                    })),
-                            )
-                        }
-                        let note = match f.mode {
-                            Mode::Disable => "Соединение без TLS. Используйте только в доверенной сети или через туннель.",
-                            Mode::Allow => "Сначала без TLS. При отказе сервера возможна повторная попытка с TLS.",
-                            Mode::Prefer => "Сначала TLS. Если сервер не поддерживает TLS, соединение будет открытым.",
-                            Mode::Require => "Требуется TLS. Без файла CA сертификат сервера не проверяется.",
-                            Mode::VerifyCa => "Проверяется цепочка доверия сервера. Имя хоста не проверяется.",
-                            Mode::VerifyFull => "Проверяются цепочка доверия и имя сервера из поля «Хост».",
-                        };
-                        panel = panel
-                            .child(modes)
-                            .child(tip(note).when(f.mode != Mode::VerifyFull, |d| d.text_color(p.bad)));
-                        if f.mode != Mode::Disable {
-                            panel = panel
-                                .child(field(Ca, "Корневой CA · PEM"))
-                                .child(tip(
-                                    "Файл CA заменяет системные корни. В allow, prefer и require при TLS он включает проверку цепочки.",
-                                ));
-                            let mut choices = row().child(div().w(px(150.)).child("Сертификат клиента"));
-                            for (kind, label) in [
-                                (ClientCert::Off, "Нет"),
-                                (ClientCert::Pem, "PEM + ключ"),
-                                (ClientCert::Pfx, "PKCS#12"),
-                            ] {
-                                choices = choices.child(
-                                    p.button(label, "", label)
-                                        .when(f.identity == kind, |d| d.bg(p.selected).text_color(p.blue))
-                                        .on_click(cx.listener(move |s, _, _, cx| {
-                                            if !s.busy {
-                                                s.form.identity = kind;
-                                                s.form.message.clear();
-                                                cx.notify()
-                                            }
-                                        })),
-                                )
-                            }
-                            panel = panel.child(choices);
-                            match f.identity {
-                                ClientCert::Off => {}
-                                ClientCert::Pem => {
-                                    panel = panel
-                                        .child(field(Cert, "Сертификат · PEM"))
-                                        .child(field(Key, "Закрытый ключ"))
-                                        .child(field(KeyPassword, "Пароль ключа"))
-                                }
-                                ClientCert::Pfx => {
-                                    panel = panel
-                                        .child(field(Pfx, "Файл P12 / PFX"))
-                                        .child(field(KeyPassword, "Пароль контейнера"))
-                                }
-                            }
-                        }
+            _ => match f.tab {
+                Tab::General => {
+                    panel = panel
+                        .child(field(Name, tr::name()))
+                        .child(field(Host, tr::host()))
+                        .child(field(Port, tr::port()))
+                        .child(field(Database, tr::database()))
+                        .child(field(User, tr::username()))
+                        .child(field(Password, tr::password()))
+                        .child(tip(tr::credentials_hint()))
+                }
+                Tab::Tls => {
+                    let mut modes = row().gap_1().flex_none();
+                    for mode in Mode::ALL {
+                        modes = modes.child(
+                            p.button(mode.name(), "", mode.name())
+                                .px_2()
+                                .when(f.mode == mode, |d| d.bg(p.selected).text_color(p.blue))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if !s.busy {
+                                        s.form.mode = mode;
+                                        s.form.message.clear();
+                                        cx.notify()
+                                    }
+                                })),
+                        )
                     }
-                    Tab::Advanced => {
+                    let note = match f.mode {
+                        Mode::Disable => tr::tls_disable(),
+                        Mode::Allow => tr::tls_allow(),
+                        Mode::Prefer => tr::tls_prefer(),
+                        Mode::Require => tr::tls_require(),
+                        Mode::VerifyCa => tr::tls_verify_ca(),
+                        Mode::VerifyFull => tr::tls_verify_full(),
+                    };
+                    panel = panel
+                        .child(modes)
+                        .child(tip(note).when(f.mode != Mode::VerifyFull, |d| d.text_color(p.bad)));
+                    if f.mode != Mode::Disable {
                         panel = panel
-                            .child(field(Address, "IP для соединения"))
-                            .child(tip(
-                                "Для SSH-туннеля укажите здесь 127.0.0.1, а в поле «Хост» — имя из сертификата.",
-                            ))
-                            .child(field(Application, "Имя приложения"))
-                            .child(field(ConnectTimeout, "Подключение, с"))
-                            .child(field(Statement, "Запрос, мс"))
-                            .child(field(Keepalive, "TCP keepalive, с"))
-                            .child(tip("Ноль отключает ограничение времени запроса или TCP keepalive."));
-                        let mut binding = row().child(div().w(px(150.)).child("Channel binding"));
-                        for (mode, label) in [
-                            (ChannelBinding::Disable, "disable"),
-                            (ChannelBinding::Prefer, "prefer"),
-                            (ChannelBinding::Require, "require"),
+                            .child(field(Ca, tr::root_pem()))
+                            .child(tip(tr::ca_hint()));
+                        let mut choices = row().child(div().w(px(150.)).child(tr::client_cert()));
+                        for (kind, label) in [
+                            (ClientCert::Off, tr::none()),
+                            (ClientCert::Pem, tr::pem_pair()),
+                            (ClientCert::Pfx, "PKCS#12"),
                         ] {
-                            binding = binding.child(
-                                p.button(SharedString::from(format!("binding-{label}")), "", label)
-                                    .when(mode == f.binding, |d| d.bg(p.selected).text_color(p.blue))
+                            choices = choices.child(
+                                p.button(label, "", label)
+                                    .when(f.identity == kind, |d| {
+                                        d.bg(p.selected).text_color(p.blue)
+                                    })
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         if !s.busy {
-                                            s.form.binding = mode;
+                                            s.form.identity = kind;
                                             s.form.message.clear();
                                             cx.notify()
                                         }
                                     })),
                             )
                         }
-                        panel = panel.child(binding).child(
-                            p.button(
-                                "sni",
-                                if f.sni { "check" } else { "shield" },
-                                if f.sni {
-                                    "Передавать имя сервера (SNI)"
-                                } else {
-                                    "Имя сервера (SNI) отключено"
-                                },
-                            )
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if !s.busy {
-                                    s.form.sni = !s.form.sni;
-                                    s.form.message.clear();
-                                    cx.notify()
-                                }
-                            })),
-                        );
+                        panel = panel.child(choices);
+                        match f.identity {
+                            ClientCert::Off => {}
+                            ClientCert::Pem => {
+                                panel = panel
+                                    .child(field(Cert, tr::cert_pem()))
+                                    .child(field(Key, tr::private_key()))
+                                    .child(field(KeyPassword, tr::key_password()))
+                            }
+                            ClientCert::Pfx => {
+                                panel = panel
+                                    .child(field(Pfx, tr::container_file()))
+                                    .child(field(KeyPassword, tr::container_password()))
+                            }
+                        }
                     }
                 }
-            }
+                Tab::Advanced => {
+                    panel = panel
+                        .child(field(Address, tr::connect_ip()))
+                        .child(tip(tr::ssh_hint()))
+                        .child(field(Application, tr::app_name()))
+                        .child(field(ConnectTimeout, tr::connect_seconds()))
+                        .child(field(Statement, tr::query_ms()))
+                        .child(field(Keepalive, tr::keepalive()))
+                        .child(tip(tr::zero_disables()));
+                    let mut binding = row().child(div().w(px(150.)).child("Channel binding"));
+                    for (mode, label) in [
+                        (ChannelBinding::Disable, "disable"),
+                        (ChannelBinding::Prefer, "prefer"),
+                        (ChannelBinding::Require, "require"),
+                    ] {
+                        binding = binding.child(
+                            p.button(SharedString::from(format!("binding-{label}")), "", label)
+                                .when(mode == f.binding, |d| d.bg(p.selected).text_color(p.blue))
+                                .on_click(cx.listener(move |s, _, _, cx| {
+                                    if !s.busy {
+                                        s.form.binding = mode;
+                                        s.form.message.clear();
+                                        cx.notify()
+                                    }
+                                })),
+                        )
+                    }
+                    panel = panel.child(binding).child(
+                        p.button(
+                            "sni",
+                            if f.sni { "check" } else { "shield" },
+                            if f.sni {
+                                tr::send_sni()
+                            } else {
+                                tr::sni_disabled()
+                            },
+                        )
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            if !s.busy {
+                                s.form.sni = !s.form.sni;
+                                s.form.message.clear();
+                                cx.notify()
+                            }
+                        })),
+                    );
+                }
+            },
         }
         body = body.child(
             col()
@@ -818,7 +813,7 @@ impl Render for Manager {
                     .border_color(p.line)
                     .pt_4()
                     .child(
-                        p.button("test", "run", "Проверить")
+                        p.button("test", "run", tr::test())
                             .on_click(cx.listener(|s, _, w, cx| s.connect(false, w, cx))),
                     )
                     .when(f.driver != 0, |d| {
@@ -827,9 +822,9 @@ impl Render for Manager {
                                 "remember",
                                 if self.remember { "check" } else { "time" },
                                 if self.remember {
-                                    "Сохранить профиль"
+                                    tr::save_profile()
                                 } else {
-                                    "Только сеанс"
+                                    tr::session_only()
                                 },
                             )
                             .when(self.remember, |d| d.text_color(p.blue))
@@ -843,11 +838,11 @@ impl Render for Manager {
                     })
                     .child(div().flex_1())
                     .child(
-                        p.button("cancel", "", "Отмена")
+                        p.button("cancel", "", tr::cancel())
                             .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
                     )
                     .child(
-                        p.primary_button("connect", "Подключиться")
+                        p.primary_button("connect", tr::connect())
                             .on_click(cx.listener(|s, _, w, cx| s.connect(true, w, cx))),
                     ),
             );

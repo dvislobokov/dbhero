@@ -1,5 +1,5 @@
 use super::{Session, Shell};
-use crate::set_theme;
+use crate::i18n as tr;
 use crate::{Page, Workspace, browser, catalog, db, ui::*};
 use catalog::Branch;
 use db::catalog::{Category, PAGE_SIZE};
@@ -235,7 +235,7 @@ pub(super) struct Tree {
 }
 impl Tree {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let find = cx.new(|cx| InputState::new(w, cx).placeholder("Поиск объектов"));
+        let find = cx.new(|cx| InputState::new(w, cx).placeholder(tr::search_objects()));
         cx.subscribe(&find, |s, find, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 s.tree.query = find.read(cx).value().trim().to_lowercase();
@@ -264,7 +264,7 @@ impl Shell {
     }
     pub(super) fn browser(&self, cx: &mut Context<Self>) -> Div {
         use gpui_component::scroll::ScrollableElement;
-        let p = Palette::new(self.light);
+        let p = Palette::new(self.preferences.light);
         let list = uniform_list(
             "objects",
             self.tree.rows.len,
@@ -282,28 +282,31 @@ impl Shell {
             .child(
                 p.strip()
                     .gap_1()
-                    .child(bold("Объекты").min_w_0().truncate())
+                    .child(bold(tr::objects()).min_w_0().truncate())
                     .child(div().flex_1())
                     .child(
-                        p.button("new-connection", "plus", "Подключение")
+                        p.button("new-connection", "plus", tr::connection())
                             .px_1()
                             .on_click(cx.listener(|s, _, w, cx| s.manage(w, cx))),
                     )
                     .child(
-                        p.button("theme", if self.light { "moon" } else { "sun" }, "")
+                        p.button(
+                            "theme",
+                            if self.preferences.light {
+                                "moon"
+                            } else {
+                                "sun"
+                            },
+                            "",
+                        )
+                        .px_1()
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_theme(w, cx))),
+                    )
+                    .child(
+                        p.button("settings", "settings", "")
                             .px_1()
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                s.light = !s.light;
-                                set_theme(s.light, cx);
-                                for session in &s.sessions {
-                                    session.view.update(cx, |v, cx| {
-                                        v.light = s.light;
-                                        cx.notify()
-                                    });
-                                }
-                                w.refresh();
-                                cx.notify()
-                            })),
+                            .tooltip(|w, cx| Tooltip::new(tr::settings()).build(w, cx))
+                            .on_click(cx.listener(|s, _, w, cx| s.open_settings(w, cx))),
                     ),
             )
             .child(
@@ -322,7 +325,7 @@ impl Shell {
                     .child(
                         p.button("collapse-connections", "collapse", "")
                             .px_1()
-                            .tooltip(|w, cx| Tooltip::new("Свернуть все подключения").build(w, cx))
+                            .tooltip(|w, cx| Tooltip::new(tr::collapse_all()).build(w, cx))
                             .on_click(cx.listener(|s, _, w, cx| {
                                 for session in &mut s.sessions {
                                     session.branches.root = false;
@@ -352,7 +355,7 @@ impl Shell {
         let session = &self.sessions[s];
         let b = &session.branches;
         let v = session.view.read(cx);
-        let p = Palette::new(self.light);
+        let p = Palette::new(self.preferences.light);
         let active = s == self.active;
         let h = px(if self.sessions[self.active].view.read(cx).compact {
             24.
@@ -366,7 +369,7 @@ impl Shell {
             Root => {
                 let name = v.source.label();
                 if v.catalog.refreshing() {
-                    info = "Обновление…".into();
+                    info = tr::refreshing().into();
                 } else if name != session.name {
                     info = name;
                 }
@@ -396,7 +399,7 @@ impl Shell {
                     2,
                     Some(!b.folded.contains(&i) || searching),
                     "folder",
-                    v.tables[i].relation.to_owned(),
+                    db::label(v.tables[i].relation).to_owned(),
                 )
             }
             Table(i) => {
@@ -411,9 +414,9 @@ impl Shell {
             Status(i) => {
                 let label = if let Some(e) = v.catalog.errors.get(&i) {
                     color = p.bad;
-                    format!("Повторить · {e}")
+                    tr::retry_error(e)
                 } else {
-                    "Загрузка структуры…".into()
+                    tr::loading_structure().into()
                 };
                 (4, None, "refresh", label)
             }
@@ -424,7 +427,7 @@ impl Shell {
                     4,
                     Some(b.groups.contains(&(i, group.title)) || searching),
                     browser::symbol(group.title),
-                    group.title.into(),
+                    db::label(group.title).into(),
                 )
             }
             Member(i, g, n) => {
@@ -467,7 +470,7 @@ impl Shell {
                     return div().h(h).into_any_element();
                 };
                 let (name, detail) = &page.items[n];
-                info = detail.clone();
+                info = k.1.detail(detail);
                 (3, None, "", name.clone())
             }
         };
@@ -549,7 +552,7 @@ impl Shell {
         h: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = Palette::new(self.light);
+        let p = Palette::new(self.preferences.light);
         let view = &self.sessions[s].view;
         let button = |icon, label: &'static str, target| {
             let view = view.clone();
@@ -571,7 +574,7 @@ impl Shell {
             Some(Ok(entries)) => {
                 let start = entries.page * PAGE_SIZE;
                 line.child(if entries.items.is_empty() {
-                    "Нет объектов".into()
+                    tr::no_objects().into()
                 } else {
                     format!("{}–{}", start + 1, start + entries.items.len())
                 })
@@ -586,8 +589,8 @@ impl Shell {
             }
             Some(Err(e)) => line
                 .child(div().flex_1().truncate().text_color(p.bad).child(e.clone()))
-                .child(button("refresh", "Повторить", 0)),
-            None => line.child("Загрузка…"),
+                .child(button("refresh", tr::retry(), 0)),
+            None => line.child(tr::loading()),
         }
         .into_any_element()
     }

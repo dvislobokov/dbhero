@@ -1,3 +1,4 @@
+use crate::i18n as tr;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{
     Connection, OpenFlags,
@@ -100,13 +101,13 @@ pub struct Group {
     pub title: &'static str,
     pub items: Vec<(String, String)>,
 }
-pub const COL: &str = "Столбцы";
-pub const KEY: &str = "Ключи";
-pub const IDX: &str = "Индексы";
-pub const FK: &str = "Внешние ключи";
-pub const REFS: &str = "Входящие связи";
-pub const CHECK: &str = "Ограничения";
-pub const TRIGGER: &str = "Триггеры";
+pub const COL: &str = "Columns";
+pub const KEY: &str = "Keys";
+pub const IDX: &str = "Indexes";
+pub const FK: &str = "Foreign keys";
+pub const REFS: &str = "Incoming references";
+pub const CHECK: &str = "Constraints";
+pub const TRIGGER: &str = "Triggers";
 impl Table {
     fn add(&mut self, title: &'static str, name: String, detail: String) {
         if let Some(g) = self.groups.iter_mut().find(|g| g.title == title) {
@@ -153,8 +154,8 @@ impl Source {
                 db
             }
             Self::File(path) => Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .context("Не удалось открыть файл SQLite")?,
-            _ => bail!("Ожидается SQLite"),
+                .context(tr::open_sqlite())?,
+            _ => bail!(tr::expect_sqlite()),
         };
         db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
         let start = Instant::now();
@@ -178,11 +179,7 @@ impl Source {
                             schema: "main".into(),
                             name: r.get(0)?,
                             view,
-                            relation: if view {
-                                "Представления"
-                            } else {
-                                "Таблицы"
-                            },
+                            relation: if view { "Views" } else { "Tables" },
                             ..Default::default()
                         })
                     })?
@@ -211,11 +208,7 @@ impl Source {
                     ddl,
                     view,
                     loaded: true,
-                    relation: if view {
-                        "Представления"
-                    } else {
-                        "Таблицы"
-                    },
+                    relation: if view { "Views" } else { "Tables" },
                     groups: vec![],
                 };
                 let mut cols = db.prepare(
@@ -314,7 +307,7 @@ impl Source {
         )
     }
     pub fn scan(&self, sql: &str, preview: bool, sink: &mut dyn RowSink) -> Result<()> {
-        ensure!(!sql.trim().is_empty(), "Введите SQL-запрос");
+        ensure!(!sql.trim().is_empty(), tr::enter_sql());
         if self.pg() {
             return pg::scan(self, sql, preview, sink);
         }
@@ -338,7 +331,7 @@ impl Source {
         let mut stmt = db.prepare(sql)?;
         ensure!(
             stmt.readonly() && stmt.column_count() > 0,
-            "Доступен один запрос на чтение"
+            tr::one_statement()
         );
         let count = stmt.column_count();
         sink.columns(stmt.column_names().into_iter().map(String::from).collect())?;
@@ -375,3 +368,22 @@ impl Source {
 }
 #[cfg(test)]
 mod tests;
+
+// Catalog keys stay stable while the interface language changes.
+pub fn label(key: &str) -> &str {
+    match key {
+        "Columns" => tr::columns(),
+        "Keys" => tr::keys(),
+        "Indexes" => tr::indexes(),
+        "Foreign keys" => tr::foreign_keys(),
+        "Incoming references" => tr::references(),
+        "Constraints" => tr::constraints(),
+        "Triggers" => tr::triggers(),
+        "Views" => tr::views(),
+        "Tables" => tr::tables(),
+        "Materialized views" => tr::materialized_views(),
+        "Foreign tables" => tr::foreign_tables(),
+        "Partitioned tables" => tr::partitioned_tables(),
+        _ => key,
+    }
+}

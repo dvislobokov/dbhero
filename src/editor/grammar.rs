@@ -1,4 +1,5 @@
 use super::{Dialect::*, K, Mode, Query, Suggestions};
+use crate::i18n as tr;
 
 impl Suggestions {
     fn words(&mut self, words: &str) {
@@ -290,7 +291,7 @@ impl Suggestions {
                 Mongo => "",
             };
             for ty in types.split_whitespace() {
-                self.add(ty, ty.into(), K::TYPE_PARAMETER, "тип", None);
+                self.add(ty, ty.into(), K::TYPE_PARAMETER, tr::type_hint(), None);
             }
         }
         if mode != Mode::Expr {
@@ -380,7 +381,7 @@ impl Suggestions {
                 name,
                 format!("{name}{suffix}"),
                 K::FUNCTION,
-                "функция",
+                tr::function_hint(),
                 (!signature.is_empty()).then(|| signature.into()),
             );
         }
@@ -390,22 +391,22 @@ impl Suggestions {
         let (names, detail) = if q.prefix.starts_with('$') || key == "{" {
             (
                 "$match $project $group $sort $limit $skip $lookup $unwind $addFields $set $count $facet $sum $avg $min $max $push $in $nin $gt $gte $lt $lte $ne $eq $and $or $not $exists $regex $expr $type $elemMatch",
-                "оператор",
+                tr::operator_hint(),
             )
         } else if key == "." && q.key(1) == "DB" {
             (
                 "getCollection getCollectionNames getCollectionInfos runCommand stats version getName getSiblingDB",
-                "база",
+                tr::database_hint(),
             )
         } else if key == "." && q.key(1) == ")" {
             (
                 "sort limit skip project hint explain toArray forEach count next hasNext pretty",
-                "курсор",
+                tr::cursor_hint(),
             )
         } else if key == "." {
             (
                 "find findOne aggregate countDocuments estimatedDocumentCount distinct getIndexes explain watch insertOne insertMany updateOne updateMany replaceOne deleteOne deleteMany createIndex",
-                "коллекция",
+                tr::collection_hint(),
             )
         } else {
             (

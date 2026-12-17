@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use gpui::{prelude::*, *};
 use gpui_component::{
     IconName, Sizable,
@@ -128,9 +129,9 @@ impl Workspace {
                 for dialect in [Pg, Sqlite, Ms, Mysql, Maria, Mongo] {
                     let view = view.clone();
                     let suffix = if dialect == native {
-                        " · подключено"
+                        tr::dialect_connected()
                     } else {
-                        " · редактор"
+                        tr::dialect_editor()
                     };
                     menu = menu.item(
                         PopupMenuItem::new(format!("{}{suffix}", dialect.label())).on_click(

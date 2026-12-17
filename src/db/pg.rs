@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use postgres::{
     Client, Config, SimpleQueryMessage,
     config::{ChannelBinding, SslMode},
@@ -76,21 +77,18 @@ impl Options {
     pub fn prepare(self) -> Result<Source> {
         ensure!(
             !self.host.is_empty() && !self.user.is_empty() && !self.db.is_empty(),
-            "Укажите хост, пользователя и базу"
+            tr::required_fields()
         );
-        ensure!(self.port > 0, "Порт должен быть от 1 до 65535");
-        ensure!(
-            self.connect_timeout > 0,
-            "Тайм-аут соединения должен быть больше нуля"
-        );
+        ensure!(self.port > 0, tr::port_range());
+        ensure!(self.connect_timeout > 0, tr::timeout_positive());
         ensure!(
             self.statement_timeout <= i32::MAX as u32,
-            "Слишком большой тайм-аут запроса"
+            tr::timeout_large()
         );
         ensure!(
             self.binding != ChannelBinding::Require
                 || matches!(self.mode, Mode::Require | Mode::VerifyCa | Mode::VerifyFull),
-            "Обязательная привязка канала требует обязательного TLS"
+            tr::binding_tls()
         );
         let mut config = Config::new();
         config
@@ -125,7 +123,7 @@ impl Options {
 }
 pub(super) fn connect(src: &Source) -> Result<Client> {
     let Source::Postgres(profile) = src else {
-        bail!("Ожидается PostgreSQL")
+        bail!(tr::expect_pg())
     };
     let mut config = profile.config.clone();
     tracing::debug!(sslmode = profile.mode.name(), "Подключение PostgreSQL");
@@ -139,7 +137,7 @@ pub(super) fn connect(src: &Source) -> Result<Client> {
             Err(err) => return Err(err.into()),
         }
     }
-    let tls = profile.connector.clone().context("Нет конфигурации TLS")?;
+    let tls = profile.connector.clone().context(tr::missing_tls())?;
     config.ssl_mode(if profile.mode == Mode::Prefer {
         SslMode::Prefer
     } else {
@@ -156,14 +154,14 @@ pub fn check(source: &Source) -> Result<String> {
         &[],
     )?;
     if !row.try_get::<_, bool>(0)? {
-        return Ok("Соединение установлено без TLS".into());
+        return Ok(tr::no_tls().into());
     }
     Ok(format!(
         "{} · {}{}",
         row.try_get::<_, String>(1)?,
         row.try_get::<_, String>(2)?,
         if row.try_get(3)? {
-            " · клиентский сертификат"
+            tr::using_cert()
         } else {
             ""
         }
@@ -174,7 +172,7 @@ pub(crate) fn explain(src: &Source, sql: &str, analyze: bool) -> Result<serde_js
     let mut tx = client.build_transaction().read_only(true).start()?;
     // Validate a single selectable statement. Plan the original query without the preview LIMIT.
     let statement = tx.prepare(&format!("SELECT * FROM (\n{sql}\n) AS db_hero_check"))?;
-    ensure!(statement.params().is_empty(), "Параметры запроса не заданы");
+    ensure!(statement.params().is_empty(), tr::missing_parameters());
     let options = if analyze {
         "ANALYZE, BUFFERS, FORMAT JSON"
     } else {
@@ -196,7 +194,7 @@ pub(super) fn scan(src: &Source, sql: &str, preview: bool, sink: &mut dyn RowSin
     }
     // Parse a single read-only SELECT and get its types before using text results.
     let statement = tx.prepare(&select)?;
-    ensure!(statement.params().is_empty(), "Параметры запроса не заданы");
+    ensure!(statement.params().is_empty(), tr::missing_parameters());
     sink.columns(
         statement
             .columns()
@@ -254,11 +252,11 @@ fn relation(schema: &str, name: String, kind: &str) -> Table {
         name,
         view: matches!(kind, "v" | "m"),
         relation: match kind {
-            "v" => "Представления",
-            "m" => "Материализованные представления",
-            "f" => "Внешние таблицы",
-            "p" => "Секционированные таблицы",
-            _ => "Таблицы",
+            "v" => "Views",
+            "m" => "Materialized views",
+            "f" => "Foreign tables",
+            "p" => "Partitioned tables",
+            _ => "Tables",
         },
         ..Default::default()
     }

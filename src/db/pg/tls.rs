@@ -1,3 +1,4 @@
+use crate::i18n as tr;
 use anyhow::{Context, Result, ensure};
 use rustls::{
     ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
@@ -64,9 +65,9 @@ pub enum Identity {
 }
 
 fn certs(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
-    let bytes = fs::read(path).context("Не удалось прочитать файл сертификатов")?;
+    let bytes = fs::read(path).context(tr::read_cert())?;
     let certs = rustls_pemfile::certs(&mut &bytes[..]).collect::<std::io::Result<Vec<_>>>()?;
-    ensure!(!certs.is_empty(), "В файле нет сертификатов PEM");
+    ensure!(!certs.is_empty(), tr::no_pem());
     Ok(certs)
 }
 fn private_key(path: &Path, password: &str) -> Result<PrivateKeyDer<'static>> {
@@ -74,22 +75,21 @@ fn private_key(path: &Path, password: &str) -> Result<PrivateKeyDer<'static>> {
         EncryptedPrivateKeyInfoRef,
         der::{Decode, SecretDocument},
     };
-    let bytes = Zeroizing::new(fs::read(path).context("Не удалось прочитать закрытый ключ")?);
+    let bytes = Zeroizing::new(fs::read(path).context(tr::read_key())?);
     if bytes
         .windows(b"-----BEGIN ENCRYPTED PRIVATE KEY-----".len())
         .any(|s| s == b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
     {
-        let (_, doc) = SecretDocument::from_pem(std::str::from_utf8(&bytes)?)
-            .context("Повреждён PEM закрытого ключа")?;
-        let encrypted = EncryptedPrivateKeyInfoRef::from_der(doc.as_bytes())
-            .context("Неверный формат PKCS#8")?;
-        let key = encrypted.decrypt(password).map_err(|_| {
-            anyhow::anyhow!("Проверьте пароль и формат зашифрованного ключа PKCS#8")
-        })?;
+        let (_, doc) =
+            SecretDocument::from_pem(std::str::from_utf8(&bytes)?).context(tr::invalid_pem())?;
+        let encrypted =
+            EncryptedPrivateKeyInfoRef::from_der(doc.as_bytes()).context(tr::invalid_pkcs8())?;
+        let key = encrypted
+            .decrypt(password)
+            .map_err(|_| anyhow::anyhow!(tr::check_pkcs8()))?;
         Ok(PrivatePkcs8KeyDer::from(key.as_bytes().to_vec()).into())
     } else {
-        rustls_pemfile::private_key(&mut &bytes[..])?
-            .context("Нужен ключ PEM (PKCS#8, RSA или EC). Для шифрования используйте PKCS#8.")
+        rustls_pemfile::private_key(&mut &bytes[..])?.context(tr::pem_required())
     }
 }
 
@@ -104,28 +104,22 @@ impl Identity {
             } => {
                 ensure!(
                     !cert.as_os_str().is_empty() && !key.as_os_str().is_empty(),
-                    "Укажите клиентский сертификат и закрытый ключ"
+                    tr::provide_cert()
                 );
                 Ok(Some((
-                    certs(cert).context("Клиентский сертификат")?,
+                    certs(cert).context(tr::client_certificate())?,
                     private_key(key, password)?,
                 )))
             }
             Self::Pfx { file, password } => {
-                let bytes = Zeroizing::new(
-                    fs::read(file).context("Не удалось прочитать контейнер PFX / P12")?,
-                );
+                let bytes = Zeroizing::new(fs::read(file).context(tr::read_pfx())?);
                 let store = p12_keystore::KeyStore::from_pkcs12(
                     &bytes,
                     password,
                     p12_keystore::Pkcs12ImportPolicy::Strict,
                 )
-                .map_err(|_| {
-                    anyhow::anyhow!("Невозможно открыть PKCS#12. Проверьте файл и пароль.")
-                })?;
-                let (_, chain) = store
-                    .private_key_chain()
-                    .context("В PKCS#12 нет сертификата с закрытым ключом")?;
+                .map_err(|_| anyhow::anyhow!(tr::open_pkcs12()))?;
+                let (_, chain) = store.private_key_chain().context(tr::no_keypair())?;
                 let certs = chain
                     .certs()
                     .iter()
@@ -188,16 +182,13 @@ impl ServerCertVerifier for WithoutHostname {
 fn roots(path: Option<&Path>) -> Result<RootCertStore> {
     let mut roots = RootCertStore::empty();
     if let Some(path) = path {
-        for cert in certs(path).context("Корневой CA")? {
-            roots.add(cert).context("Недопустимый CA")?
+        for cert in certs(path).context(tr::root_ca())? {
+            roots.add(cert).context(tr::invalid_ca())?
         }
     } else {
         roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
     }
-    ensure!(
-        !roots.is_empty(),
-        "Не найдены доверенные сертификаты. Укажите файл CA."
-    );
+    ensure!(!roots.is_empty(), tr::no_trust());
     Ok(roots)
 }
 pub(super) fn build(
@@ -234,7 +225,7 @@ pub(super) fn build(
         None => builder.with_no_client_auth(),
         Some((chain, key)) => builder
             .with_client_auth_cert(chain, key)
-            .context("Клиентский сертификат и ключ несовместимы")?,
+            .context(tr::key_mismatch())?,
     };
     cfg.enable_sni = sni;
     Ok(Some(MakeRustlsConnect::new(cfg)))

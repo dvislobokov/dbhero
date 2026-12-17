@@ -1,5 +1,6 @@
 //! Automatic recovery is per data source. It never contains database results or connection settings.
 use super::*;
+use crate::i18n as tr;
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -253,7 +254,7 @@ struct Store {
 
 impl Store {
     fn open(path: PathBuf) -> Result<(Self, Option<Snapshot>)> {
-        let dir = path.parent().context("Нет папки истории")?;
+        let dir = path.parent().context(tr::history_dir())?;
         fs::create_dir_all(dir)?;
         let lock = File::options()
             .create(true)
@@ -261,12 +262,11 @@ impl Store {
             .read(true)
             .write(true)
             .open(path.with_extension("lock"))?;
-        lock.try_lock()
-            .context("Историю уже использует другое окно")?;
+        lock.try_lock().context(tr::history_in_use())?;
         let snapshot = match File::open(&path) {
             Ok(file) => {
                 let snapshot: Snapshot = serde_json::from_reader(std::io::BufReader::new(file))?;
-                ensure!(snapshot.version == 1, "Неизвестная версия истории");
+                ensure!(snapshot.version == 1, tr::history_version());
                 Some(snapshot)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -287,7 +287,7 @@ impl Store {
         let mut written = self
             .written
             .lock()
-            .map_err(|_| anyhow::anyhow!("Ошибка записи истории"))?;
+            .map_err(|_| anyhow::anyhow!(tr::history_write()))?;
         if revision <= *written {
             return Ok(());
         }
@@ -389,9 +389,9 @@ impl Workspace {
         let Some(mut doc) = tab.restore(self, w, cx) else {
             let _reply = w.prompt(
                 PromptLevel::Info,
-                "Таблица недоступна",
-                Some("Обновите каталог и попробуйте снова."),
-                &["Закрыть"],
+                tr::table_unavailable(),
+                Some(tr::refresh_retry()),
+                &[tr::close()],
                 cx,
             );
             return;

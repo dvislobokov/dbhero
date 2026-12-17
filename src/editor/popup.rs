@@ -241,7 +241,7 @@ impl Workspace {
                     .h_full()
                     .p_0()
                     .font_family("Consolas")
-                    .text_size(px(15.)),
+                    .text_size(gpui_component::Theme::global(cx).mono_font_size),
             );
         col()
             .flex_1()

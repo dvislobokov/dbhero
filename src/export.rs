@@ -1,4 +1,5 @@
 use crate::db::{Cell, Grid, Kind, RowSink, Source};
+use crate::i18n as tr;
 use anyhow::{Context, Result, ensure};
 use rust_xlsxwriter::{Format as Style, Workbook};
 use std::{
@@ -42,7 +43,7 @@ pub struct Progress {
 }
 impl Progress {
     fn check(&self) -> Result<()> {
-        ensure!(!self.cancelled.load(Relaxed), "Экспорт отменён");
+        ensure!(!self.cancelled.load(Relaxed), tr::export_cancelled());
         Ok(())
     }
 }
@@ -56,10 +57,9 @@ pub fn save(path: &Path, format: Format, rows: Rows, progress: &Progress) -> Res
     ensure!(
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension())),
-        "Укажите расширение .{}",
-        format.extension()
+        tr::extension(format.extension())
     );
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().context("Укажите папку")?)?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().context(tr::choose_folder())?)?;
     let mut output = Output::new(temp.as_file_mut(), format, progress)?;
     progress.check()?;
     match rows {
@@ -124,7 +124,7 @@ impl<'a> Output<'a> {
             Format::Xlsx => {
                 let mut book = Box::new(Workbook::new());
                 book.add_worksheet_with_constant_memory()?
-                    .set_name("Данные")?
+                    .set_name(tr::data())?
                     .set_freeze_panes(1, 0)?;
                 Writer::Excel(book, file)
             }
@@ -140,7 +140,7 @@ impl<'a> Output<'a> {
         self.progress.check()?;
         ensure!(
             cells.len() == self.columns.len(),
-            "Изменилось количество столбцов"
+            tr::column_count_changed()
         );
         let index = self.progress.written.load(Relaxed);
         match &mut self.writer {
@@ -177,10 +177,7 @@ impl<'a> Output<'a> {
                 out.write_record(None::<&[u8]>)?;
             }
             Writer::Excel(book, _) => {
-                ensure!(
-                    index < 1_048_575,
-                    "Лист Excel заполнен. Для большего объёма выберите CSV или JSON."
-                );
+                ensure!(index < 1_048_575, tr::sheet_full());
                 let sheet = book.worksheet_from_index(0)?;
                 let row = (index + 1) as u32;
                 for (j, cell) in cells.iter().enumerate() {
@@ -238,7 +235,7 @@ impl RowSink for Output<'_> {
                 out.write_record(None::<&[u8]>)?;
             }
             Writer::Excel(book, _) => {
-                ensure!(names.len() <= 16_384, "Слишком много столбцов для Excel");
+                ensure!(names.len() <= 16_384, tr::too_many_columns());
                 let sheet = book.worksheet_from_index(0)?;
                 let style = Style::new()
                     .set_bold()

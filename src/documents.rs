@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use gpui_component::{
     IconName,
     button::{Button, ButtonVariants},
@@ -257,7 +258,7 @@ impl Workspace {
     }
     pub fn new_console(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let name = loop {
-            let name = format!("Консоль {}", self.next_console);
+            let name = tr::console_name(self.next_console);
             self.next_console += 1;
             if !self.docs.iter().any(|d| d.name == name) {
                 break name;
@@ -397,24 +398,20 @@ impl Workspace {
             let busy = doc.busy && !approval.busy;
             let message = match (dirty, busy) {
                 (false, false) => continue,
-                (true, false) => "Есть несохранённый SQL.",
-                (false, true) => {
-                    "Запрос ещё выполняется. При закрытии его результат будет потерян."
-                }
-                (true, true) => {
-                    "Есть несохранённый SQL. При закрытии результат выполняющегося запроса будет потерян."
-                }
+                (true, false) => tr::unsaved_sql(),
+                (false, true) => tr::busy_close(),
+                (true, true) => tr::busy_unsaved(),
             };
             let answers: &[&str] = if dirty && !self.history.failed {
-                &["Сохранить в файл", "Оставить в истории", "Отмена"]
+                &[tr::save_file(), tr::keep_history(), tr::cancel()]
             } else if dirty {
-                &["Сохранить", "Не сохранять", "Отмена"]
+                &[tr::save(), tr::discard(), tr::cancel()]
             } else {
-                &["Закрыть", "Отмена"]
+                &[tr::close(), tr::cancel()]
             };
             let reply = w.prompt(
                 PromptLevel::Warning,
-                &format!("Закрыть «{}»?", doc.name),
+                &tr::close_question(&doc.name),
                 Some(message),
                 answers,
                 cx,
@@ -519,7 +516,7 @@ impl Workspace {
                 };
                 let sql = c.editor.read(cx).value().to_string();
                 let dialect = c.dialect;
-                let name = format!("{} · копия", self.docs[i].name);
+                let name = tr::copy_title(&self.docs[i].name);
                 let mut doc = Document::console(self.allocate_id(), name, sql, w, cx);
                 if let Some(c) = doc.sql_mut() {
                     c.set_dialect(dialect, cx);
@@ -533,7 +530,7 @@ impl Workspace {
                     return;
                 }
                 self.activate(i, w, cx);
-                let field = input("Название консоли", &self.docs[i].name, w, cx);
+                let field = input(tr::console_title(), &self.docs[i].name, w, cx);
                 field.update(cx, |v, cx| v.focus(w, cx));
                 self.rename = Some((id, field));
                 cx.notify()
@@ -628,67 +625,55 @@ impl Workspace {
                 })
             };
             menu = menu
-                .item(item("Новая SQL-консоль", Command::New))
-                .item(item("Открыть SQL…", Command::Open));
+                .item(item(tr::new_console(), Command::New))
+                .item(item(tr::open_sql_dialog(), Command::Open));
             if sql {
                 menu = menu
-                    .item(item("Сохранить SQL", Command::Save))
-                    .item(item("Сохранить SQL как…", Command::SaveAs))
+                    .item(item(tr::save_sql(), Command::Save))
+                    .item(item(tr::save_sql_as(), Command::SaveAs))
                     .separator()
-                    .item(item("Переименовать", Command::Rename))
-                    .item(item("Дублировать", Command::Duplicate));
+                    .item(item(tr::rename(), Command::Rename))
+                    .item(item(tr::duplicate(), Command::Duplicate));
             } else {
-                menu = menu.item(item("Обновить данные", Command::Refresh));
+                menu = menu.item(item(tr::refresh_data(), Command::Refresh));
             }
             menu = menu
                 .separator()
                 .item(item(
-                    if pinned {
-                        "Открепить"
-                    } else {
-                        "Закрепить"
-                    },
+                    if pinned { tr::unpin() } else { tr::pin() },
                     Command::Pin,
                 ))
-                .item(item("Сдвинуть влево", Command::Left))
-                .item(item("Сдвинуть вправо", Command::Right))
-                .item(item("Закрыть вкладку", Command::Close))
-                .item(
-                    item("Закрыть остальные вкладки", Command::CloseOthers).disabled(!has_others),
-                );
+                .item(item(tr::move_left(), Command::Left))
+                .item(item(tr::move_right(), Command::Right))
+                .item(item(tr::close_tab(), Command::Close))
+                .item(item(tr::close_others(), Command::CloseOthers).disabled(!has_others));
             if !closed.is_empty() {
                 let view = view.clone();
-                menu = menu.submenu(
-                    "Недавно закрытые",
-                    w,
-                    cx,
-                    move |mut list, _, _| {
-                        for (i, label) in closed.iter().enumerate() {
-                            let view = view.clone();
-                            let title = if i == 0 {
-                                format!(
-                                    "{label}    {}",
-                                    if cfg!(target_os = "macos") {
-                                        "⌘⇧T"
-                                    } else {
-                                        "Ctrl+Shift+T"
-                                    }
-                                )
-                            } else {
-                                label.clone()
-                            };
-                            list =
-                                list.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
-                                    let _ = view.update(cx, |s, cx| s.reopen_tab(i, w, cx));
-                                }));
-                        }
-                        list.scrollable(true)
-                    },
-                );
+                menu = menu.submenu(tr::recently_closed(), w, cx, move |mut list, _, _| {
+                    for (i, label) in closed.iter().enumerate() {
+                        let view = view.clone();
+                        let title = if i == 0 {
+                            format!(
+                                "{label}    {}",
+                                if cfg!(target_os = "macos") {
+                                    "⌘⇧T"
+                                } else {
+                                    "Ctrl+Shift+T"
+                                }
+                            )
+                        } else {
+                            label.clone()
+                        };
+                        list = list.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
+                            let _ = view.update(cx, |s, cx| s.reopen_tab(i, w, cx));
+                        }));
+                    }
+                    list.scrollable(true)
+                });
             }
             menu.separator()
-                .item(item("Сохранить набор вкладок…", Command::Snapshot))
-                .item(item("Открыть набор вкладок…", Command::Restore))
+                .item(item(tr::save_tabs_dialog(), Command::Snapshot))
+                .item(item(tr::open_tabs_dialog(), Command::Restore))
         }
     }
 
@@ -789,9 +774,9 @@ impl Workspace {
                     "density",
                     "density",
                     if self.compact {
-                        "Компактно"
+                        tr::compact()
                     } else {
-                        "Обычно"
+                        tr::normal()
                     },
                 )
                 .text_color(p.muted)

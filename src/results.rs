@@ -1,5 +1,6 @@
 use super::*;
 use crate::export::{Format, Progress, Rows};
+use crate::i18n as tr;
 use db::Grid;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use std::sync::{Arc, atomic::Ordering::Relaxed};
@@ -87,7 +88,8 @@ pub(super) struct Output {
     all: bool,
     format: Format,
     error: Option<String>,
-    time: String,
+    elapsed_ms: Option<u128>,
+    copied: bool,
     sort: Option<(usize, bool)>,
     selected: Option<(usize, usize)>,
     inspect: bool,
@@ -96,7 +98,7 @@ impl Output {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
             plan: Default::default(),
-            filter: input("Фильтр", "", w, cx),
+            filter: input(tr::filter(), "", w, cx),
             grid: Arc::default(),
             scroll: ScrollHandle::new(),
             rows_scroll: UniformListScrollHandle::new(),
@@ -107,7 +109,8 @@ impl Output {
             all: false,
             format: Format::default(),
             error: None,
-            time: String::new(),
+            elapsed_ms: None,
+            copied: false,
             sort: None,
             selected: None,
             inspect: false,
@@ -123,13 +126,15 @@ impl Output {
         self.show_export = false;
         self.all = false;
         self.error = None;
-        self.time.clear();
+        self.elapsed_ms = None;
+        self.copied = false;
         self.sort = None;
         self.selected = None;
         self.inspect = false
     }
     pub fn complete(&mut self, result: anyhow::Result<Grid>, start: Instant) {
-        self.time = format!("{} мс", start.elapsed().as_millis());
+        self.elapsed_ms = Some(start.elapsed().as_millis());
+        self.copied = false;
         match result {
             Ok(grid) => {
                 let mut widths = vec![46.];
@@ -212,13 +217,10 @@ impl Workspace {
                     let value = grid.clone();
                     let row = grid.clone();
                     menu = menu
-                        .item(copy_item(
-                            "Копировать значение",
-                            move || value.rows[i][j].text.clone(),
-                        ))
-                        .item(copy_item("Копировать строку", move || {
-                            row_tsv(&row.rows[i])
-                        }));
+                        .item(copy_item(tr::copy_value(), move || {
+                            value.rows[i][j].text.clone()
+                        }))
+                        .item(copy_item(tr::copy_row(), move || row_tsv(&row.rows[i])));
                     j
                 }
             };
@@ -238,11 +240,11 @@ impl Workspace {
                         });
                     })
             };
-            menu.item(copy_item("Копировать имя столбца", move || name.clone()))
+            menu.item(copy_item(tr::copy_column(), move || name.clone()))
                 .separator()
-                .item(order("По возрастанию", Some((j, false))))
-                .item(order("По убыванию", Some((j, true))))
-                .item(order("Сбросить сортировку", None).disabled(sort.is_none()))
+                .item(order(tr::ascending(), Some((j, false))))
+                .item(order(tr::descending(), Some((j, true))))
+                .item(order(tr::reset_sort(), None).disabled(sort.is_none()))
         }
     }
 
@@ -253,8 +255,8 @@ impl Workspace {
         let mut bar = p.strip().gap_1().px_2();
         if out.plan.available() {
             for (show_plan, id, icon, title) in [
-                (false, "show-result", "grid", "Результат"),
-                (true, "show-plan", "schema", "План"),
+                (false, "show-result", "grid", tr::result()),
+                (true, "show-plan", "schema", tr::plan()),
             ] {
                 bar = bar.child(
                     p.button(id, icon, title)
@@ -271,24 +273,26 @@ impl Workspace {
                 return self.plan_panel(bar, cx);
             }
         } else {
-            bar = bar.child(glyph("grid")).child(bold(if data {
-                "Данные"
-            } else {
-                "Результат"
-            }));
+            bar =
+                bar.child(glyph("grid"))
+                    .child(bold(if data { tr::data() } else { tr::result() }));
         }
         let grid = &out.grid;
         let ids = out.indices(cx);
         let mut tools = bar
             .child(div().text_color(p.muted).child(if grid.truncated {
-                format!("{} · первые 200", ids.len())
+                tr::preview(ids.len())
             } else {
                 ids.len().to_string()
             }))
             .child(
                 div()
                     .text_color(if out.error.is_some() { p.bad } else { p.good })
-                    .child(out.time.clone()),
+                    .child(if out.copied {
+                        tr::copied().to_owned()
+                    } else {
+                        out.elapsed_ms.map(tr::elapsed).unwrap_or_default()
+                    }),
             )
             .child(div().flex_1())
             .child(
@@ -300,7 +304,7 @@ impl Workspace {
                 ),
             );
         tools = tools
-            .child(p.button("copy", "copy", "Копировать").on_click(cx.listener(
+            .child(p.button("copy", "copy", tr::copy()).on_click(cx.listener(
                 move |s, _, _, cx| {
                     let out = &mut s.doc_mut().output;
                     let mut tsv = out.grid.columns.join("\t");
@@ -309,12 +313,12 @@ impl Workspace {
                         tsv.push_str(&row_tsv(&out.grid.rows[i]))
                     }
                     cx.write_to_clipboard(ClipboardItem::new_string(tsv));
-                    out.time = "Скопировано".into();
+                    out.copied = true;
                     cx.notify()
                 },
             )))
             .child(
-                p.button("record", "panel", "Запись")
+                p.button("record", "panel", tr::record())
                     .when(out.inspect, |d| d.bg(p.selected))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let out = &mut s.doc_mut().output;
@@ -324,7 +328,7 @@ impl Workspace {
             );
         if !grid.columns.is_empty() {
             tools = tools.child(
-                p.button("export", "export", "Экспорт")
+                p.button("export", "export", tr::export())
                     .when(out.show_export, |d| d.bg(p.selected).text_color(p.blue))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let out = &mut s.doc_mut().output;
@@ -342,9 +346,9 @@ impl Workspace {
         }
         if grid.columns.is_empty() {
             return page.child(div().p_4().text_color(p.muted).child(if self.doc().busy {
-                "Выполняется запрос…"
+                tr::query_running()
             } else {
-                "Выполните запрос с помощью Ctrl+Enter"
+                tr::run_hint()
             }));
         }
         let widths = out.widths.clone();
@@ -497,7 +501,7 @@ impl Workspace {
                 .border_color(p.line)
                 .p_3()
                 .gap_2()
-                .child(bold("Запись"));
+                .child(bold(tr::record()));
             for (j, name) in grid.columns.iter().enumerate() {
                 inspector = inspector
                     .child(div().text_color(p.muted).child(name.clone()))
@@ -521,13 +525,13 @@ impl Workspace {
         let p = self.palette();
         let mut bar = p.strip().px_2().gap_1();
         for (all, label) in [
-            (false, format!("Видимые · {count}")),
+            (false, tr::visible(count)),
             (
                 true,
                 if data {
-                    "Вся таблица"
+                    tr::whole_table()
                 } else {
-                    "Весь запрос"
+                    tr::whole_query()
                 }
                 .into(),
             ),
@@ -559,7 +563,7 @@ impl Workspace {
             );
         }
         bar = bar.child(
-            p.button("save-export", "export", "Сохранить…")
+            p.button("save-export", "export", tr::save_dialog())
                 .text_color(if self.export.task.is_some() {
                     p.muted
                 } else {
@@ -568,11 +572,11 @@ impl Workspace {
                 .on_click(cx.listener(move |s, _, _, cx| s.start_export(data, cx))),
         );
         let hint = if out.all {
-            "Последний запрос выполнится заново без фильтра и сортировки сетки. LIMIT в SQL сохранится."
+            tr::export_all()
         } else if out.grid.truncated {
-            "Только строки из первых 200 с учётом фильтра и сортировки."
+            tr::export_preview()
         } else {
-            "Строки из результата с учётом фильтра и сортировки."
+            tr::export_visible()
         };
         col().flex_none().child(bar).child(
             div()
@@ -590,14 +594,14 @@ impl Workspace {
         if let Some(task) = &self.export.task {
             let count = task.written.load(Relaxed);
             let task = task.clone();
-            bar.child(format!("Экспорт · {count} строк")).child(
+            bar.child(tr::export_progress(count)).child(
                 p.button(
                     "cancel-export",
                     "close",
                     if task.cancelled.load(Relaxed) {
-                        "Отмена…"
+                        tr::cancelling()
                     } else {
-                        "Отменить"
+                        tr::cancel_export()
                     },
                 )
                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -687,15 +691,12 @@ impl Workspace {
                 s.export.task = None;
                 s.export.failed = false;
                 s.export.message = match result {
-                    Ok(Some(count)) => format!(
-                        "{} · сохранено строк: {count}",
-                        format.extension().to_uppercase()
-                    ),
+                    Ok(Some(count)) => tr::export_saved(format.extension().to_uppercase(), count),
                     Ok(None) => String::new(),
-                    Err(_) if progress.cancelled.load(Relaxed) => "Экспорт отменён".into(),
+                    Err(_) if progress.cancelled.load(Relaxed) => tr::export_cancelled().into(),
                     Err(err) => {
                         s.export.failed = true;
-                        format!("Ошибка экспорта · {err:#}")
+                        tr::export_error(err)
                     }
                 };
                 cx.notify()

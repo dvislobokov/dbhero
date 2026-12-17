@@ -1,5 +1,6 @@
 //! PostgreSQL plans are independent of the last result grid and its export SQL.
 use super::*;
+use crate::i18n as tr;
 use anyhow::{Context as _, Result, ensure};
 use gpui_component::{
     IconName,
@@ -79,7 +80,7 @@ impl Node {
     fn flatten(mut value: Value, depth: usize, nodes: &mut Vec<Node>) -> Result<()> {
         let name = value["Node Type"]
             .as_str()
-            .context("У узла нет типа")?
+            .context(tr::node_type())?
             .to_owned();
         let children = value.as_object_mut().and_then(|v| v.remove("Plans"));
         let index = nodes.len();
@@ -113,12 +114,10 @@ impl Node {
 impl Plan {
     fn parse(mut value: Value, sql: String) -> Result<Self> {
         let json = serde_json::to_string_pretty(&value)?;
-        let root = value.get_mut(0).context("PostgreSQL не вернул план")?;
+        let root = value.get_mut(0).context(tr::no_plan())?;
         let mut nodes = Vec::new();
         Node::flatten(
-            root.get_mut("Plan")
-                .context("В ответе нет дерева плана")?
-                .take(),
+            root.get_mut("Plan").context(tr::no_plan_tree())?.take(),
             0,
             &mut nodes,
         )?;
@@ -157,7 +156,7 @@ fn load(source: &Source, sql: String, analyze: bool) -> Result<Plan> {
             "explain"
         },
         || {
-            ensure!(!sql.is_empty(), "Введите SELECT для построения плана");
+            ensure!(!sql.is_empty(), tr::enter_select());
             let value = db::pg::explain(source, &sql, analyze)?;
             Plan::parse(value, sql)
         },
@@ -172,13 +171,10 @@ impl Workspace {
         Button::new("explain")
             .ghost()
             .small()
-            .label("План")
+            .label(tr::plan())
             .icon(IconName::ChevronDown)
             .dropdown_menu_with_anchor(Corner::TopLeft, move |mut menu, _, _| {
-                for (title, analyze) in [
-                    ("EXPLAIN · оценка", false),
-                    ("EXPLAIN ANALYZE · выполнить", true),
-                ] {
+                for (title, analyze) in [(tr::estimate(), false), (tr::analyze(), true)] {
                     let view = view.clone();
                     menu = menu.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
                         let _ = view.update(cx, |s, cx| {
@@ -212,9 +208,13 @@ impl Workspace {
         if !analyze {
             return self.start_plan(sql, false, cx);
         }
-        let answer = w.prompt(PromptLevel::Warning, "Выполнить EXPLAIN ANALYZE?",
-            Some("PostgreSQL выполнит весь запрос в режиме чтения без ограничения предпросмотра. Это может создать нагрузку на сервер."),
-            &["Выполнить", "Отмена"], cx);
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            tr::analyze_question(),
+            Some(tr::analyze_notice()),
+            &[tr::run(), tr::cancel()],
+            cx,
+        );
         cx.spawn_in(w, async move |this, cx| {
             if matches!(answer.await, Ok(0)) {
                 let _ = cx.update(|w, cx| {
@@ -274,7 +274,7 @@ impl Workspace {
             state => {
                 let message = match state {
                     PlanState::Failed(error) => div().text_color(p.bad).child(error.clone()),
-                    _ => div().text_color(p.muted).child("Построение плана…"),
+                    _ => div().text_color(p.muted).child(tr::building_plan()),
                 };
                 return col().size_full().child(bar).child(message.p_4());
             }
@@ -284,18 +284,18 @@ impl Workspace {
             row()
                 .gap_1()
                 .child(div().text_color(p.muted).child(name.to_owned()))
-                .child(bold(format!("{ms:.3} мс")))
+                .child(bold(tr::plan_ms(ms)))
         };
         bar =
             bar.child(div().flex_1())
                 .when_some(plan.planning, |bar, ms| {
-                    bar.child(summary("Планирование", ms))
+                    bar.child(summary(tr::planning(), ms))
                 })
                 .when_some(plan.execution, |bar, ms| {
-                    bar.child(summary("Выполнение", ms))
+                    bar.child(summary(tr::execution(), ms))
                 })
                 .when(!analyzed, |bar| {
-                    bar.child(div().text_color(p.muted).child("Оценка без выполнения"))
+                    bar.child(div().text_color(p.muted).child(tr::estimate_only()))
                 })
                 .child(p.button("copy-plan", "copy", "JSON").on_click(cx.listener(
                     |s, _, _, cx| {
@@ -312,19 +312,12 @@ impl Workspace {
             .text_color(p.muted)
             .border_b_1()
             .border_color(p.line)
-            .child(div().flex_1().child("Операция"))
-            .child(num("Оценка строк", 106.))
+            .child(div().flex_1().child(tr::operation()))
+            .child(num(tr::estimated_rows(), 106.))
             .when(analyzed, |r| {
-                r.child(num("Факт", 79.)).child(num("Циклы", 65.))
+                r.child(num(tr::actual(), 79.)).child(num(tr::loops(), 65.))
             })
-            .child(num(
-                if analyzed {
-                    "Время, мс"
-                } else {
-                    "Стоимость"
-                },
-                165.,
-            ));
+            .child(num(if analyzed { tr::time_ms() } else { tr::cost() }, 165.));
         let visible = plan.visible(&panel.collapsed);
         let list = uniform_list(
             ("plan-nodes", self.doc().id),
@@ -507,9 +500,9 @@ impl Workspace {
                 .text_size(px(12.))
                 .child(div().flex_1().truncate().child(plan.sql.replace('\n', " ")))
                 .child(if analyzed {
-                    "Строки за цикл · время за все циклы с дочерними узлами"
+                    tr::plan_hint()
                 } else {
-                    "Нажмите на узел для просмотра деталей"
+                    tr::node_hint()
                 }),
         )
     }

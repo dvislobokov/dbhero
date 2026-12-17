@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,9 +39,9 @@ fn read_sql(path: &Path) -> Result<String> {
     ensure!(
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("sql")),
-        "Выберите файл .sql"
+        tr::select_sql()
     );
-    let sql = fs::read_to_string(path).context("Не удалось прочитать SQL в UTF-8")?;
+    let sql = fs::read_to_string(path).context(tr::read_sql())?;
     Ok(sql
         .strip_prefix('\u{feff}')
         .map(str::to_owned)
@@ -60,15 +61,12 @@ fn write_file(
     ensure!(
         path.extension()
             .is_some_and(|x| x.eq_ignore_ascii_case(ext)),
-        "Требуется расширение .{ext}"
+        tr::require_extension(ext)
     );
     if let Some(text) = original {
-        ensure!(
-            read_sql(&path)? == text,
-            "Файл изменён вне DB Hero. Используйте «Сохранить SQL как…»."
-        );
+        ensure!(read_sql(&path)? == text, tr::file_changed());
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Укажите папку")?)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context(tr::choose_folder())?)?;
     tmp.write_all(bytes)?;
     tmp.as_file_mut().sync_all()?;
     if added {
@@ -82,9 +80,9 @@ fn write_file(
 fn report(error: anyhow::Error, w: &mut Window, cx: &mut App) {
     let _reply = w.prompt(
         PromptLevel::Warning,
-        "Не удалось обработать файл",
+        tr::file_error(),
         Some(&format!("{error:#}")),
-        &["Закрыть"],
+        &[tr::close()],
         cx,
     );
 }
@@ -178,9 +176,9 @@ impl Workspace {
             multiple: !layout,
             prompt: Some(
                 if layout {
-                    "Открыть набор вкладок"
+                    tr::open_tabs()
                 } else {
-                    "Открыть SQL"
+                    tr::open_sql()
                 }
                 .into(),
             ),
@@ -222,9 +220,13 @@ impl Workspace {
     }
 
     pub fn save_layout(&self, w: &mut Window, cx: &mut Context<Self>) {
-        let answer=w.prompt(PromptLevel::Info,"Сохранить вкладки этого подключения?",
-            Some("В файл .dbhero попадут названия объектов и открытый текст SQL, включая возможные секреты в запросах. Результаты и параметры входа не сохраняются."),
-            &["Выбрать файл","Отмена"],cx);
+        let answer = w.prompt(
+            PromptLevel::Info,
+            tr::save_tabs_question(),
+            Some(tr::save_tabs_warning()),
+            &[tr::choose_file(), tr::cancel()],
+            cx,
+        );
         let layout = Layout {
             database: self.source.label(),
             postgres: self.source.pg(),
@@ -279,11 +281,7 @@ impl Workspace {
 
     fn restore(&mut self, layout: Layout, w: &mut Window, cx: &mut Context<Self>) {
         if layout.database != self.source.label() || layout.postgres != self.source.pg() {
-            report(
-                anyhow::anyhow!("Набор сохранён для другой базы данных"),
-                w,
-                cx,
-            );
+            report(anyhow::anyhow!(tr::wrong_database()), w, cx);
             return;
         }
         let mut selected = None;
@@ -334,9 +332,9 @@ impl Workspace {
         if missing > 0 {
             let _reply = w.prompt(
                 PromptLevel::Info,
-                "Набор открыт частично",
-                Some(&format!("Не найдено объектов: {missing}")),
-                &["Закрыть"],
+                tr::partial_restore(),
+                Some(&tr::missing_objects(missing)),
+                &[tr::close()],
                 cx,
             );
         }

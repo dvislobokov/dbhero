@@ -1,4 +1,5 @@
 use crate::db::pg::Mode;
+use crate::i18n as tr;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -83,16 +84,16 @@ struct Config {
 
 pub fn path() -> Result<PathBuf> {
     Ok(std::env::home_dir()
-        .context("Не найден домашний каталог")?
+        .context(tr::no_home())?
         .join(".config")
         .join("dbhero")
         .join("databases.json"))
 }
 fn load(path: &Path) -> Result<Config> {
     match fs::read(path) {
-        Ok(data) => serde_json::from_slice(&data).context("Проверьте формат databases.json"),
+        Ok(data) => serde_json::from_slice(&data).context(tr::check_profiles()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(e) => Err(e).context("Ошибка чтения databases.json"),
+        Err(e) => Err(e).context(tr::read_profiles()),
     }
 }
 pub fn list() -> Result<Vec<Profile>> {
@@ -100,7 +101,7 @@ pub fn list() -> Result<Vec<Profile>> {
 }
 
 fn update(path: &Path, change: impl FnOnce(&mut Vec<Profile>) -> Result<()>) -> Result<()> {
-    let dir = path.parent().context("Ошибка пути конфигурации")?;
+    let dir = path.parent().context(tr::config_path())?;
     fs::create_dir_all(dir)?;
     let guard = fs::OpenOptions::new()
         .create(true)
@@ -114,14 +115,13 @@ fn update(path: &Path, change: impl FnOnce(&mut Vec<Profile>) -> Result<()>) -> 
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer_pretty(file.as_file_mut(), &config)?;
     file.as_file_mut().sync_all()?;
-    file.persist(path)
-        .context("Не удалось обновить databases.json")?;
+    file.persist(path).context(tr::write_profiles())?;
     Ok(())
 }
 
 fn entry(id: Uuid) -> Result<keyring::Entry> {
     keyring::Entry::new("DB Hero", &id.to_string())
-        .map_err(|_| anyhow::anyhow!("Системное хранилище недоступно"))
+        .map_err(|_| anyhow::anyhow!(tr::vault_unavailable()))
 }
 impl Profile {
     pub fn new(name: String, settings: Settings) -> Self {
@@ -141,17 +141,17 @@ impl Profile {
         if !self.postgres() {
             return Ok(Secrets::default());
         }
-        let data = Zeroizing::new(entry(self.id)?.get_secret().map_err(|_| {
-            anyhow::anyhow!(
-                "Не удалось получить данные входа. Разблокируйте хранилище или введите их заново."
-            )
-        })?);
-        let cred: Credential = serde_json::from_slice(&data)
-            .map_err(|_| anyhow::anyhow!("Невозможно прочитать данные входа"))?;
+        let data = Zeroizing::new(
+            entry(self.id)?
+                .get_secret()
+                .map_err(|_| anyhow::anyhow!(tr::unlock_vault()))?,
+        );
+        let cred: Credential =
+            serde_json::from_slice(&data).map_err(|_| anyhow::anyhow!(tr::read_credentials()))?;
         // Never send stored credentials to an endpoint changed outside DB Hero.
         ensure!(
             cred.fingerprint == self.fingerprint()?,
-            "Настройки изменились вне DB Hero. Введите данные входа заново."
+            tr::settings_changed()
         );
         Ok(cred.secrets)
     }
@@ -166,13 +166,13 @@ impl Profile {
         let result = update(path, |items| {
             ensure!(
                 !items.iter().any(|item| item.id == self.id),
-                "Идентификатор профиля уже занят"
+                tr::profile_exists()
             );
             if let Some(id) = previous {
                 let item = items
                     .iter_mut()
                     .find(|p| p.id == id)
-                    .context("Профиль уже изменён. Откройте настройки заново.")?;
+                    .context(tr::profile_changed())?;
                 old = Some(std::mem::replace(item, self.clone()));
             } else {
                 items.push(self.clone());
@@ -182,9 +182,9 @@ impl Profile {
                     fingerprint: self.fingerprint()?,
                     secrets,
                 })?);
-                entry(self.id)?.set_secret(&data).map_err(|_|anyhow::anyhow!(
-                    "Не удалось сохранить данные входа. Разблокируйте системное хранилище или выберите «Только сеанс»."
-                ))?;
+                entry(self.id)?
+                    .set_secret(&data)
+                    .map_err(|_| anyhow::anyhow!(tr::save_credentials()))?;
                 staged = true;
             }
             Ok(())
@@ -204,7 +204,7 @@ impl Profile {
         if self.postgres() {
             match entry(self.id)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => (),
-                Err(_) => anyhow::bail!("Не удалось удалить данные входа из системного хранилища"),
+                Err(_) => anyhow::bail!(tr::delete_credentials()),
             }
         }
         Ok(())
@@ -214,7 +214,7 @@ impl Profile {
             let index = items
                 .iter()
                 .position(|p| p.id == self.id)
-                .context("Профиль уже удалён")?;
+                .context(tr::profile_removed())?;
             items.remove(index).remove_secret()
         })
     }

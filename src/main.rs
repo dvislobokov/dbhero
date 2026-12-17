@@ -1,3 +1,4 @@
+use crate::i18n as tr;
 mod browser;
 #[cfg(test)]
 mod caret_tests;
@@ -10,6 +11,7 @@ mod explain;
 mod export;
 mod files;
 mod history;
+mod i18n;
 mod logging;
 mod profiles;
 mod results;
@@ -91,7 +93,7 @@ impl Workspace {
                 .map(Table::sql)
                 .unwrap_or_else(|| "SELECT 1;".to_owned())
         };
-        let mut first = Document::console(0, "Консоль 1".into(), sql, window, cx);
+        let mut first = Document::console(0, tr::console_name(1), sql, window, cx);
         if demo {
             let start = Instant::now();
             first.output.sql = db::SAMPLE.into();
@@ -139,7 +141,7 @@ impl Workspace {
                     .px_1()
                     .child(self.dialect_menu(dialect, cx))
                     .when(!live, |bar| {
-                        bar.child(div().text_xs().text_color(p.muted).child("Без выполнения"))
+                        bar.child(div().text_xs().text_color(p.muted).child(tr::editor_only()))
                     })
                     .when(live, |bar| {
                         bar.child(
@@ -147,9 +149,9 @@ impl Workspace {
                                 "run",
                                 "run",
                                 if self.doc().busy {
-                                    "Выполняется…"
+                                    tr::running()
                                 } else {
-                                    "Выполнить"
+                                    tr::run()
                                 },
                             )
                             .text_color(p.blue)
@@ -164,7 +166,7 @@ impl Workspace {
                         p.button("complete", "code", "")
                             .px_1()
                             .tooltip(|w, cx| {
-                                gpui_component::tooltip::Tooltip::new("Подсказки · Ctrl+Space")
+                                gpui_component::tooltip::Tooltip::new(tr::completion_hint())
                                     .build(w, cx)
                             })
                             .on_click(cx.listener(|s, _, w, cx| {
@@ -175,20 +177,21 @@ impl Workspace {
                                 }
                             })),
                     )
-                    .child(p.button("history", "time", "История").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            if let Some(c) = s.doc_mut().sql_mut() {
-                                c.show_history = !c.show_history;
-                            }
-                            cx.notify()
-                        },
-                    )))
+                    .child(
+                        p.button("history", "time", tr::history())
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if let Some(c) = s.doc_mut().sql_mut() {
+                                    c.show_history = !c.show_history;
+                                }
+                                cx.notify()
+                            })),
+                    )
                     .child(div().flex_1())
                     .child(
-                        p.button("open-sql", "folder", "Открыть")
+                        p.button("open-sql", "folder", tr::open())
                             .on_click(cx.listener(|s, _, w, cx| s.open_files(false, w, cx))),
                     )
-                    .child(p.button("save-sql", "save", "Сохранить").on_click(
+                    .child(p.button("save-sql", "save", tr::save()).on_click(
                         cx.listener(|s, _, w, cx| s.save_sql(s.doc().id, false, None, w, cx)),
                     )),
             )
@@ -201,9 +204,7 @@ impl Workspace {
                         .id("hist")
                         .overflow_y_scroll()
                         .p_2()
-                        .when(console.history.is_empty(), |d| {
-                            d.child("Здесь появятся выполненные запросы")
-                        })
+                        .when(console.history.is_empty(), |d| d.child(tr::empty_history()))
                         .children(console.history.iter().enumerate().rev().map(|(i, sql)| {
                             p.button(("hist", i), "time", sql.replace('\n', " "))
                                 .truncate()
@@ -273,11 +274,11 @@ impl Render for Workspace {
                     .text_xs()
                     .child(div().rounded_full().bg(p.good).size(px(7.)))
                     .child(if self.doc().busy {
-                        "Выполнение…"
+                        tr::executing()
                     } else if matches!(self.source, Source::Demo) {
-                        "Демобаза"
+                        tr::demo()
                     } else {
-                        "Только чтение"
+                        tr::read_only()
                     })
                     .child(
                         div()
@@ -286,20 +287,16 @@ impl Render for Workspace {
                     )
                     .child(self.export_status(cx))
                     .when(self.history.failed, |bar| {
-                        bar.child(
-                            div()
-                                .text_color(p.bad)
-                                .child("Автосохранение вкладок недоступно"),
-                        )
+                        bar.child(div().text_color(p.bad).child(tr::autosave_off()))
                     })
                     .child(
-                        p.button("manager", "db", "Подключения")
+                        p.button("manager", "db", tr::connections())
                             .on_click(cx.listener(Self::open_connections)),
                     ),
             )
     }
 }
-fn set_theme(light: bool, cx: &mut App) {
+fn set_theme(light: bool, font_size: u8, cx: &mut App) {
     Theme::change(
         if light {
             ThemeMode::Light
@@ -315,7 +312,7 @@ fn set_theme(light: bool, cx: &mut App) {
     t.colors.foreground = p.text.into();
     t.colors.border = p.line.into();
     t.mono_font_family = "Consolas".into();
-    t.mono_font_size = px(15.);
+    t.mono_font_size = px(font_size.into());
 }
 fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
     let opts = WindowOptions {
@@ -369,7 +366,6 @@ fn main() {
                 "",
             ),
         );
-        set_theme(false, cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 tracing::info!("Закрытие DB Hero");

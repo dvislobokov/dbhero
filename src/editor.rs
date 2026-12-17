@@ -1,5 +1,6 @@
 //! Context-sensitive completions shared by the consoles of one connection.
 use super::{Content, Source, Table, Workspace, catalog, db};
+use crate::i18n as tr;
 use db::symbols::{Columns, Kind, Relation, Symbols};
 use gpui_component::input::{Rope, RopeExt};
 use lsp_types::{
@@ -294,7 +295,7 @@ impl Index {
             )
         {
             for name in &self.schemas {
-                out.name(name, K::MODULE, "схема");
+                out.name(name, K::MODULE, tr::schema());
             }
         }
         if mode == Mode::Table || schema && mode == Mode::Expr {
@@ -312,7 +313,13 @@ impl Index {
                     if qual.is_none() && d == Pg {
                         insert = format!("{}.{}", d.ident(ns, false), insert);
                     }
-                    out.add(table, insert, K::CLASS, &format!("{ns} · {kind}"), None);
+                    out.add(
+                        table,
+                        insert,
+                        K::CLASS,
+                        &format!("{ns} · {}", crate::db::label(kind)),
+                        None,
+                    );
                     if out.full() {
                         break;
                     }

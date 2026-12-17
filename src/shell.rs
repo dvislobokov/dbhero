@@ -1,4 +1,6 @@
 use super::*;
+use crate::i18n as tr;
+mod settings;
 mod tree;
 use connect::Manager;
 use tree::{Branches, Tree};
@@ -33,17 +35,28 @@ pub struct Shell {
     sessions: Vec<Session>,
     active: usize,
     manager: Option<Entity<Manager>>,
-    light: bool,
+    preferences: settings::Preferences,
+    settings: Option<settings::Dialog>,
+    settings_unreadable: bool,
     tree: Tree,
 }
 
 impl Shell {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let loaded = settings::Preferences::load();
+        let settings_unreadable = loaded.is_err();
+        if settings_unreadable {
+            tracing::warn!("Could not read settings.json");
+        }
+        let preferences = loaded.unwrap_or_default();
+        preferences.apply(cx);
         let mut shell = Self {
             sessions: vec![],
             active: 0,
             manager: None,
-            light: false,
+            preferences,
+            settings: None,
+            settings_unreadable,
             tree: Tree::new(w, cx),
         };
         shell.demo(w, cx);
@@ -52,7 +65,8 @@ impl Shell {
     fn demo(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let tables = Source::Demo.catalog().expect("Схема демобазы");
         let history = history::History::load(&Source::Demo);
-        let view = cx.new(|cx| Workspace::new(Source::Demo, tables, history, self.light, w, cx));
+        let view = cx
+            .new(|cx| Workspace::new(Source::Demo, tables, history, self.preferences.light, w, cx));
         self.add(Source::Demo.label(), view, w, cx)
     }
     fn add(
@@ -108,10 +122,13 @@ impl Shell {
         }
         let answer = w.prompt(
             PromptLevel::Warning,
-            "Закрыть DB Hero?",
-            Some(if !saved {"Не все вкладки удалось сохранить. Вернитесь к редактору, чтобы сохранить SQL в файл."}
-                else {"Текст запросов сохранён, но результаты выполняющихся запросов будут потеряны."}),
-            &["Вернуться", "Всё равно закрыть"],
+            tr::exit_question(),
+            Some(if !saved {
+                tr::unsaved_tabs()
+            } else {
+                tr::busy_exit()
+            }),
+            &[tr::back(), tr::quit_anyway()],
             cx,
         );
         cx.spawn_in(w, async move |_, cx| {
@@ -128,15 +145,15 @@ impl Shell {
             .view
             .update(cx, |v, cx| v.flush_tabs(cx));
         let message = if !saved {
-            "Не удалось сохранить вкладки. Закрытие может привести к потере SQL."
+            tr::disconnect_unsaved()
         } else {
-            "Вкладки и SQL восстановятся при следующем подключении. Результаты запросов будут закрыты."
+            tr::disconnect_notice()
         };
         let reply = w.prompt(
             PromptLevel::Warning,
-            &format!("Отключиться от «{}»?", self.sessions[index].name),
+            &tr::disconnect_question(&self.sessions[index].name),
             Some(message),
-            &["Отмена", "Закрыть"],
+            &[tr::cancel(), tr::close()],
             cx,
         );
         cx.spawn_in(w, async move |this, cx| {
@@ -168,7 +185,7 @@ impl Shell {
             return;
         }
         w.blur();
-        let dialog = cx.new(|cx| Manager::new(self.light, w, cx));
+        let dialog = cx.new(|cx| Manager::new(self.preferences.light, w, cx));
         cx.subscribe_in(&dialog, w, |s, _, event: &ManagerEvent, w, cx| {
             s.manager = None;
             w.blur();
@@ -185,7 +202,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::new(self.light);
+        let p = Palette::new(self.preferences.light);
         let current = &self.sessions[self.active];
         let mut body = col().relative().flex_1().child(
             h_resizable("objects-split")
@@ -229,13 +246,20 @@ impl Render for Shell {
                     ),
             );
         }
+        if let Some(dialog) = &self.settings {
+            body = body.child(dialog.render(p, cx));
+        }
         col()
             .size_full()
             .font_family("Segoe UI")
             .text_size(px(13.))
             .text_color(p.text)
             .bg(p.bg)
-            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
+                if s.settings_key(e, w, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape"
                     && let Some(manager) = &s.manager
                 {

@@ -2,7 +2,7 @@
 
 DB Hero is a read-only desktop client for PostgreSQL and SQLite, written in Rust with [GPUI](https://www.gpui.rs/). Open a few databases in one window, write SQL in separate consoles, and switch between a result grid and the PostgreSQL plan that produced it.
 
-The interface is currently in Russian. The app starts with a small SQLite database in memory, so you can try it without a server or an account.
+The app starts with a small SQLite database in memory, so you can try it without a server or an account.
 
 ![DB Hero showing the PostgreSQL plan for a customer revenue query. The nested loop uses the customers_pkey index 21 times.](docs/postgres-plan.png)
 
@@ -17,6 +17,12 @@ cargo run --locked
 ```
 
 Windows is the main development platform. The repository also includes a [packaging script for macOS and Linux](dev/package-desktop.sh). Those builds still need testing.
+
+## Settings
+
+Click the sliders next to **Objects** or press **Ctrl+,** (**Cmd+,** on macOS). DB Hero starts in Russian. Choose **Основные → English → Сохранить** to switch languages. **Appearance** controls the light and dark themes. **Editor** previews the SQL font size before you save.
+
+Changes apply to all open connections and persist in `~/.config/dbhero/settings.json`. Existing tab names, SQL text and results stay as they are.
 
 ## Try it in the demo
 

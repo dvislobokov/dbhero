@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use db::catalog::{Category, Entries};
 use std::{
     collections::{HashMap, VecDeque},
@@ -100,12 +101,7 @@ impl Workspace {
         let mut updates = vec![];
         for doc in &mut self.docs {
             if let Content::Table { index, .. } = &mut doc.content {
-                let next = find(*index).ok_or_else(|| {
-                    format!(
-                        "Объект {} недоступен. Закройте его вкладку и повторите обновление.",
-                        doc.name
-                    )
-                })?;
+                let next = find(*index).ok_or_else(|| tr::object_missing(&doc.name))?;
                 updates.push((index, next));
             }
         }
@@ -202,10 +198,10 @@ impl Workspace {
         if let Some(err) = self.catalog.errors.get(&i) {
             status = status.child(div().text_color(p.bad).child(err.clone()))
         } else if self.catalog.queue.contains(&Request::Table(i)) {
-            return status.child("Загрузка структуры…");
+            return status.child(tr::loading_structure());
         }
         status.child(
-            p.button(("load-structure", i), "refresh", "Загрузить структуру")
+            p.button(("load-structure", i), "refresh", tr::load_structure())
                 .on_click(cx.listener(move |s, _, _, cx| {
                     s.load_table(i, cx);
                     cx.notify()

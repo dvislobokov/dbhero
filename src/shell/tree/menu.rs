@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 use crate::{Document, db::quote};
 
 #[derive(Clone, Copy)]
@@ -82,10 +83,10 @@ impl Shell {
             match node {
                 Root => {
                     menu = menu
-                        .item(item("Перейти к подключению", Activate))
-                        .item(item("Новая SQL-консоль", New))
-                        .item(item("Обновить объекты", Reload))
-                        .item(copy("Копировать имя базы", v.source.label()));
+                        .item(item(tr::switch_connection(), Activate))
+                        .item(item(tr::new_console(), New))
+                        .item(item(tr::refresh_objects(), Reload))
+                        .item(copy(tr::copy_database(), v.source.label()));
                 }
                 Schema(i) => {
                     let name = &v.catalog.schemas[i].0;
@@ -101,12 +102,12 @@ impl Shell {
                         )
                     };
                     menu = menu
-                        .item(sql("Объекты схемы в SQL", name.clone(), query))
-                        .item(item("Новая SQL-консоль подключения", New))
-                        .item(item("Обновить каталог", Reload))
+                        .item(sql(tr::schema_sql(), name.clone(), query))
+                        .item(item(tr::connection_console(), New))
+                        .item(item(tr::refresh_catalog(), Reload))
                         .separator()
-                        .item(copy("Копировать имя схемы", name.clone()))
-                        .item(copy("Копировать SQL-идентификатор", quote(name)));
+                        .item(copy(tr::copy_schema(), name.clone()))
+                        .item(copy(tr::copy_identifier(), quote(name)));
                 }
                 Table(i) | Group(i, _) | Member(i, ..) => {
                     let t = &v.tables[i];
@@ -122,50 +123,46 @@ impl Shell {
                         if group.title == db::COL {
                             select = format!("SELECT {} FROM {full};", quote(member));
                         }
-                        menu = menu.item(copy("Копировать описание", detail.clone()));
+                        menu = menu.item(copy(tr::copy_description(), detail.clone()));
                     }
                     menu = menu
-                        .item(item("Открыть данные", Data))
-                        .item(item("Открыть структуру", Structure));
+                        .item(item(tr::open_data(), Data))
+                        .item(item(tr::open_structure(), Structure));
                     if !t.ddl.is_empty() {
                         menu = menu
-                            .item(item("Открыть DDL", Ddl))
-                            .item(copy("Копировать DDL", t.ddl.clone()));
+                            .item(item(tr::open_ddl(), Ddl))
+                            .item(copy(tr::copy_ddl(), t.ddl.clone()));
                     }
                     menu = menu
-                        .item(sql(
-                            "SELECT в новой консоли",
-                            t.name.clone(),
-                            select.clone(),
-                        ))
-                        .item(item("Обновить структуру", RefreshTable))
+                        .item(sql(tr::select_console(), t.name.clone(), select.clone()))
+                        .item(item(tr::refresh_structure(), RefreshTable))
                         .separator()
-                        .item(copy("Копировать имя", name))
-                        .item(copy("Копировать полное имя", target))
-                        .item(copy("Копировать SELECT", select));
+                        .item(copy(tr::copy_name(), name))
+                        .item(copy(tr::copy_qualified(), target))
+                        .item(copy(tr::copy_select(), select));
                 }
-                Folder(..) => menu = menu.item(item("Обновить каталог", Reload)),
-                Extra(_) => menu = menu.item(item("Обновить список", ReloadGroup)),
+                Folder(..) => menu = menu.item(item(tr::refresh_catalog(), Reload)),
+                Extra(_) => menu = menu.item(item(tr::refresh_list(), ReloadGroup)),
                 Entry(k, n) => {
                     if let Some(Ok(page)) = v.catalog.groups.get(&k)
                         && let Some((name, detail)) = page.items.get(n)
                     {
                         menu = menu
-                            .item(copy("Копировать имя или сигнатуру", name.clone()))
-                            .item(copy("Копировать описание", detail.clone()))
-                            .item(item("Обновить список", ReloadGroup));
+                            .item(copy(tr::copy_signature(), name.clone()))
+                            .item(copy(tr::copy_description(), k.1.detail(detail)))
+                            .item(item(tr::refresh_list(), ReloadGroup));
                     }
                 }
                 Status(i) => {
-                    menu = menu.item(item("Повторить загрузку", RefreshTable));
+                    menu = menu.item(item(tr::retry_loading(), RefreshTable));
                     if let Some(e) = v.catalog.errors.get(&i) {
-                        menu = menu.item(copy("Копировать ошибку", e.clone()));
+                        menu = menu.item(copy(tr::copy_error(), e.clone()));
                     }
                 }
                 Error => {
-                    menu = menu.item(item("Обновить каталог", Reload));
+                    menu = menu.item(item(tr::refresh_catalog(), Reload));
                     if let Some(e) = &v.catalog.refresh_error {
-                        menu = menu.item(copy("Копировать ошибку", e.clone()));
+                        menu = menu.item(copy(tr::copy_error(), e.clone()));
                     }
                 }
                 Pager(_) => {}
@@ -174,19 +171,15 @@ impl Shell {
                 && (!searching || matches!(node, Extra(_)))
             {
                 menu = menu.item(item(
-                    if open {
-                        "Свернуть"
-                    } else {
-                        "Развернуть"
-                    },
+                    if open { tr::collapse() } else { tr::expand() },
                     Toggle,
                 ));
             }
             if node == Root {
                 menu = menu
                     .separator()
-                    .item(item("Подключения…", Connections))
-                    .item(item("Отключиться…", Close));
+                    .item(item(tr::manage_connections(), Connections))
+                    .item(item(tr::disconnect(), Close));
             }
             menu
         }

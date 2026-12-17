@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n as tr;
 pub fn symbol(title: &str) -> &'static str {
     match title {
         db::COL => "columns",
@@ -22,8 +23,8 @@ impl Workspace {
         };
         let mut tools = p.strip();
         for (page, key, icon, name) in [
-            (Page::Data, "data", "grid", "Данные"),
-            (Page::Structure, "structure", "panel", "Структура"),
+            (Page::Data, "data", "grid", tr::data()),
+            (Page::Structure, "structure", "panel", tr::structure()),
             (Page::Ddl, "ddl", "code", "DDL"),
         ] {
             if page == Page::Ddl && table.ddl.is_empty() && active != Page::Ddl {
@@ -41,9 +42,9 @@ impl Workspace {
                     "refresh-table",
                     "refresh",
                     if self.doc().busy {
-                        "Загрузка…"
+                        tr::loading()
                     } else {
-                        "Обновить"
+                        tr::refresh()
                     },
                 )
                 .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
@@ -51,7 +52,7 @@ impl Workspace {
         }
         if active != Page::Data && table.loaded {
             tools = tools.child(div().flex_1()).child(
-                p.button("refresh-structure", "refresh", "Обновить")
+                p.button("refresh-structure", "refresh", tr::refresh())
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.tables[i].loaded = false;
                         s.load_table(i, cx);
@@ -63,7 +64,7 @@ impl Workspace {
         if active == Page::Data {
             if self.doc().output.sql.is_empty() {
                 return page.child(
-                    p.button("load-data", "run", "Загрузить данные")
+                    p.button("load-data", "run", tr::load_data())
                         .m_4()
                         .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
                 );
@@ -87,7 +88,7 @@ impl Workspace {
                 p.strip()
                     .h(px(36.))
                     .child(glyph(symbol(g.title)))
-                    .child(bold(g.title))
+                    .child(bold(db::label(g.title)))
                     .child(div().text_color(p.muted).child(g.items.len().to_string())),
             );
             for (name, detail) in &g.items {
@@ -110,7 +111,7 @@ impl Workspace {
                     link.and_then(|link| self.tables.iter().position(|t| t.name == link)),
                     |d, k| {
                         d.child(
-                            p.button(("link", k), "right", "Открыть")
+                            p.button(("link", k), "right", tr::open())
                                 .text_color(p.blue)
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.open_table(k, Some(Page::Structure), w, cx)
