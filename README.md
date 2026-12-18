@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">DB Hero</h1>
 <p align="center">
-  A desktop SQL client for PostgreSQL, SQLite, MySQL, MariaDB and SQL Server.<br>
+  A desktop SQL client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server and ClickHouse.<br>
   Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
 </p>
 <p align="center">
@@ -21,21 +21,21 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.4](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.4)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/SHA256SUMS.txt)
+**[DB Hero 0.1.5](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.5)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.4
+### What's new in 0.1.5
 
-- **[Explore JSON](#json-and-enums)** in a tree, edit the source and copy the SQL to extract a nested value.
-- **[Edit tables without a primary key](#edit-rows)** and pick enum values from the list defined by the database.
-- **Run longer scripts.** The console keeps the last 64 results and continues executing statements after it reaches that limit.
+- **[Connect to ClickHouse](#clickhouse)** over HTTP or HTTPS. Run scripts in independent sessions, including temporary tables and `SET` commands.
+- **Explore a MergeTree table.** Inspect its partition key, sorting key and data skipping indexes. Filter rows on the server or export the whole result.
+- **Write ClickHouse SQL.** Get suggestions for `PREWHERE`, `FINAL`, `FORMAT` and functions available on your server.
 
 ## Try it in the demo
 
@@ -107,7 +107,7 @@ To keep a SQLite table after closing the app, use **Connection → SQLite → Cr
 
 In the demo, right-click `main.orders` and choose **Modify table**. Add a `status` column of type `TEXT`, enter `'pending'` as its default and check **Required (NOT NULL)**. Add an index named `idx_orders_status` and select `status`. Click **Review SQL** to compare the changes with the current table. **Apply changes** runs the statements and reloads the open table.
 
-On all five engines you can rename tables, add or drop indexes, and add, rename or drop columns. Select a column to see its indexes. SQLite uses native operations and disables changes that require rebuilding the table. MySQL and MariaDB combine the changes into one `ALTER TABLE` statement.
+On the five engines listed in the table designer section you can rename tables, add or drop indexes, and add, rename or drop columns. Select a column to see its indexes. SQLite uses native operations and disables changes that require rebuilding the table. MySQL and MariaDB combine the changes into one `ALTER TABLE` statement.
 
 DB Hero checks the table definition again before applying your changes. If another client changed it, copy the draft SQL and reopen the editor to review the new structure.
 
@@ -171,6 +171,22 @@ If the server denies access to the table list after login, the console still ope
 | SQLite | Local file or the built-in demo | Tables, views, indexes, triggers, functions and modules |
 | MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
 | SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
+| ClickHouse | HTTP or HTTPS, optional CA | Tables, views, materialized views, keys, data skipping indexes, functions and types |
+
+### ClickHouse
+
+Choose **Connection → ClickHouse**. Enter the host without a URL scheme and use the server's HTTP interface. HTTPS defaults to port `8443`. For a local server with plain HTTP, select **disable** in **SSL / TLS** to switch to `8123`. A custom port stays in place. The database and username default to `default`.
+
+Try this without creating a table.
+
+```sql
+SELECT number % 4 AS bucket, count() AS rows_in_bucket
+FROM numbers(10000)
+GROUP BY bucket
+ORDER BY bucket;
+```
+
+Each console keeps its own current database, settings and temporary tables. Run `USE system` in one tab and `SELECT currentDatabase()` in another to check the scope. The grid is read-only. Use the console for `INSERT`, mutations and schema changes. The **Copy SQL** action in the JSON viewer generates `JSONExtractRaw` with one-based array positions.
 
 ### Find an object
 
@@ -257,4 +273,4 @@ cargo test --locked
 
 Use `cargo test --locked --features ui-tests` to include GPUI tests for keyboard shortcuts, object search and pinned results. Tests that need a live server or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests.
 
-Release builds and the optional **Run workflow** driver check start four temporary servers on Linux. A separate Windows job tests Windows authentication on SQL Server 2019 Express over Shared Memory with TCP/IP and Named Pipes disabled.
+Release builds and the optional **Run workflow** driver check run live database tests in isolated containers on Linux. A separate Windows job tests Windows authentication on SQL Server 2019 Express over Shared Memory with TCP/IP and Named Pipes disabled.
