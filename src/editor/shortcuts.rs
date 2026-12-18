@@ -38,7 +38,7 @@ fn bindings() -> Vec<KeyBinding> {
 
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
-    use crate::{Content, Root, Source, Workspace};
+    use crate::{Content, Root, Source, Workspace, run::wait_for_console};
     use gpui::{AppContext, ClipboardItem, Entity, TestAppContext, VisualTestContext};
     use gpui_component::input::InputState;
 
@@ -129,6 +129,7 @@ mod tests {
         cx.simulate_keystrokes("secondary-a secondary-v secondary-enter");
         let action = cx.debug_bounds("run-without-substitution").unwrap();
         cx.simulate_click(action.center(), gpui::Modifiers::none());
+        wait_for_console(&view, cx);
         view.read_with(cx, |v, _| {
             assert!(v.parameters.is_none());
             assert!(v.doc().session_status().is_some());
@@ -138,6 +139,7 @@ mod tests {
         assert_eq!(editor.read_with(cx, |input, _| input.value()), sql);
         cx.write_to_clipboard(ClipboardItem::new_string("SELECT 17;".into()));
         cx.simulate_keystrokes("secondary-a secondary-v secondary-enter");
+        wait_for_console(&view, cx);
         view.read_with(cx, |v, _| {
             assert!(v.doc().output.error.is_none());
             assert_eq!(v.doc().output.grid.rows[0][0], "17");
@@ -153,6 +155,7 @@ mod tests {
         );
         cx.write_to_clipboard(ClipboardItem::new_string(sql));
         cx.simulate_keystrokes("secondary-a secondary-v secondary-shift-enter");
+        wait_for_console(&view, cx);
         view.read_with(cx, |v, _| {
             assert!(v.doc().output.error.is_none());
             assert_eq!(v.doc().output.grid.rows[0][0], "75");
@@ -174,6 +177,7 @@ mod tests {
         assert!(view.read_with(cx, |v, _| v.doc().session_status().is_none()));
         cx.update(|w, cx| editor.update(cx, |input, cx| input.focus(w, cx)));
         cx.simulate_keystrokes("secondary-a secondary-enter");
+        wait_for_console(&view, cx);
         assert_eq!(editor.read_with(cx, |input, _| input.value()), sql);
         view.read_with(cx, |v, _| {
             assert!(v.doc().session_status().is_some());

@@ -22,6 +22,24 @@ impl Document {
     }
 }
 
+#[cfg(all(test, feature = "ui-tests"))]
+pub(crate) fn wait_for_console(view: &Entity<Workspace>, cx: &mut gpui::VisualTestContext) {
+    // The console runs on an OS thread. GPUI's test executor can park after
+    // receiving the reply but before the last preview sender is dropped.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| !v.doc().busy()) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "console job did not finish"
+        );
+        std::thread::yield_now();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
     Current,

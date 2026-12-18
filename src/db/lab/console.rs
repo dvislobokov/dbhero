@@ -420,6 +420,7 @@ fn postgres_run_shortcut(cx: &mut gpui::TestAppContext) {
         });
         cx.write_to_clipboard(ClipboardItem::new_string(sql.into()));
         cx.simulate_keystrokes("secondary-a secondary-v secondary-a secondary-enter");
+        crate::run::wait_for_console(&view, cx);
     };
     run("EXPLAIN (COSTS OFF) SELECT 42;", cx);
     view.read_with(cx, |v, _| {

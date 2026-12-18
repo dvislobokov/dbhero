@@ -353,6 +353,7 @@ fn json_query_result_stays_read_only(cx: &mut TestAppContext) {
             v.execute(v.active, vec![statement], false, w, cx);
         })
     });
+    crate::run::wait_for_console(&view, cx);
     settle(cx);
     let original = view.read_with(cx, |v, _| v.doc().output.grid.clone());
     click("result-cell-0-0", cx);

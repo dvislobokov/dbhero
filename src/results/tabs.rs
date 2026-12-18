@@ -322,7 +322,7 @@ mod ui_tests {
                     v.execute(v.active, vec![editor::Statement::plain(read)], false, w, cx);
                 })
             });
-            cx.run_until_parked();
+            crate::run::wait_for_console(&view, cx);
         };
         execute("SELECT id FROM orders ORDER BY id", cx);
         click("pin-result-0", cx);
