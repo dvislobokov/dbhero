@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">DB Hero</h1>
 <p align="center">
-  A desktop SQL client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server and ClickHouse.<br>
+  A desktop database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse and Cassandra.<br>
   Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
 </p>
 <p align="center">
@@ -21,21 +21,21 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.5](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.5)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/SHA256SUMS.txt)
+**[DB Hero 0.1.6](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.6)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.5/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.5
+### What's new in 0.1.6
 
-- **[Connect to ClickHouse](#clickhouse)** over HTTP or HTTPS. Run scripts in independent sessions, including temporary tables and `SET` commands.
-- **Explore a MergeTree table.** Inspect its partition key, sorting key and data skipping indexes. Filter rows on the server or export the whole result.
-- **Write ClickHouse SQL.** Get suggestions for `PREWHERE`, `FINAL`, `FORMAT` and functions available on your server.
+- **[Connect to Cassandra](#cassandra)** over the native CQL protocol. Open two consoles on the same connection and switch keyspaces independently.
+- **Inspect a table** to find its partition key, clustering columns, indexes and creation script. Browse user-defined types and routines in the same tree.
+- **Run CQL scripts** with batch-aware statement selection, completion and native paging. Export results to CSV, JSON or Excel.
 
 ## Try it in the demo
 
@@ -172,6 +172,7 @@ If the server denies access to the table list after login, the console still ope
 | MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
 | SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
 | ClickHouse | HTTP or HTTPS, optional CA | Tables, views, materialized views, keys, data skipping indexes, functions and types |
+| Apache Cassandra | Native CQL, optional password authentication, TLS and custom CA | Keyspaces, tables, materialized views, partition and clustering keys, indexes, functions, aggregates and user-defined types |
 
 ### ClickHouse
 
@@ -187,6 +188,21 @@ ORDER BY bucket;
 ```
 
 Each console keeps its own current database, settings and temporary tables. Run `USE system` in one tab and `SELECT currentDatabase()` in another to check the scope. The grid is read-only. Use the console for `INSERT`, mutations and schema changes. The **Copy SQL** action in the JSON viewer generates `JSONExtractRaw` with one-based array positions.
+
+### Cassandra
+
+Choose **Connection → Cassandra** and enter a native CQL endpoint. The default port is `9042`. Set **Keyspace** to your application keyspace or leave it empty to start in `system`. Use **verify-full** with the server name and a trusted CA. If a local development node only accepts plain CQL, choose **disable**. Leave both credentials empty for anonymous access.
+
+Open a **CQL** console and try these statements.
+
+```sql
+SELECT release_version, cluster_name, data_center FROM system.local;
+SELECT keyspace_name FROM system_schema.keyspaces;
+```
+
+Open another console and run `USE` with a different keyspace. Each console keeps its own selection. You can open and save `.cql` scripts. The editor treats a batch ending in `APPLY BATCH` as one statement.
+
+The grid uses the server's paging tokens. Filter by a partition key before sorting a clustering column. DB Hero leaves `ALLOW FILTERING` up to you. Use the console for writes and schema changes. The grid displays lists, maps, tuples and user-defined values as JSON. Maps with non-text keys use an array of key-value pairs.
 
 ### Find an object
 
