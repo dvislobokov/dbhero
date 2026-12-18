@@ -103,7 +103,7 @@ impl Shell {
                         if s.has_dialog() {
                             return;
                         }
-                        s.manage(w, cx);
+                        s.manage(connect::Start::Saved, w, cx);
                         if let Some(manager) = &s.manager {
                             manager.update(cx, |m, cx| m.select_profile(id, w, cx));
                         }

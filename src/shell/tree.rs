@@ -607,7 +607,10 @@ impl Shell {
                     .child(
                         p.button("new-connection", "plus", tr::connection())
                             .px_1()
-                            .on_click(cx.listener(|s, _, w, cx| s.manage(w, cx))),
+                            .debug_selector(|| "new-connection".into())
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                s.manage(crate::connect::Start::New, w, cx)
+                            })),
                     )
                     .child(
                         p.button(

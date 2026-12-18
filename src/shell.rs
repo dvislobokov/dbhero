@@ -131,8 +131,9 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
-        let subscription =
-            cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| s.manage(w, cx));
+        let subscription = cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| {
+            s.manage(connect::Start::Saved, w, cx)
+        });
         let changed = cx.subscribe_in(&view, w, |s, view, event: &catalog::Changed, w, cx| {
             if let Some(session) = s.sessions.iter_mut().find(|it| it.view == *view) {
                 if let Some(map) = &event.0 {
@@ -395,7 +396,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn manage(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn manage(&mut self, start: connect::Start, w: &mut Window, cx: &mut Context<Self>) {
         if self.has_dialog() {
             return;
         }
@@ -403,7 +404,7 @@ impl Shell {
         self.sessions[self.active]
             .view
             .update(cx, |v, cx| v.dismiss_completion(cx));
-        let dialog = cx.new(|cx| Manager::new(self.preferences.light, w, cx));
+        let dialog = cx.new(|cx| Manager::new(start, self.preferences.light, w, cx));
         cx.subscribe_in(&dialog, w, move |s, sender, event: &ManagerEvent, w, cx| {
             if s.manager.as_ref() != Some(sender) {
                 return;

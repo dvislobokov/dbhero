@@ -535,7 +535,7 @@ impl Shell {
                     .view
                     .update(cx, |v, cx| v.open_monitor(None, w, cx))
             }
-            Connections => self.manage(w, cx),
+            Connections => self.manage(crate::connect::Start::Saved, w, cx),
             Script(copy) => {
                 self.select(s, w, cx);
                 self.sessions[s].view.update(cx, |v, cx| match node {

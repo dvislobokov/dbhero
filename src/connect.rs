@@ -364,6 +364,11 @@ impl Form {
     }
 }
 
+pub(super) enum Start {
+    New,
+    Saved,
+}
+
 pub(super) struct Manager {
     form: Form,
     busy: bool,
@@ -374,14 +379,19 @@ pub(super) struct Manager {
 }
 
 impl Manager {
-    pub(super) fn new(light: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(start: Start, light: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut form = Form::new(w, cx);
-        form.field(Name).update(cx, |input, cx| input.focus(w, cx));
-        let profiles = profiles::list().unwrap_or_else(|e| {
-            form.message = e.to_string();
-            form.error = true;
-            vec![]
-        });
+        let profiles = match start {
+            Start::New => vec![],
+            Start::Saved => profiles::list().unwrap_or_else(|e| {
+                form.message = e.to_string();
+                form.error = true;
+                vec![]
+            }),
+        };
+        if profiles.is_empty() {
+            form.field(Name).update(cx, |input, cx| input.focus(w, cx));
+        }
         Self {
             form,
             profiles,
@@ -655,9 +665,79 @@ impl Manager {
     }
 }
 
+impl Manager {
+    fn saved_picker(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let list = uniform_list(
+            "saved-profiles",
+            self.profiles.len(),
+            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|i| {
+                        let profile = &s.profiles[i];
+                        p.button(("profile", i), "", "")
+                            .debug_selector(move || format!("connection-profile-{i}"))
+                            .h(px(42.))
+                            .w_full()
+                            .gap_3()
+                            .child(logo(profile.driver(), 20.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .child(profile.name.clone()),
+                            )
+                            .child(div().text_color(p.muted).child(names()[profile.driver()]))
+                            .child(glyph("right").text_color(p.muted))
+                            .on_click(cx.listener(move |s, _, w, cx| s.select(i, w, cx)))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        );
+        col()
+            .size_full()
+            .p_5()
+            .gap_3()
+            .bg(panel_tint(p.bg, cx))
+            .rounded(DIALOG_INNER)
+            .child(
+                row()
+                    .gap_3()
+                    .child(bold(tr::saved_profiles()).text_lg())
+                    .child(div().flex_1())
+                    .when(self.busy, |r| {
+                        r.child(div().text_color(p.muted).child(self.form.message.clone()))
+                    })
+                    .child(
+                        p.button("create", "plus", tr::new_connection())
+                            .debug_selector(|| "connection-create".into())
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                if !s.busy {
+                                    *s = Self::new(Start::New, s.light, w, cx);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        p.button("dismiss", "close", "")
+                            .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
+                    ),
+            )
+            .child(list.flex_1().min_h_0().w_full())
+    }
+}
+
 impl Render for Manager {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::new(self.light);
+        let frame = col()
+            .size_full()
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
+            .text_size(px(13.))
+            .text_color(p.text);
+        if self.editing.is_none() && !self.profiles.is_empty() {
+            return frame.child(self.saved_picker(p, cx));
+        }
         let f = &self.form;
         let mut side = col()
             .w(px(224.))
@@ -669,27 +749,8 @@ impl Render for Manager {
             .border_color(p.line)
             .p_3()
             .gap_1()
-            .id("profiles")
+            .id("drivers")
             .overflow_y_scroll();
-        if !self.profiles.is_empty() {
-            side = side.child(bold(tr::saved_profiles()).p_2());
-            for (i, profile) in self.profiles.iter().enumerate() {
-                side = side.child(
-                    p.button(("profile", i), "", "")
-                        .h(px(36.))
-                        .child(logo(profile.driver(), 20.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .child(profile.name.clone()),
-                        )
-                        .when(self.editing == Some(profile.id), |d| d.bg(p.selected))
-                        .on_click(cx.listener(move |s, _, w, cx| s.select(i, w, cx))),
-                );
-            }
-        }
         side = side.child(bold(tr::new_connection()).p_2());
         for i in [0, 1, 2, 3, 6, 4, 8, 9, 5, 7] {
             let name = &names()[i];
@@ -748,6 +809,8 @@ impl Render for Manager {
                                             }
                                         });
                                     }
+                                    // Switching drivers starts a new profile, never an edit.
+                                    s.profiles.clear();
                                     s.editing = None;
                                     s.remember = true;
                                 }
@@ -1164,11 +1227,6 @@ impl Render for Manager {
                             .on_click(cx.listener(|s, _, w, cx| s.connect(true, w, cx))),
                     ),
             );
-        col()
-            .size_full()
-            .font_family(gpui_component::Theme::global(cx).font_family.clone())
-            .text_size(px(13.))
-            .text_color(p.text)
-            .child(div().flex().flex_1().min_h_0().child(side).child(body))
+        frame.child(div().flex().flex_1().min_h_0().child(side).child(body))
     }
 }

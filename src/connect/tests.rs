@@ -1,17 +1,25 @@
-use super::{Form, Manager, Port, Root, Source, Tls};
+use super::{Manager, Port, Profile, Root, Settings, Source, Start, Tls};
 use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 
 fn setup(cx: &mut TestAppContext) -> (Entity<Manager>, &mut VisualTestContext) {
+    let (manager, cx) = window_with_profiles(cx, Vec::new());
+    assert!(cx.debug_bounds("driver-2").is_some());
+    assert!(cx.debug_bounds("connection-profile-0").is_none());
+    (manager, cx)
+}
+
+fn window_with_profiles(
+    cx: &mut TestAppContext,
+    profiles: Vec<Profile>,
+) -> (Entity<Manager>, &mut VisualTestContext) {
     cx.update(crate::init_components);
     let mut manager = None;
     let (_, cx) = cx.add_window_view(|w, cx| {
-        let view = cx.new(|cx| Manager {
-            form: Form::new(w, cx),
-            profiles: vec![],
-            busy: false,
-            light: false,
-            editing: None,
-            remember: false,
+        let view = cx.new(|cx| {
+            let mut view = Manager::new(Start::New, false, w, cx);
+            assert!(view.profiles.is_empty());
+            view.profiles = profiles;
+            view
         });
         manager = Some(view.clone());
         Root::new(view, w, cx)
@@ -34,6 +42,49 @@ fn draft(view: &Entity<Manager>, cx: &mut VisualTestContext) -> Source {
         let (p, s) = v.form.draft(cx).unwrap().unwrap();
         p.prepare(&s).unwrap()
     })
+}
+
+fn with_saved_profile(cx: &mut TestAppContext) -> (Entity<Manager>, &mut VisualTestContext) {
+    let (manager, cx) = window_with_profiles(
+        cx,
+        vec![Profile::new(
+            "Orders".into(),
+            Settings::Sqlite {
+                file: "orders.sqlite".into(),
+            },
+        )],
+    );
+    assert!(cx.debug_bounds("driver-2").is_none());
+    assert!(cx.debug_bounds("connection-profile-0").is_some());
+    (manager, cx)
+}
+
+#[gpui::test]
+fn new_connection_only_shows_drivers(cx: &mut TestAppContext) {
+    let (manager, cx) = with_saved_profile(cx);
+    click("connection-create", cx);
+    click("driver-1", cx);
+    manager.read_with(cx, |m, _| {
+        assert!(m.profiles.is_empty());
+        assert!(m.editing.is_none());
+        assert_eq!(m.form.driver, 1);
+    });
+}
+
+#[gpui::test]
+fn saved_picker_opens_only_the_chosen_profile(cx: &mut TestAppContext) {
+    let (manager, cx) = with_saved_profile(cx);
+    click("connection-profile-0", cx);
+    assert!(cx.debug_bounds("driver-1").is_some());
+    manager.read_with(cx, |m, _| {
+        assert_eq!(m.editing, Some(m.profiles[0].id));
+        assert_eq!(m.form.driver, 1);
+    });
+    click("driver-2", cx);
+    manager.read_with(cx, |m, _| {
+        assert!(m.profiles.is_empty());
+        assert!(m.editing.is_none());
+    });
 }
 
 #[gpui::test]
