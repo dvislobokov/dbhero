@@ -144,8 +144,9 @@ fn ranges(sql: &str, d: Dialect, batch: bool) -> Vec<Range<usize>> {
             continue;
         }
         let first = *start.get_or_insert(i);
-        if (ms || d == Dialect::Sqlite || d.mysql()) && t.depth == 0 {
+        if t.depth == 0 {
             match t.key.as_str() {
+                "BEGIN" if d == Dialect::Pg && at(&tokens, i + 1) == "ATOMIC" => block += 1,
                 "BEGIN"
                     if ms
                         && !matches!(
@@ -155,7 +156,12 @@ fn ranges(sql: &str, d: Dialect, batch: bool) -> Vec<Range<usize>> {
                 {
                     block += 1
                 }
-                "BEGIN" if !ms && (at(&tokens, first) == "CREATE" || block > 0) => block += 1,
+                "BEGIN"
+                    if (d == Dialect::Sqlite || d.mysql())
+                        && (at(&tokens, first) == "CREATE" || block > 0) =>
+                {
+                    block += 1
+                }
                 "CASE" if block > 0 => block += 1,
                 "END"
                     if d.mysql()
@@ -164,7 +170,7 @@ fn ranges(sql: &str, d: Dialect, batch: bool) -> Vec<Range<usize>> {
                 _ => {}
             }
         }
-        if t.key == ";" && !definition && block == 0 && (!batch || !ms) {
+        if t.key == ";" && t.depth == 0 && !definition && block == 0 && (!batch || !ms) {
             list.push(tokens[first].span.start..t.span.end);
             start = None;
         }
@@ -208,7 +214,9 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
             continue;
         }
         let rest = &sql[i..];
-        if rest.starts_with("--") || mongo && rest.starts_with("//") || d.mysql() && c == b'#' {
+        let line_comment =
+            rest.starts_with("--") && (!d.mysql() || b.get(i + 2).is_none_or(|next| *next <= b' '));
+        if line_comment || mongo && rest.starts_with("//") || d.mysql() && c == b'#' {
             i += rest.find('\n').unwrap_or(rest.len());
             if start < pos && pos <= i {
                 return None;
@@ -231,6 +239,19 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
             }
             if start < pos && (pos < i || level > 0) {
                 return None;
+            }
+            // Versioned comments can be entire statements, e.g. a MySQL
+            // dump's SET directives. Preserve them as opaque SQL, and pass
+            // unterminated comments to the engine for a proper diagnostic.
+            if script
+                && (level > 0 || d.mysql() && (rest.starts_with("/*!") || rest.starts_with("/*M!")))
+            {
+                out.push(Token {
+                    key: "literal".into(),
+                    name: sql[start..i].to_owned(),
+                    span: start..i,
+                    depth,
+                });
             }
             continue;
         }

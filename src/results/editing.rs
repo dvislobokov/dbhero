@@ -4,14 +4,20 @@ use db::edit::{self, Action, Buffer, Plan};
 use gpui_component::{input::InputEvent, tooltip::Tooltip};
 use std::collections::BTreeMap;
 
+mod choices;
 mod dialog;
 mod inline;
+mod json_editor;
+#[cfg(all(test, feature = "ui-tests"))]
+mod ui_tests;
 
 #[derive(Default)]
 pub(super) struct State {
     buffer: Option<Buffer>,
     modal: Option<Modal>,
     pub(super) inline: Option<inline::Inline>,
+    choice: Option<choices::Active>,
+    json: Option<Entity<json_editor::JsonEditor>>,
     saving: bool,
     stale: bool,
     pub(super) notice: Option<String>,
@@ -25,6 +31,7 @@ struct Preview {
     text: SharedString,
     counts: [usize; 3],
     endpoint: String,
+    match_all: bool,
 }
 struct Form {
     row: Option<usize>,
@@ -37,6 +44,7 @@ struct Form {
 struct Entry {
     mode: Mode,
     input: Option<Entity<InputState>>,
+    choice: Option<choices::Selector>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -53,7 +61,10 @@ impl Output {
         self.edits.saving
     }
     pub fn edit_modal(&self) -> bool {
-        self.edits.modal.is_some() || self.edits.inline.is_some()
+        self.edits.modal.is_some()
+            || self.edits.inline.is_some()
+            || self.edits.choice.is_some()
+            || self.edits.json.is_some()
     }
     pub fn pending_edits(&self) -> bool {
         self.edit_modal()
@@ -86,6 +97,7 @@ impl Output {
         self.inspect = false;
         self.edits.modal = None;
         self.edits.inline = None;
+        self.edits.choice = None;
         self.edits.notice = None;
         let j = self
             .selected
@@ -103,8 +115,12 @@ impl Output {
 
 impl Workspace {
     pub(crate) fn editable_table(&self, cx: &App) -> bool {
+        self.edit_blocker(cx).is_none()
+    }
+
+    fn edit_blocker(&self, cx: &App) -> Option<&'static str> {
         if Preferences::current(cx).grid.read_only {
-            return false;
+            return Some(tr::grid_edit_locked());
         }
         let doc = self.doc();
         let Content::Table {
@@ -112,18 +128,20 @@ impl Workspace {
             page: Page::Data,
         } = doc.content
         else {
-            return false;
+            return Some(tr::edit_table_only());
         };
         let t = &self.tables[index];
         let out = &doc.output;
-        !doc.busy()
-            && out.grid.request.browse.is_some()
-            && !out.edits.stale
-            && t.transactional
-            && t.loaded
-            && !t.primary.is_empty()
-            && !t.view
-            && t.fields.len() == out.grid.columns.len()
+        if out.edits.stale {
+            return Some(tr::edit_stale());
+        }
+        if doc.busy()
+            || out.grid.request.browse.is_none()
+            || t.fields.len() != out.grid.columns.len()
+        {
+            return Some(tr::edit_refresh());
+        }
+        edit::read_only_reason(t)
     }
     fn ensure_edits(&mut self, cx: &mut Context<Self>) -> bool {
         if self.doc().output.edit_modal() || !self.editable_table(cx) {
@@ -151,6 +169,37 @@ impl Workspace {
         out.predicate = None;
         out.export_scope = None;
         true
+    }
+
+    pub(super) fn add_row(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.finish_cell(w, cx) || !self.ensure_edits(cx) {
+            return;
+        }
+        let out = &mut self.doc_mut().output;
+        let Some(buffer) = &mut out.edits.buffer else {
+            return;
+        };
+        let fields = &buffer.target.fields;
+        let cols = &out.layout.order;
+        let Some(&j) = cols
+            .iter()
+            .find(|&&j| !fields[j].generated && !fields[j].defaulted)
+            .or_else(|| cols.iter().find(|&&j| !fields[j].generated))
+            .or_else(|| cols.first())
+        else {
+            return;
+        };
+        match buffer.put(None, BTreeMap::new()) {
+            Ok(i) => {
+                out.refresh_draft(Some(i), w, cx);
+                out.select((i, j), false, w);
+                out.reveal_cell((i, j), cx);
+            }
+            Err(error) => {
+                out.error = Some(editor::Problem::message(error.to_string()));
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn edit_selected(&mut self, add: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -183,9 +232,16 @@ impl Workspace {
             } else {
                 Mode::Original
             };
-            let input = if buffer.target.writable(i, insert) {
+            let choice = if matches!(f.editor, edit::Editor::Enum(_)) {
+                Some(choices::selector(f, value, insert, w, cx))
+            } else {
+                None
+            };
+            let input = if choice.is_none() {
                 let hint = if !insert {
                     ""
+                } else if f.generated {
+                    tr::edit_automatic()
                 } else if f.defaulted {
                     tr::edit_default()
                 } else if f.nullable {
@@ -201,25 +257,21 @@ impl Workspace {
             } else {
                 None
             };
-            fields.push(Entry { mode, input });
+            fields.push(Entry {
+                mode,
+                input,
+                choice,
+            });
         }
+        let columns = &buffer.target.fields;
         let focus = selected
             .map(|v| v.1)
-            .filter(|&j| fields[j].input.is_some())
-            .or_else(|| {
-                fields
-                    .iter()
-                    .enumerate()
-                    .position(|(j, f)| f.input.is_some() && !buffer.target.fields[j].defaulted)
-            })
-            .or_else(|| fields.iter().position(|f| f.input.is_some()));
+            .or_else(|| columns.iter().position(|f| !f.generated && !f.defaulted))
+            .or_else(|| columns.iter().position(|f| !f.generated))
+            .or_else(|| (!columns.is_empty()).then_some(0));
         let scroll = ScrollHandle::new();
         if let Some(j) = focus {
-            fields[j]
-                .input
-                .as_ref()
-                .unwrap()
-                .update(cx, |v, cx| v.focus(w, cx));
+            fields[j].focus(w, cx);
             scroll.scroll_to_item(j);
         }
         let form = Form {
@@ -242,6 +294,12 @@ impl Workspace {
         let staged = (|| -> anyhow::Result<usize> {
             let mut values = BTreeMap::new();
             for (i, e) in form.fields.iter().enumerate() {
+                if let Some(choice) = &e.choice {
+                    if let Some(val) = choices::value(choice, &b.target.fields[i], cx)? {
+                        values.insert(i, val);
+                    }
+                    continue;
+                }
                 let Some(input) = &e.input else { continue };
                 let value = match e.mode {
                     Mode::Original => continue,
@@ -335,6 +393,8 @@ impl Workspace {
                 let count = |a| b.changes.iter().filter(|c| c.action == a).count();
                 let preview = Preview {
                     text: plan.preview().into(),
+                    match_all: b.target.keys.is_empty()
+                        && b.changes.iter().any(|c| c.action != Action::Insert),
                     counts: [
                         count(Action::Insert),
                         count(Action::Update),
@@ -434,11 +494,13 @@ impl Workspace {
                             } else {
                                 tr::edit_failed()
                             };
-                            let detail = match pg {
-                                Some(e) => format!("[{}] {}", e.code().code(), e.message()),
-                                None => format!("{err:#}"),
-                            };
-                            out.error = Some(editor::Problem::message(format!("{msg} {detail}")));
+                            let mut detail = editor::Problem::database_message(&err);
+                            if let Some(step) = err.downcast_ref::<edit::FailedChange>()
+                                && !detail.starts_with(&step.to_string())
+                            {
+                                detail = format!("{step} {detail}");
+                            }
+                            out.error = Some(editor::Problem::message(format!("{detail}\n{msg}")));
                         }
                     }
                     cx.notify();
@@ -452,10 +514,20 @@ impl Workspace {
         let out = &self.doc().output;
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
+        if let Some(editor) = out.edits.json.clone() {
+            return editor.update(cx, |v, cx| v.key(e, w, cx));
+        }
+        if out.edits.choice.is_some() {
+            return self.choice_key(e, w, cx);
+        }
         if out.edits.inline.is_some() {
             return self.inline_key(e, w, cx);
         }
         if let Some(dialog) = &out.edits.modal {
+            if matches!(dialog, Modal::Form(form) if form.fields.iter().any(|e| e.choice.as_ref().is_some_and(|v| v.read(cx).is_open())))
+            {
+                return false;
+            }
             if key == "escape" {
                 self.dismiss_edit(w, cx);
                 return true;
@@ -467,6 +539,15 @@ impl Workspace {
             return false;
         }
         if !self.editable_table(cx) {
+            if key == "f2"
+                && !m.shift
+                && out.grid_focus.is_focused(w)
+                && let Some((i, j)) = out.selected
+                && self.prefer_json(i, j)
+            {
+                self.open_json(i, j, w, cx);
+                return true;
+            }
             return false;
         }
         if key == "s" && m.secondary() && out.pending_edits() {
@@ -477,7 +558,7 @@ impl Workspace {
             return false;
         }
         match key {
-            "insert" => self.edit_selected(true, w, cx),
+            "insert" if !m.modified() => self.add_row(w, cx),
             "f2" if m.shift => self.edit_selected(false, w, cx),
             "f2" | "enter" if out.selected.is_some() => self.edit_cell(w, cx),
             "delete" => self.mark_delete(false, w, cx),
@@ -490,7 +571,7 @@ impl Workspace {
     pub fn edit_tools(&self, cx: &Context<Self>) -> Option<Div> {
         let out = &self.doc().output;
         let p = self.palette();
-        let bar = row().gap_1();
+        let bar = row().gap(px(2.));
         if out.writing() {
             return Some(bar.child(glyph("time")).child(tr::edit_progress()));
         }
@@ -498,24 +579,28 @@ impl Workspace {
             return None;
         }
         let n = out.edits.buffer.as_ref().map_or(0, |b| b.changes.len());
-        let discard = || {
-            p.button("edit-reset", "close", tr::edit_reset())
-                .on_click(cx.listener(|s, _, w, cx| s.confirm_discard(w, cx)))
+        let modifier = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl"
         };
-        if !self.editable_table(cx) {
-            let hint = if Preferences::current(cx).grid.read_only {
-                tr::grid_edit_locked()
-            } else if out.edits.stale {
-                tr::edit_stale()
-            } else {
-                tr::editable_only()
-            };
+        let discard = || {
+            p.button("edit-reset", "close", "")
+                .tooltip(|w, cx| Tooltip::new(tr::edit_reset()).build(w, cx))
+                .when(n == 0, |d| d.opacity(0.35))
+                .when(n > 0, |d| {
+                    d.on_click(cx.listener(|s, _, w, cx| s.confirm_discard(w, cx)))
+                })
+        };
+        if let Some(hint) = self.edit_blocker(cx) {
             return Some(
                 bar.child(
-                    div()
+                    row()
+                        .gap_1()
                         .id("edit-readonly")
                         .text_color(p.muted)
                         .child(glyph("shield"))
+                        .child(tr::read_only())
                         .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx)),
                 )
                 .when(n > 0, |bar| bar.child(discard())),
@@ -525,13 +610,22 @@ impl Workspace {
         let active = out.selected.is_some() && !change.is_some_and(|c| c.action == Action::Delete);
         Some(
             bar.child(
-                p.button("row-new", "plus", tr::edit_insert())
-                    .tooltip(|w, cx| Tooltip::new(tr::edit_insert_hint()).build(w, cx))
-                    .on_click(cx.listener(|s, _, w, cx| s.edit_selected(true, w, cx))),
+                p.button("row-new", "plus", "")
+                    .debug_selector(|| "row-new".to_owned())
+                    .tooltip(|w, cx| {
+                        Tooltip::new(if cfg!(target_os = "macos") {
+                            tr::edit_insert()
+                        } else {
+                            tr::edit_insert_hint()
+                        })
+                        .build(w, cx)
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| s.add_row(w, cx))),
             )
             .child(
-                p.button("row-remove", "trash", "")
-                    .tooltip(|w, cx| Tooltip::new(tr::edit_delete()).build(w, cx))
+                p.button("row-remove", "minus", "")
+                    .debug_selector(|| "row-remove".to_owned())
+                    .tooltip(|w, cx| Tooltip::new(tr::edit_delete_hint()).build(w, cx))
                     .when(!active, |d| d.opacity(0.45))
                     .when(active, |d| {
                         d.on_click(cx.listener(|s, _, w, cx| s.mark_delete(false, w, cx)))
@@ -539,20 +633,30 @@ impl Workspace {
             )
             .child(
                 p.button("row-revert", "undo", "")
+                    .debug_selector(|| "row-revert".to_owned())
                     .when(change.is_none(), |d| d.opacity(0.45))
-                    .tooltip(|w, cx| Tooltip::new(tr::edit_undo()).build(w, cx))
+                    .tooltip(move |w, cx| Tooltip::new(tr::edit_revert_hint(modifier)).build(w, cx))
                     .when(change.is_some(), |d| {
                         d.on_click(cx.listener(|s, _, w, cx| s.mark_delete(true, w, cx)))
                     }),
             )
-            .when(n > 0, |bar| {
-                bar.child(discard()).child(
-                    p.button("review-edits", "code", tr::edit_preview(n))
-                        .text_color(p.blue)
-                        .bg(p.selected)
-                        .on_click(cx.listener(|s, _, w, cx| s.review_edits(w, cx))),
-                )
-            }),
+            .child(discard())
+            .child(
+                p.button("review-edits", "submit-rows", "")
+                    .debug_selector(|| "review-edits".to_owned())
+                    .tooltip(move |w, cx| Tooltip::new(tr::edit_review_hint(modifier)).build(w, cx))
+                    .when(n == 0, |d| d.opacity(0.35))
+                    .when(n > 0, |d| {
+                        d.bg(p.selected)
+                            .text_color(p.blue)
+                            .child(n.to_string())
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                if s.finish_cell(w, cx) {
+                                    s.review_edits(w, cx);
+                                }
+                            }))
+                    }),
+            ),
         )
     }
 }

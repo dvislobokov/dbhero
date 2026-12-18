@@ -19,3 +19,12 @@ INSERT INTO orders SELECT id,id,12.30 FROM customers;
 
 CREATE TABLE qa_edits(id int, tag varchar(12), label varchar(160) NOT NULL, note varchar(80) DEFAULT 'new', raw varbinary(8), next_id int GENERATED ALWAYS AS (id+1) STORED, PRIMARY KEY(id,tag)) ENGINE=InnoDB;
 INSERT INTO qa_edits(id,tag,label,raw) VALUES (1,'a','first',X'00ff'),(1,'b','second',NULL),(2,'b','third',NULL);
+
+CREATE TABLE qa_documents(
+  id int PRIMARY KEY, payload JSON,
+  state enum('draft','a,b','it''s','','NULL','готов','C:\\path','line\nend') DEFAULT 'draft'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+INSERT INTO qa_documents(id,payload) VALUES(1,'{"items":[{"id":42}]}');
+CREATE TABLE qa_keyless(id int AUTO_INCREMENT, sample JSON, KEY by_id(id)) ENGINE=InnoDB;
+CREATE TABLE qa_duplicates(label varchar(100), note varchar(100)) ENGINE=InnoDB;
+INSERT INTO qa_duplicates VALUES ('same',NULL), ('same',NULL);

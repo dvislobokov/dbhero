@@ -167,6 +167,7 @@ messages! {
     switch_connection => "Switch to connection", "Перейти к подключению";
     new_console => "New SQL console", "Новая SQL-консоль";
     refresh_objects => "Refresh objects", "Обновить объекты";
+    catalog_unavailable => "Could not load objects", "Не удалось загрузить объекты";
     copy_database => "Copy database name", "Копировать имя базы";
     schema_sql => "List schema objects in SQL", "Объекты схемы в SQL";
     connection_console => "New console for connection", "Новая SQL-консоль подключения";
@@ -281,11 +282,10 @@ messages! {
     node_type => "Missing plan node type", "У узла нет типа";
     no_plan => "PostgreSQL returned no plan", "PostgreSQL не вернул план";
     no_plan_tree => "Missing plan tree in response", "В ответе нет дерева плана";
-    enter_select => "Enter a SELECT statement to see its plan", "Введите SELECT для построения плана";
     estimate => "EXPLAIN · estimate", "EXPLAIN · оценка";
     analyze => "EXPLAIN ANALYZE · execute", "EXPLAIN ANALYZE · выполнить";
     analyze_question => "Run EXPLAIN ANALYZE?", "Выполнить EXPLAIN ANALYZE?";
-    analyze_notice => "PostgreSQL will execute the full query in this session. Functions may modify data.", "PostgreSQL выполнит запрос целиком в текущем сеансе. Функции могут изменить данные.";
+    analyze_notice => "PostgreSQL will execute the statement in this session. Writes and function calls can change your data.", "PostgreSQL выполнит команду в текущем сеансе. Запись и вызовы функций могут изменить данные.";
     building_plan => "Building plan…", "Построение плана…";
     plan_ms(ms) => "{ms:.3} ms", "{ms:.3} мс";
     planning => "Planning", "Планирование";
@@ -356,6 +356,9 @@ messages! {
     connected(detail) => "Connected · {detail}", "Подключено · {detail}";
     connected_objects(count) => "Connected · objects: {count}", "Соединение установлено · объектов {count}";
     saved_profiles => "Saved", "Сохранённые";
+    show_saved_connections => "Show saved connections in Objects", "Показывать сохранённые подключения в «Объектах»";
+    show_saved_connections_note => "DB Hero connects only when you click a profile.", "DB Hero подключается к базе только при нажатии на профиль.";
+    edit_connection => "Edit connection", "Изменить подключение";
     new_connection => "New connection", "Новое подключение";
     planned_drivers => "Planned drivers", "Драйверы в планах";
     delete_profile => "Delete profile", "Удалить профиль";
@@ -493,7 +496,7 @@ messages! {
     no_schema_change => "This connection uses the database’s default schema.", "Это подключение использует схему базы по умолчанию.";
     blocked_sql => "Only a single read-only SELECT is allowed. Check the syntax and the selected database.", "Разрешён один запрос SELECT на чтение. Проверьте синтаксис и базу данных.";
     invalid_server_tls => "Check the TLS mode and CA file.", "Проверьте режим TLS и файл CA.";
-    too_many_results => "Too many result sets", "Слишком много наборов результатов";
+    results_from(n) => "Results from #{n}", "Результаты с №{n}";
 
     db_events => "Events", "События";
     synonyms => "Synonyms", "Синонимы";
@@ -507,6 +510,7 @@ messages! {
     schema_console => "New console in this schema", "Новая консоль в этой схеме";
 
     query_params => "Query parameters", "Параметры запроса";
+    run_as_written => "Run as written", "Выполнить без подстановки";
     param_value => "Value", "Значение";
     text_value => "Text", "Текст";
     number_value => "Number", "Число";
@@ -593,13 +597,47 @@ messages! {
 
     next_signature => "Next overload · Ctrl+Shift+Space", "Следующая сигнатура · Ctrl+Shift+Пробел";
 
-    editable_only => "Only base tables with a primary key and transactional storage can be edited.", "Нужна обычная таблица с первичным ключом и поддержкой транзакций.";
+    editable_only => "DB Hero cannot guarantee rollback for this object. Use the SQL console to write to it.", "Для этого объекта DB Hero не может гарантировать откат. Выполните запрос в SQL-консоли.";
+    edit_view_only => "Views are read-only in the grid. Open the underlying table to edit its rows.", "Представление доступно для просмотра. Для правки откройте исходную таблицу.";
+    edit_table_only => "Open the table in Objects to add or edit rows.", "Чтобы добавить или изменить строки, откройте таблицу в дереве объектов.";
+    edit_ambiguous => "More than one row matches the original values. No changes were saved. Use a unique key or a more specific query in the SQL console.", "Исходным значениям соответствует несколько строк. Правки не записаны. Добавьте уникальный ключ или уточните условие в SQL-консоли.";
+    edit_match_all => "No primary key. DB Hero matches all original values and rolls back if more than one row matches.", "Нет первичного ключа. DB Hero сверит все исходные значения и отменит транзакцию при нескольких совпадениях.";
     edit_refresh => "The table structure or source changed. Reload the table before editing.", "Изменилась структура таблицы или источник. Обновите таблицу перед правкой.";
     edit_key_missing => "This row has a missing or ambiguous key. Reload the table.", "Ключ строки отсутствует или неоднозначен. Обновите таблицу.";
-    edit_generated(name) => "Column “{name}” is read-only.", "Столбец «{name}» доступен только для чтения.";
-    edit_required(name) => "Enter a value for “{name}”.", "Заполните столбец «{name}».";
+    edit_enum_value(name) => "Choose a listed value for “{name}”.", "Выберите значение из списка для «{name}».";
+    edit_enum_missing => "No enum labels are available. Refresh the table structure.", "Нет доступных значений enum. Обновите структуру таблицы.";
+    json_error(line, col) => "Invalid JSON at line {line}, column {col}", "Ошибка JSON в строке {line}, столбце {col}";
+    json_format_large => "Indented JSON would exceed 16 MiB.", "Форматированный JSON превысит 16 МиБ.";
+    json_open => "Open as JSON", "Открыть как JSON";
+    json_edit => "Edit JSON", "Редактировать JSON";
+    json_search => "Find a key or value", "Найти ключ или значение";
+    json_jump => "Go to error", "К ошибке";
+    json_format => "Format", "Форматировать";
+    json_minify => "Compact", "Сжать";
+    json_path => "Copy path", "Копировать путь";
+    json_sql => "Copy SQL", "Копировать SQL";
+    json_fragment => "Copy fragment", "Копировать фрагмент";
+    json_copy => "Copy JSON", "Копировать JSON";
+    json_tree => "Tree", "Дерево";
+    json_text => "Source", "Текст";
+    json_large => "Tree unavailable for this document. The complete text is on the right.", "Дерево недоступно для этого документа. Весь текст справа.";
+    json_null => "This cell is SQL NULL. Type a JSON value to replace it.", "В ячейке SQL NULL. Для замены введите значение JSON.";
+    json_default => "This field uses the database default.", "Используется значение по умолчанию из базы.";
+    json_valid => "Valid JSON", "Корректный JSON";
+    json_container_required => "This column requires a JSON object or array.", "В этом столбце допустим только объект или массив JSON.";
+    json_object_required => "This column requires a JSON object.", "В этом столбце допустим только объект JSON.";
+    json_array_required => "This column requires a JSON array.", "В этом столбце допустим только массив JSON.";
+    json_scalar_required => "This column requires a JSON number or string.", "В этом столбце допустимо только число или строка JSON.";
+    json_no_matches => "No matches", "Нет совпадений";
+    json_checking => "Checking JSON…", "Проверка JSON…";
+    json_reset => "Reset", "Сбросить";
+    json_set_null => "Set SQL NULL", "Задать SQL NULL";
+    json_stage => "Apply to draft", "В черновик";
+    json_done => "Done", "Готово";
+    enum_choose => "Choose a value", "Выберите значение";
+    enum_search => "Find a value", "Найти значение";
+    edit_json_error(name, details) => "“{name}” · {details}", "«{name}» · {details}";
     edit_hex(name) => "Use pairs of hexadecimal digits for “{name}”, starting with 0x.", "Для «{name}» укажите 0x и пары шестнадцатеричных цифр.";
-    edit_numeric(name) => "Check the numeric value in “{name}”.", "Проверьте число в столбце «{name}».";
     edit_conflict => "The row was changed or removed by another session. Reload it to see the current values.", "Другая сессия изменила или удалила строку. Обновите данные для сверки.";
     edit_count(n) => "One affected row expected, got {n}.", "Ожидалось изменение одной строки, затронуто {n}.";
     edit_failure(n) => "Change {n} failed.", "Не прошла правка № {n}.";
@@ -611,6 +649,9 @@ messages! {
     edit_active => "Editing", "Правка";
     edit_manual => "Review before saving", "Запись с подтверждением";
     edit_insert_hint => "Add row · Insert", "Добавить строку · Insert";
+    edit_delete_hint => "Delete row · Delete", "Удалить строку · Delete";
+    edit_revert_hint(key) => "Revert row · {key}+Z", "Отменить правку строки · {key}+Z";
+    edit_review_hint(key) => "Review SQL and commit · {key}+S", "Проверить SQL и записать · {key}+S";
     edit_cell_hint => "Double-click or F2 to edit", "Двойной щелчок или F2 для правки";
     edit_cell_keys => "Enter to stage · Tab for next cell · Esc to cancel", "Enter — в список · Tab — дальше · Esc — отмена";
     edit_null => "Set to NULL", "Установить NULL";
@@ -619,7 +660,6 @@ messages! {
     edit_delete => "Delete row", "Удалить строку";
     edit_undo => "Revert row", "Вернуть строку";
     edit_reset => "Discard all", "Отменить всё";
-    edit_preview(n) => "Review ({n})", "Проверить ({n})";
     edit_apply => "Commit", "Записать";
     edit_progress => "Committing changes…", "Сохраняю изменения…";
     edit_wait => "Wait for the transaction to finish.", "Дождитесь завершения транзакции.";

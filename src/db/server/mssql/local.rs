@@ -361,6 +361,7 @@ impl edit::Transaction for Session {
             &mut grid,
             self.timeout.or(Some(Duration::from_secs(30))),
         )?;
+        ensure!(grid.rows.len() <= 1, tr::edit_ambiguous());
         Ok(grid.rows.len() == 1 && grid.rows[0].as_slice() == original)
     }
     fn write(&mut self, sql: &edit::Sql) -> Result<u64> {

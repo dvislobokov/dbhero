@@ -11,6 +11,17 @@ mod sqlite;
 #[cfg(test)]
 mod tests;
 
+// Limit retained snapshots and temporary files, never execution. This applies
+// both within a single driver response and across a script of many requests.
+const RESULT_LIMIT: usize = 64;
+
+pub(crate) fn retain_result<T>(sets: &mut std::collections::VecDeque<T>, value: T) {
+    if sets.len() == RESULT_LIMIT {
+        sets.pop_front();
+    }
+    sets.push_back(value);
+}
+
 #[derive(Debug)]
 pub(crate) struct SessionEnded;
 impl std::fmt::Display for SessionEnded {

@@ -128,6 +128,11 @@ impl Field {
                 |d, v| d.light = v,
                 cx,
             ),
+            Self::SavedConnections => self.toggle(
+                d.show_saved_connections,
+                |d, v| d.show_saved_connections = v,
+                cx,
+            ),
             Self::Motion => self.toggle(d.motion, |d, v| d.motion = v, cx),
             Self::Panels => self.toggle(d.translucent, |d, v| d.translucent = v, cx),
             Self::SqlBackground => {

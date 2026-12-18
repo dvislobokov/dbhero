@@ -37,7 +37,7 @@ impl Console {
                 if let Some(schema) = &read.schema {
                     // Check first, so an unavailable schema cannot silently change the path.
                     let ok: bool = client.query_one(
-                        "SELECT EXISTS(SELECT FROM pg_catalog.pg_namespace WHERE nspname::text=$1 AND pg_catalog.has_schema_privilege(oid,'USAGE'))",
+                        "SELECT pg_catalog.has_schema_privilege($1::text,'USAGE')",
                         &[schema],
                     ).await?.try_get(0)?;
                     ensure!(ok, tr::schema_missing(schema));
@@ -79,14 +79,7 @@ impl Console {
         out: &mut Results,
         status: &mut Status,
     ) -> Result<()> {
-        let command = read
-            .text()
-            .split_ascii_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_ascii_uppercase();
-        let ending_transaction =
-            matches!(command.as_str(), "ROLLBACK" | "COMMIT" | "END" | "ABORT");
+        let (ending_transaction, changes_path) = session_effects(read.text());
         // A failed transaction rejects all queries except recovery commands.
         // Apply any new picker choice on the next regular statement.
         if !ending_transaction {
@@ -95,10 +88,10 @@ impl Console {
         let _registration = self.register(cancel)?;
         out.namespace = status.namespace.clone();
         let sql = &read.sql;
-        self.rt.block_on(stream(&self.client, sql, cancel, out))?;
-        status.observe(sql, crate::editor::Dialect::Pg);
+        self.rt
+            .block_on(stream(&self.client, sql, cancel, out, status))?;
         // Keep explicit SET search_path and transaction-local changes visible.
-        if ending_transaction || matches!(command.as_str(), "SET" | "RESET" | "DISCARD") {
+        if changes_path || ending_transaction && !status.transaction {
             status.namespace = self.rt.block_on(current(&self.client))?;
             out.namespace = status.namespace.clone();
         }
@@ -117,10 +110,6 @@ impl Console {
         let client = &self.client;
         self.rt.block_on(async {
             let sql = read.text();
-            let check = client
-                .prepare(&format!("SELECT * FROM (\n{sql}\n) AS db_hero_check"))
-                .await?;
-            ensure!(check.params().is_empty(), tr::missing_parameters());
             cancel.check()?;
             let options = if analyze {
                 "ANALYZE, BUFFERS, FORMAT JSON"
@@ -180,33 +169,95 @@ async fn current(client: &AsyncClient) -> Result<Namespace> {
     })
 }
 
-async fn stream(client: &AsyncClient, sql: &str, cancel: &Cancel, out: &mut Results) -> Result<()> {
-    // Describe without executing. Simple-query text then preserves server
-    // formatting even for extension types without a Rust binary decoder.
-    let statement = client.prepare(sql).await?;
-    ensure!(statement.params().is_empty(), tr::missing_parameters());
-    let columns = statement.columns();
+// Avoid injecting a SELECT after arbitrary SET commands. In particular a
+// transaction can still set its isolation level until the first query.
+fn session_effects(sql: &str) -> (bool, bool) {
+    let tokens = crate::editor::context::tokenize(sql, 0, crate::editor::Dialect::Pg, true)
+        .unwrap_or_default();
+    let mut words = tokens.iter().map(|t| t.key.as_str()).filter(|w| *w != ";");
+    match words.next() {
+        Some("ROLLBACK" | "COMMIT" | "END" | "ABORT") => (true, false),
+        Some("DISCARD") => (false, words.next() == Some("ALL")),
+        Some("SET" | "RESET") => {
+            let mut setting = words.next();
+            if matches!(setting, Some("LOCAL" | "SESSION")) {
+                setting = words.next();
+            }
+            (
+                false,
+                matches!(
+                    setting,
+                    Some("SEARCH_PATH" | "SCHEMA" | "ROLE" | "AUTHORIZATION" | "ALL")
+                ),
+            )
+        }
+        _ => (false, false),
+    }
+}
+
+async fn stream(
+    client: &AsyncClient,
+    sql: &str,
+    cancel: &Cancel,
+    out: &mut Results,
+    status: &mut Status,
+) -> Result<()> {
+    // Let PostgreSQL parse the original SQL. Each result describes its own
+    // columns, including statements that depend on earlier commands in a batch.
+    let mut kinds = Vec::new();
+    let mut binary_copy = false;
     cancel.check()?;
     let stream = client.simple_query_raw(sql).await?;
     tokio::pin!(stream);
-    while let Some(message) = stream.try_next().await? {
+    let mut error = None;
+    loop {
+        let message = match stream.try_next().await {
+            Ok(Some(message)) => message,
+            Ok(None) => break,
+            // A server error is followed by ReadyForQuery. Consume it to
+            // distinguish a failed open transaction from an automatic rollback.
+            Err(e) if e.as_db_error().is_some() && error.is_none() => {
+                error = Some(e);
+                continue;
+            }
+            Err(e) => return Err(error.unwrap_or(e).into()),
+        };
+        if matches!(message, SimpleQueryMessage::CopyIn) {
+            // The console has no stdin data stream. End COPY explicitly so a
+            // subsequent user command cannot be consumed as input.
+            client.reject_copy_in("No input stream for COPY FROM STDIN")?;
+            continue;
+        }
         cancel.check()?;
         match message {
+            SimpleQueryMessage::CopyOut { binary } => {
+                binary_copy = binary;
+                out.columns(vec!["COPY".into()])?;
+            }
+            SimpleQueryMessage::CopyData(bytes) => {
+                let cell = match std::str::from_utf8(&bytes) {
+                    Ok(text) if !binary_copy => {
+                        Cell::new(text.strip_suffix('\n').unwrap_or(text), Kind::Text)
+                    }
+                    _ => Cell::binary(&bytes),
+                };
+                out.row(vec![cell])?;
+            }
             SimpleQueryMessage::RowDescription(fields) => {
                 out.columns(fields.iter().map(|f| f.name().into()).collect())?;
-                out.temporal_columns(
-                    columns
-                        .iter()
-                        .map(|col| super::temporal(col.type_()))
-                        .collect(),
-                );
+                kinds.clear();
+                let mut temporal = Vec::with_capacity(fields.len());
+                for field in fields.iter() {
+                    let ty = postgres::types::Type::from_oid(field.type_oid());
+                    kinds.push(ty.as_ref().map_or(Kind::Text, super::kind));
+                    temporal.push(ty.as_ref().and_then(super::temporal));
+                }
+                out.temporal_columns(temporal);
             }
             SimpleQueryMessage::Row(row) => {
                 let mut cells = Vec::with_capacity(row.len());
                 for i in 0..row.len() {
-                    let kind = columns
-                        .get(i)
-                        .map_or(Kind::Text, |col| super::kind(col.type_()));
+                    let kind = kinds.get(i).copied().unwrap_or(Kind::Text);
                     cells.push(match row.try_get(i)? {
                         Some(value) => Cell::new(value, kind),
                         None => Cell::null(),
@@ -218,5 +269,40 @@ async fn stream(client: &AsyncClient, sql: &str, cancel: &Cancel, out: &mut Resu
             _ => {}
         }
     }
+    if let Some(state) = stream.transaction_status() {
+        status.transaction = matches!(state, b'T' | b'E');
+    }
+    if let Some(error) = error {
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Requires the isolated PostgreSQL fixture without SELECT on pg_class"]
+fn restricted_object_catalog() -> Result<()> {
+    let source = crate::db::lab::postgres()?;
+    let cancel = Cancel::default();
+    let catalog = crate::catalog::Prepared::open(&source, &cancel)?;
+    assert!(catalog.state.refresh_error.is_some());
+    assert!(catalog.tables.is_empty());
+    assert_eq!(catalog.state.namespace.database, source.label());
+    let session = crate::db::console::Session::default();
+    let run = |sql: &str| session.execute(&source, &sql.into(), &cancel);
+    assert_eq!(run("SELECT 41+1")?[0].rows[0][0], "42");
+    let mut scoped: Read = "SELECT current_schema()".into();
+    scoped.schema = Some("public".into());
+    assert_eq!(
+        session.execute(&source, &scoped, &cancel)?[0].rows[0][0],
+        "public"
+    );
+    let error = run("SELECT * FROM pg_catalog.pg_class").unwrap_err();
+    let code = error.downcast_ref::<postgres::Error>().unwrap().code();
+    assert_eq!(
+        code,
+        Some(&postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)
+    );
+    assert_eq!(run("SELECT 2")?[0].rows[0][0], "2");
     Ok(())
 }

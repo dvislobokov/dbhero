@@ -86,7 +86,7 @@ pub(super) fn table_bytes(t: &Table) -> usize {
         + t.fields.capacity() * size_of::<db::edit::Field>()
         + t.fields
             .iter()
-            .map(|f| f.name.capacity() + f.ty.capacity())
+            .map(|f| f.name.capacity() + f.ty.capacity() + f.editor.heap_bytes())
             .sum::<usize>()
         + t.links.capacity() * size_of::<db::Link>()
         + t.links

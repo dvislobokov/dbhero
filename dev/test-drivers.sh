@@ -35,8 +35,8 @@ DBHERO_MYSQL_PORT=$(port "${ids[2]}" 3306)
 DBHERO_TDS_PORT=$(port "${ids[3]}" 1433)
 export DBHERO_PG_PORT DBHERO_MARIA_PORT DBHERO_MYSQL_PORT DBHERO_TDS_PORT
 pg() { docker exec -i -e PGPASSWORD="$admin" "${ids[0]}" psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -d dbhero_test; }
-maria() { docker exec -i -e MYSQL_PWD="$admin" "${ids[1]}" mariadb --protocol=TCP -u root dbhero_test; }
-my() { docker exec -i -e MYSQL_PWD="$admin" "${ids[2]}" mysql --protocol=TCP -u root dbhero_test; }
+maria() { docker exec -i -e MYSQL_PWD="$admin" "${ids[1]}" mariadb --default-character-set=utf8mb4 --protocol=TCP -u root dbhero_test; }
+my() { docker exec -i -e MYSQL_PWD="$admin" "${ids[2]}" mysql --default-character-set=utf8mb4 --protocol=TCP -u root dbhero_test; }
 ms() { docker exec -i -e SQLCMDPASSWORD="$admin" "${ids[3]}" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b; }
 for db in pg maria my ms; do
     echo "Waiting for $db"
@@ -54,6 +54,9 @@ for db in maria my; do
 CREATE USER 'dbhero'@'%' IDENTIFIED BY '$DBHERO_PASSWORD';
 GRANT SELECT, SHOW VIEW, EXECUTE, CREATE, REFERENCES, INDEX ON dbhero_test.* TO 'dbhero'@'%';
 GRANT INSERT, UPDATE, DELETE ON dbhero_test.qa_edits TO 'dbhero'@'%';
+GRANT INSERT, UPDATE, DELETE ON dbhero_test.qa_documents TO 'dbhero'@'%';
+GRANT INSERT, UPDATE, DELETE ON dbhero_test.qa_keyless TO 'dbhero'@'%';
+GRANT INSERT, UPDATE, DELETE ON dbhero_test.qa_duplicates TO 'dbhero'@'%';
 SQL
 done
 ms <<SQL
@@ -124,3 +127,5 @@ REVOKE pg_read_all_stats FROM dbhero;
 REVOKE SELECT ON pg_catalog.pg_stat_activity, pg_catalog.pg_stat_database, pg_catalog.pg_database FROM PUBLIC;
 SQL
 run_tests db::stats::tests::restricted_catalog_still_opens
+pg <<<"REVOKE SELECT ON pg_catalog.pg_class, pg_catalog.pg_namespace FROM PUBLIC;"
+run_tests db::pg::console::restricted_object_catalog

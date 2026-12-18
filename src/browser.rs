@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n as tr;
+use gpui_component::tooltip::Tooltip;
 pub fn symbol(title: &str) -> &'static str {
     match title {
         db::COL => "columns",
@@ -43,15 +44,21 @@ impl Workspace {
             );
         }
         if active == Page::Data {
+            let refresh = !self.doc().busy() && !self.doc().output.editing();
             tools = tools
                 .child(div().flex_1())
                 .children(self.stop_control(cx))
-                .children(self.edit_tools(cx))
-                .when(!self.doc().busy() && !self.doc().output.editing(), |b| {
-                    b.child(
-                        p.button("refresh-table", "refresh", tr::refresh())
-                            .on_click(cx.listener(|s, _, w, cx| s.run(w, cx))),
-                    )
+                .child(
+                    p.button("refresh-table", "refresh", "")
+                        .tooltip(|w, cx| Tooltip::new(tr::refresh()).build(w, cx))
+                        .when(!refresh, |d| d.opacity(0.35))
+                        .when(refresh, |d| {
+                            d.on_click(cx.listener(|s, _, w, cx| s.run(w, cx)))
+                        }),
+                )
+                .when_some(self.edit_tools(cx), |bar, edits| {
+                    bar.child(div().w(px(1.)).h(px(20.)).mx_1().bg(p.line))
+                        .child(edits)
                 });
         }
         if active != Page::Data && table.loaded {

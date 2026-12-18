@@ -1,6 +1,6 @@
 [package]
 name = "db-hero"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 
 [features]
@@ -69,4 +69,6 @@ zip = { version = "9.9", default-features = false }
 [patch.crates-io]
 # See vendor/tiberius/DBHERO.md for the TDS cancellation and session changes.
 tiberius = { path = "vendor/tiberius" }
+# Expose column types on simple queries without preparing console SQL first.
+tokio-postgres = { path = "vendor/tokio-postgres" }
 xattr = { path = "vendor/xattr-compat" }

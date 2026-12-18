@@ -85,6 +85,7 @@ impl AssetSource for Icons {
             "fit" => "M9 3H3v6M15 3h6v6M21 15v6h-6M9 21H3v-6M8 9h8v6H8z",
             "arrange" => "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
             "minus" => "M4 12h16",
+            "submit-rows" => "M4 20h16M12 16V4M5 11l7-7 7 7",
             "sessions" => "M2 3h20v16H2zM2 8h20M6 3v16M9 14h2l2-3 2 5 2-2h2",
             "schema" => "M8 2h8v6H8zM2 16h7v6H2zM15 16h7v6h-7zM12 8v4M5.5 16v-4h13v4",
             "folder" => "M2 5h8l2 3h10v12H2Z",

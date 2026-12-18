@@ -1,6 +1,7 @@
 //! Console commands can have side effects, including SELECTs which advance a
 //! sequence. Retain the output instead of re-running SQL for paging or export.
 use super::*;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex};
@@ -149,7 +150,7 @@ pub(in crate::db) struct Results {
     pub namespace: Namespace,
     pub(super) pages: Option<FirstPages>,
     limit: usize,
-    sets: Vec<Grid>,
+    sets: VecDeque<Grid>,
     current: Option<Capture>,
     affected: Option<u64>,
 }
@@ -160,7 +161,7 @@ impl Results {
             namespace,
             pages: None,
             limit,
-            sets: vec![],
+            sets: VecDeque::new(),
             current: None,
             affected: None,
         }
@@ -168,7 +169,7 @@ impl Results {
 
     fn finish_set(&mut self) -> Result<()> {
         if let Some(set) = self.current.take() {
-            self.sets.push(set.finish(&self.namespace)?);
+            retain_result(&mut self.sets, set.finish(&self.namespace)?);
         }
         Ok(())
     }
@@ -189,7 +190,7 @@ impl Results {
             self.row(vec![value])?;
         }
         self.finish_set()?;
-        Ok(self.sets)
+        Ok(self.sets.into())
     }
 }
 impl RowSink for Results {
@@ -199,9 +200,9 @@ impl RowSink for Results {
 
     fn columns(&mut self, names: Vec<String>) -> Result<()> {
         self.finish_set()?;
-        ensure!(self.sets.len() < 64, tr::too_many_results());
         self.current = Some(Capture {
             grid: Grid {
+                result_index: self.sets.back().map_or(0, |g| g.result_index + 1),
                 columns: names,
                 limit: self.limit,
                 ..Grid::default()
@@ -221,13 +222,13 @@ impl RowSink for Results {
         capture.push(row)?;
         if capture.len == self.limit
             && let Some(pages) = &self.pages
-            && pages.base + self.sets.len() < 64
+            && pages.base + capture.grid.result_index < RESULT_LIMIT
         {
             // Share the row Arcs. Only the final snapshot is pageable/exportable.
             let mut page = capture.grid.clone();
             page.request.limit = self.limit;
             page.request.expected = Some(self.namespace.clone());
-            let _ = pages.sender.send((pages.base + self.sets.len(), page));
+            let _ = pages.sender.send((pages.base + page.result_index, page));
         }
         Ok(())
     }

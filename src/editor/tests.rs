@@ -65,6 +65,30 @@ fn compound_bodies_stay_together_in_scripts() {
 }
 
 #[test]
+fn executable_comments_and_compound_postgres_sql_reach_the_engine_intact() {
+    let body = "CREATE FUNCTION f(x int) RETURNS int LANGUAGE SQL BEGIN ATOMIC SELECT CASE WHEN x=0 THEN 1 ELSE x END; SELECT x+1; END;";
+    assert_eq!(
+        script(&format!("{body} SELECT 5;"), Pg),
+        [body, "SELECT 5;"]
+    );
+    assert_eq!(statement(body, body.find("x+1").unwrap(), Pg), body);
+    let rule = "CREATE RULE r AS ON INSERT TO t DO ALSO (NOTIFY x; NOTIFY y;);";
+    assert_eq!(script(rule, Pg), [rule]);
+    for dialect in [Mysql, Maria] {
+        assert_eq!(
+            script(
+                "/*!40101 SET @x=1 */; SELECT 1--2; -- c\nSELECT 3;",
+                dialect
+            ),
+            ["/*!40101 SET @x=1 */;", "SELECT 1--2;", "SELECT 3;"]
+        );
+    }
+    assert_eq!(script("/*M! SET @a=1 */;", Maria), ["/*M! SET @a=1 */;"]);
+    assert_eq!(script("SELECT 1 /*", Pg), ["SELECT 1 /*"]);
+    assert!(script("/* ordinary comment */ -- nothing", Pg).is_empty());
+}
+
+#[test]
 fn cursor_picks_one_statement_across_quotes_and_comments() {
     let sql = "SELECT 'один;два';\n-- ;\nSELECT $tag$;три$tag$ /* ; */;\nSELECT 4;  ";
     assert_eq!(

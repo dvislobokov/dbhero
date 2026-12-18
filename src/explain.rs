@@ -166,7 +166,7 @@ fn load(
             "explain"
         },
         || {
-            ensure!(!statement.request.text().is_empty(), tr::enter_select());
+            ensure!(!statement.request.text().is_empty(), tr::enter_sql());
             let (data, ns) = session.plan(source, &statement.request, analyze, cancel)?;
             let sql = statement.original_sql();
             let plan = match data {

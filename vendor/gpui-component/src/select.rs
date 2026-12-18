@@ -235,7 +235,7 @@ where
             }
 
             _ = state.update(cx, |this, cx| {
-                this.open = false;
+                this.dismiss_menu(cx);
                 this.focus(window, cx);
             });
         });
@@ -648,6 +648,35 @@ where
         self.focus_handle.focus(window);
     }
 
+    /// Open a select when a data grid enters edit mode via double click or F2.
+    pub fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.options.disabled {
+            self.open = true;
+            // A grid can open the menu before the select's first render.
+            // A searchable list needs to focus its input from the first key.
+            self.list
+                .update(cx, |list, cx| list.set_searchable(self.searchable, cx));
+            self.list.focus_handle(cx).focus(window);
+            cx.notify();
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// True while the select, its popup, or its search field has focus.
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.is_focused(window) || self.list.read(cx).is_focused(window, cx)
+    }
+
+    fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.open) {
+            cx.emit(DismissEvent);
+            cx.notify();
+        }
+    }
+
     fn update_selected_value(&mut self, _: &Window, cx: &App) {
         self.selected_value = self
             .selected_index(cx)
@@ -657,7 +686,7 @@ where
 
     fn on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // When the select and dropdown menu are both not focused, close the dropdown menu.
-        if self.list.read(cx).is_focused(window, cx) || self.focus_handle.is_focused(window) {
+        if self.is_focused(window, cx) {
             return;
         }
 
@@ -670,8 +699,7 @@ where
             });
         }
 
-        self.open = false;
-        cx.notify();
+        self.dismiss_menu(cx);
     }
 
     fn up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
@@ -719,8 +747,7 @@ where
             cx.propagate();
         }
 
-        self.open = false;
-        cx.notify();
+        self.dismiss_menu(cx);
     }
 
     fn clean(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {

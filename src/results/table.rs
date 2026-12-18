@@ -164,15 +164,12 @@ impl Workspace {
         {
             let out = &self.doc().output;
             let change = out.change(row);
-            let insert = change.is_some_and(|c| c.action == db::edit::Action::Insert);
             let deleted = change.is_some_and(|c| c.action == db::edit::Action::Delete);
             let t = &self.tables[index];
             let field = &t.fields[col];
-            let writable =
-                !deleted && !field.generated && (insert || !t.primary.contains(&field.name));
             menu = menu
                 .separator()
-                .when(writable, |menu| {
+                .when(!deleted, |menu| {
                     menu.item(action(
                         tr::edit_data().into(),
                         Box::new(move |s, w, cx| {
@@ -181,12 +178,15 @@ impl Workspace {
                         }),
                     ))
                 })
-                .when(writable && field.nullable, |menu| {
-                    menu.item(action(
-                        tr::edit_null().into(),
-                        Box::new(move |s, w, cx| s.set_cell_null(row, col, w, cx)),
-                    ))
-                })
+                .when(
+                    !deleted && !matches!(field.editor, db::edit::Editor::Enum(_)),
+                    |menu| {
+                        menu.item(action(
+                            tr::edit_null().into(),
+                            Box::new(move |s, w, cx| s.set_cell_null(row, col, w, cx)),
+                        ))
+                    },
+                )
                 .item(
                     action(
                         tr::edit_update().into(),
@@ -199,7 +199,7 @@ impl Workspace {
                 )
                 .item(action(
                     tr::edit_insert().into(),
-                    Box::new(|s, w, cx| s.edit_selected(true, w, cx)),
+                    Box::new(|s, w, cx| s.add_row(w, cx)),
                 ))
                 .item(
                     action(

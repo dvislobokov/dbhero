@@ -153,6 +153,7 @@ pub(super) struct Output {
     pending: Option<Browse>,
     predicate: Option<table::Filter>,
     sets: Vec<Set>,
+    omitted_results: usize,
     tabs_scroll: ScrollHandle,
     active_set: usize,
     preview_sets: Option<tabs::Preview>,
@@ -206,6 +207,7 @@ impl Output {
             pending: None,
             predicate: None,
             sets: vec![],
+            omitted_results: 0,
             tabs_scroll: ScrollHandle::new(),
             active_set: 0,
             preview_sets: None,
@@ -261,6 +263,7 @@ impl Output {
             }
             *current = page;
         } else {
+            self.omitted_results = sets.first().map_or(0, |set| set.grid.result_index);
             let (index, same_page) = tabs::replace(
                 &mut self.sets,
                 sets,
@@ -399,7 +402,22 @@ impl Workspace {
                 && owner.read(cx).doc().id == id
                 && Arc::ptr_eq(&owner.read(cx).doc().output.grid, &grid)
             {
-                if let Target::Cell(..) = target {
+                if let Target::Cell(i, j) = target {
+                    if owner.read(cx).json_available(i, j) {
+                        let view = view.clone();
+                        let original = grid.clone();
+                        menu = menu.item(PopupMenuItem::new(tr::json_open()).on_click(
+                            move |_, w, cx| {
+                                let _ = view.update(cx, |v, cx| {
+                                    if v.doc().id == id
+                                        && Arc::ptr_eq(&v.doc().output.grid, &original)
+                                    {
+                                        v.open_json(i, j, w, cx);
+                                    }
+                                });
+                            },
+                        ));
+                    }
                     for (label, headers) in [(tr::copy_area(), false), (tr::copy_headings(), true)]
                     {
                         let v = view.clone();
@@ -571,7 +589,10 @@ impl Workspace {
                     EnterAction::NextRow => tr::grid_move_down(),
                 };
                 line = line.child(div().truncate().child(hint));
-            } else if self.editable_table(cx) && !out.pending_edits() && out.edits.notice.is_none()
+            } else if !grid.rows.is_empty()
+                && self.editable_table(cx)
+                && !out.pending_edits()
+                && out.edits.notice.is_none()
             {
                 line = line.child(div().truncate().child(tr::edit_cell_hint()));
             }
@@ -606,10 +627,10 @@ impl Workspace {
                     .child(
                         div()
                             .id("query-error")
-                            .cursor_pointer()
                             .flex_1()
                             .text_color(p.bad)
-                            .line_clamp(3)
+                            .when(data, |d| d.max_h(px(124.)).overflow_y_scroll())
+                            .when(!data, |d| d.cursor_pointer().line_clamp(3))
                             .child(msg.clone())
                             .on_click(cx.listener(|s, _, w, cx| {
                                 let doc = s.doc();
@@ -775,6 +796,18 @@ impl Workspace {
                         for slot in &slots {
                             let j = slot.id;
                             let pos = slot.position;
+                            if let Some(choice) = workspace.doc().output.cell_choice(i, j) {
+                                line = line.child(
+                                    cell(slot.x, slot.width)
+                                        .id(("editing-enum", j))
+                                        .flex()
+                                        .px_0()
+                                        .occlude()
+                                        .bg(p.bg)
+                                        .child(choice),
+                                );
+                                continue;
+                            }
                             if let Some(input) = workspace.doc().output.cell_input(i, j) {
                                 let invalid = workspace.doc().output.input_error().is_some();
                                 line = line.child(
@@ -846,6 +879,7 @@ impl Workspace {
                             line = line.child(
                                 cell(slot.x, slot.width)
                                     .id(SharedString::from(format!("cell:{i}:{j}")))
+                                    .debug_selector(move || format!("result-cell-{i}-{j}"))
                                     .when(slot.pinned, |d| d.occlude().bg(bg))
                                     .cursor_pointer()
                                     .when(area.is_some_and(|a| a.contains(n, pos)), |d| {

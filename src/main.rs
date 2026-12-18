@@ -15,6 +15,7 @@ mod export;
 mod files;
 mod history;
 mod i18n;
+mod json;
 mod logging;
 mod monitor;
 mod parameters;

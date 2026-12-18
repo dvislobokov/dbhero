@@ -214,6 +214,7 @@ fn params(query: &edit::Sql) -> Result<Vec<Value>> {
 impl edit::Transaction for Conn {
     fn compare(&mut self, query: &edit::Sql, original: &[Cell]) -> Result<bool> {
         let mut rows: Vec<mysql::Row> = self.exec(&query.sql, params(query)?)?;
+        ensure!(rows.len() <= 1, tr::edit_ambiguous());
         if rows.len() != 1 {
             return Ok(false);
         }

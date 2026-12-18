@@ -60,8 +60,7 @@ fn format_value(cell: &db::Cell, pretty: bool) -> (&'static str, std::borrow::Co
     if pretty && text.len() <= 1024 * 1024 {
         let value = text.trim();
         if value.starts_with(['[', '{'])
-            && let Ok(json) = serde_json::from_str::<serde_json::Value>(value)
-            && let Ok(out) = serde_json::to_string_pretty(&json)
+            && let Ok(out) = crate::json::format(value, true)
         {
             return ("JSON", out.into());
         }
@@ -231,6 +230,16 @@ impl Workspace {
                     data.label,
                     grid.rows[i][j].len()
                 )))
+                .when(self.json_available(i, j), |bar| {
+                    bar.child(
+                        p.button("json-editor", "code", "")
+                            .px_1()
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new(tr::json_open()).build(w, cx)
+                            })
+                            .on_click(cx.listener(move |v, _, w, cx| v.open_json(i, j, w, cx))),
+                    )
+                })
                 .child(
                     p.button("format-value", "format", "")
                         .px_1()

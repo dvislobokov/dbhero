@@ -338,7 +338,7 @@ mod tests {
                 cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
             let shell = cx.new(|cx| {
                 let mut s = Shell::empty(Default::default(), false, w, cx);
-                s.add("Demo".into(), view.clone(), w, cx);
+                s.add("Demo".into(), view.clone(), None, w, cx);
                 s
             });
             fixture = Some((shell.clone(), view));

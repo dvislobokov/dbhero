@@ -19,6 +19,36 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    // A console only needs a connection. Initial introspection can fail even
+    // for a valid login. On refresh, keep the old catalog on any error.
+    pub fn open(source: &Source, cancel: &db::Cancel) -> anyhow::Result<Self> {
+        let result = source.catalog_cancel(cancel);
+        cancel.check()?;
+        Self::from_initial_catalog(source, result)
+    }
+
+    fn from_initial_catalog(
+        source: &Source,
+        result: anyhow::Result<db::Catalog>,
+    ) -> anyhow::Result<Self> {
+        let error = match result {
+            Ok(catalog) => return Ok(Self::new(source, catalog)),
+            Err(error) => error,
+        };
+        let Some(db::CatalogUnavailable(namespace)) = error.downcast_ref() else {
+            return Err(error);
+        };
+        let mut prepared = Self::new(
+            source,
+            db::Catalog {
+                namespace: namespace.clone(),
+                ..Default::default()
+            },
+        );
+        prepared.state.refresh_error = Some(format!("{error:#}"));
+        Ok(prepared)
+    }
+
     pub fn new(source: &Source, catalog: db::Catalog) -> Self {
         let db::Catalog {
             tables,
@@ -744,6 +774,28 @@ mod tests {
         assert_eq!(
             state.pending().copied().collect::<Vec<_>>(),
             [Request::Refresh]
+        );
+    }
+
+    #[test]
+    fn a_denied_catalog_keeps_the_console_database_but_a_failed_login_is_fatal() {
+        use super::{Prepared, db};
+        let source = db::Source::demo();
+        let namespace = db::Namespace::fixed("shop".into(), "main".into());
+        let error = anyhow::anyhow!("denied").context(db::CatalogUnavailable(namespace.clone()));
+        let prepared = Prepared::from_initial_catalog(&source, Err(error)).unwrap();
+        assert_eq!(prepared.state.namespace, namespace);
+        assert!(prepared.tables.is_empty() && prepared.preferred.is_none());
+        assert!(
+            prepared
+                .state
+                .refresh_error
+                .as_deref()
+                .unwrap()
+                .contains("denied")
+        );
+        assert!(
+            Prepared::from_initial_catalog(&source, Err(anyhow::anyhow!("login failed"))).is_err()
         );
     }
 

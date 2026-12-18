@@ -57,7 +57,7 @@ impl Workspace {
                 let value = input(tr::param_value(), "", w, cx);
                 cx.subscribe_in(&value, w, |s, _, event: &InputEvent, w, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {
-                        s.accept_parameters(w, cx);
+                        s.accept_parameters(true, w, cx);
                     }
                 })
                 .detach();
@@ -85,24 +85,26 @@ impl Workspace {
         }
         cx.notify();
     }
-    fn accept_parameters(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn accept_parameters(&mut self, substitute: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(mut dialog) = self.parameters.take() else {
             return;
         };
         let mut values = HashMap::new();
-        for field in &dialog.fields {
-            let Some(sql) = literal(
-                dialog.batch.draft.dialect,
-                field.kind,
-                &field.value.read(cx).value(),
-            ) else {
-                dialog.error = Some(tr::bad_value(&field.name));
-                field.value.update(cx, |v, cx| v.focus(w, cx));
-                self.parameters = Some(dialog);
-                cx.notify();
-                return;
-            };
-            values.insert(field.name.clone(), sql);
+        if substitute {
+            for field in &dialog.fields {
+                let Some(sql) = literal(
+                    dialog.batch.draft.dialect,
+                    field.kind,
+                    &field.value.read(cx).value(),
+                ) else {
+                    dialog.error = Some(tr::bad_value(&field.name));
+                    field.value.update(cx, |v, cx| v.focus(w, cx));
+                    self.parameters = Some(dialog);
+                    cx.notify();
+                    return;
+                };
+                values.insert(field.name.clone(), sql);
+            }
         }
         self.close_parameter_panel(dialog.fields, dialog.error, cx);
         let batch = dialog.batch;
@@ -206,12 +208,18 @@ impl Workspace {
                     .justify_end()
                     .p_4()
                     .child(
+                        p.button("run-raw", "", tr::run_as_written())
+                            .debug_selector(|| "run-without-substitution".to_owned())
+                            .on_click(cx.listener(|s, _, w, cx| s.accept_parameters(false, w, cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(
                         p.button("dismiss-params", "", tr::cancel())
                             .on_click(cx.listener(|s, _, w, cx| s.dismiss_parameters(w, cx))),
                     )
                     .child(
                         p.primary_button("submit-params", tr::run())
-                            .on_click(cx.listener(|s, _, w, cx| s.accept_parameters(w, cx))),
+                            .on_click(cx.listener(|s, _, w, cx| s.accept_parameters(true, w, cx))),
                     ),
             );
         motion::dialog(panel).p_4()

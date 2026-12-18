@@ -12,7 +12,7 @@ fn scalar(session: &Session, source: &Source, sql: &str) -> Result<String> {
 }
 
 #[test]
-#[ignore = "Requires SQL Server fixture"]
+#[ignore = "Requires SQL Server"]
 fn mssql_console() -> Result<()> {
     let source = network(Engine::Ms)?;
     let session = Session::default();
@@ -45,14 +45,9 @@ fn mssql_console() -> Result<()> {
         run("DECLARE @i int=7; SELECT @i; SELECT @i+1;")?[1].rows[0][0],
         "8"
     );
-    let g = run("EXEC dbo.qa_list;")?.remove(0);
-    assert_eq!(g.rows.len(), g.request.limit);
-    assert!(g.truncated);
-    let mut next = g.request;
-    next.offset = 1200;
-    assert_eq!(source.page(next, &Cancel::default())?.rows.len(), 5);
+    assert_eq!(run("EXEC sp_executesql N'SELECT 42'")?[0].rows[0][0], "42");
     run("SET SHOWPLAN_ALL ON;")?;
-    let plan = run("SELECT * FROM dbo.customer_names;")?;
+    let plan = run("SELECT * FROM #qa;")?;
     assert!(plan[0].columns.iter().any(|name| name == "PhysicalOp"));
     run("SET SHOWPLAN_ALL OFF;")?;
     assert_eq!(scalar(&session, &source, "SELECT @@SPID")?, first);
@@ -96,6 +91,25 @@ fn mssql_console() -> Result<()> {
     assert_eq!(scalar(&session, &source, "SELECT @@SPID")?, first);
     run("DELETE FROM #qa")?;
     run("DROP TABLE #qa")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires SQL Server fixture"]
+fn mssql_console_procedure_pages() -> Result<()> {
+    let source = network(Engine::Ms)?;
+    let session = Session::default();
+    let run = |sql: &str| session.execute(&source, &sql.into(), &Cancel::default());
+    let g = run("EXEC dbo.qa_list;")?.remove(0);
+    assert_eq!(g.rows.len(), g.request.limit);
+    assert!(g.truncated);
+    let mut next = g.request;
+    next.offset = 1200;
+    assert_eq!(source.page(next, &Cancel::default())?.rows.len(), 5);
+    run("SET SHOWPLAN_ALL ON;")?;
+    let plan = run("SELECT * FROM dbo.customer_names;")?;
+    assert!(plan[0].columns.iter().any(|name| name == "PhysicalOp"));
+    run("SET SHOWPLAN_ALL OFF;")?;
     Ok(())
 }
 
@@ -235,10 +249,63 @@ fn postgres_console() -> Result<()> {
     run("CREATE TEMP TABLE qa_session (id int)")?;
     run("INSERT INTO qa_session VALUES (10)")?;
     run("COMMIT")?;
+    let copy = run("COPY (SELECT id FROM qa_session) TO STDOUT WITH (FORMAT CSV, HEADER)")?;
+    assert_eq!(copy[0].rows[0][0], "id");
+    assert_eq!(copy[0].rows[1][0], "10");
+    let binary = run("COPY (SELECT 1) TO STDOUT WITH (FORMAT BINARY)")?;
+    assert_eq!(binary[0].rows[0][0].kind, Kind::Binary);
+    run("BEGIN READ WRITE")?;
+    let rejected = run("COPY qa_session FROM STDIN").unwrap_err();
+    assert!(
+        rejected
+            .downcast_ref::<::postgres::Error>()
+            .unwrap()
+            .as_db_error()
+            .is_some()
+    );
+    assert!(s.status().unwrap().transaction);
+    run("/* recover */ ROLLBACK;")?;
+    assert!(!s.status().unwrap().transaction);
+    assert_eq!(scalar(&s, &source, "SELECT pg_backend_pid()")?, id);
+    run("BEGIN")?;
+    run("SET LOCAL application_name='dbhero_qa'")?;
+    run("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")?;
+    run("ROLLBACK")?;
     run("BEGIN READ WRITE")?;
     run("UPDATE qa_session SET id=12")?;
     assert_eq!(scalar(&s, &source, "SELECT id FROM qa_session")?, "12");
     run("ROLLBACK")?;
+    assert_eq!(scalar(&s, &source, "SELECT id FROM qa_session")?, "10");
+    let results = run(
+        "BEGIN READ WRITE; ALTER TABLE qa_session ADD COLUMN notes text;
+         UPDATE qa_session SET id=id+1, notes='ok' RETURNING id, notes;
+         SELECT true, current_date, NULL::integer; ROLLBACK;",
+    )?;
+    assert_eq!(results.len(), 2);
+    assert!(!s.status().unwrap().transaction);
+    assert_eq!(results[0].rows[0][0], "11");
+    assert_eq!(results[0].rows[0][0].kind, Kind::Number);
+    assert_eq!(results[0].rows[0][1].kind, Kind::Text);
+    assert_eq!(results[1].rows[0][0].kind, Kind::Bool);
+    assert_eq!(results[1].temporal(1), Some(crate::db::Temporal::Date));
+    assert_eq!(results[1].rows[0][2].kind, Kind::Null);
+    assert_eq!(scalar(&s, &source, "SELECT id FROM qa_session")?, "10");
+    let plan = run("EXPLAIN (COSTS OFF) SELECT * FROM qa_session")?;
+    assert_eq!(plan[0].columns, ["QUERY PLAN"]);
+    assert!(!plan[0].rows[0][0].contains("cost="));
+    let err = run("SELECT $1::integer").unwrap_err();
+    let error = err.downcast_ref::<::postgres::Error>().unwrap();
+    assert_eq!(error.code().unwrap().code(), "42P02");
+    let (Plan::Postgres(update), _) = s.plan(
+        &source,
+        &"UPDATE qa_session SET id=77".into(),
+        false,
+        &Cancel::default(),
+    )?
+    else {
+        unreachable!()
+    };
+    assert_eq!(update[0]["Plan"]["Operation"], "Update");
     assert_eq!(scalar(&s, &source, "SELECT id FROM qa_session")?, "10");
     let (Plan::Postgres(plan), _) = s.plan(
         &source,
@@ -283,7 +350,7 @@ fn postgres_console() -> Result<()> {
     assert!(s.execute(&source, &read, &Cancel::default()).is_err());
     read.schema = Some("pg_catalog".into());
     read.schema_revision += 1;
-    read.sql = "ROLLBACK".into();
+    read.sql = "/* restore session */ ROLLBACK;".into();
     s.execute(&source, &read, &Cancel::default())?;
     assert!(!s.status().unwrap().transaction);
     read.sql = "SELECT current_schema()".into();
@@ -299,6 +366,13 @@ fn mysql_session(engine: Engine) -> Result<()> {
     let source = network(engine)?;
     let s = Session::default();
     let id = scalar(&s, &source, "SELECT CONNECTION_ID()")?;
+    let run = |sql: &str| s.execute(&source, &sql.into(), &Cancel::default());
+    run("/*!40101 SET @dbhero_qa = 41 */")?;
+    assert_eq!(scalar(&s, &source, "SELECT @dbhero_qa+1")?, "42");
+    let err = run("SELEC definitely_invalid").unwrap_err();
+    assert!(
+        matches!(err.downcast_ref::<mysql::Error>(), Some(mysql::Error::MySqlError(e)) if e.code == 1064)
+    );
     s.execute(&source, &"SET @dbhero_qa = 123".into(), &Cancel::default())?;
     assert_eq!(scalar(&s, &source, "SELECT @dbhero_qa")?, "123");
     assert_eq!(
@@ -317,4 +391,66 @@ fn mysql_console() -> Result<()> {
 #[ignore = "Requires MariaDB"]
 fn maria_console() -> Result<()> {
     mysql_session(Engine::Maria)
+}
+
+#[cfg(feature = "ui-tests")]
+#[gpui::test]
+#[ignore = "Requires PostgreSQL"]
+fn postgres_run_shortcut(cx: &mut gpui::TestAppContext) {
+    use crate::{Root, Workspace, catalog};
+    use gpui::{AppContext, ClipboardItem};
+
+    cx.update(crate::init_components);
+    let mut workspace = None;
+    let (_, cx) = cx.add_window_view(|w, cx| {
+        let source = postgres().unwrap();
+        let catalog = catalog::Prepared::open(&source, &Cancel::default()).unwrap();
+        let view = cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
+        workspace = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let view = workspace.unwrap();
+    let run = |sql: &str, cx: &mut gpui::VisualTestContext| {
+        cx.update(|w, cx| {
+            let crate::Content::Sql(console) = &view.read(cx).doc().content else {
+                unreachable!()
+            };
+            let editor = console.editor.clone();
+            editor.update(cx, |input, cx| input.focus(w, cx));
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string(sql.into()));
+        cx.simulate_keystrokes("secondary-a secondary-v secondary-a secondary-enter");
+    };
+    run("EXPLAIN (COSTS OFF) SELECT 42;", cx);
+    view.read_with(cx, |v, _| {
+        let output = &v.doc().output;
+        assert!(!output.plan.visible);
+        assert_eq!(output.grid.columns, ["QUERY PLAN"]);
+        assert!(!output.grid.rows[0][0].contains("cost="));
+    });
+    run(
+        "BEGIN READ WRITE; CREATE TEMP TABLE qa_shortcut(i int); INSERT INTO qa_shortcut VALUES (2);",
+        cx,
+    );
+    run("EXPLAIN ANALYZE UPDATE qa_shortcut SET i=i+1;", cx);
+    run("SELECT i FROM qa_shortcut;", cx);
+    view.read_with(cx, |v, _| assert_eq!(v.doc().output.grid.rows[0][0], "3"));
+    run("SELECT 1/0;", cx);
+    view.read_with(cx, |v, _| {
+        assert!(
+            v.doc()
+                .output
+                .error
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("22012")
+        );
+        assert!(v.doc().session_status().unwrap().transaction);
+    });
+    run("ROLLBACK;", cx);
+    view.read_with(cx, |v, _| {
+        assert!(v.doc().output.error.is_none());
+        assert!(!v.doc().session_status().unwrap().transaction);
+    });
 }

@@ -68,7 +68,7 @@ impl Shell {
         let task = cx.background_executor().spawn(async move {
             worker.check()?;
             let source = source.in_database(&database)?;
-            let catalog = catalog::Prepared::new(&source, source.catalog_cancel(&worker)?);
+            let catalog = catalog::Prepared::open(&source, &worker)?;
             worker.check()?;
             let history = history::History::load(&source);
             Ok::<_, anyhow::Error>((source, catalog, history))

@@ -77,15 +77,17 @@ impl Draft {
                 let mut cursor = 0;
                 let mut prepared = String::new();
                 let mut changes = vec![];
-                for (span, name) in placeholders(raw, self.dialect) {
-                    let Some(value) = values.get(&name) else {
-                        continue;
-                    };
-                    prepared.push_str(&raw[cursor..span.start]);
-                    let start = prepared.len();
-                    prepared.push_str(value);
-                    cursor = span.end;
-                    changes.push((start..prepared.len(), span));
+                if !values.is_empty() {
+                    for (span, name) in placeholders(raw, self.dialect) {
+                        let Some(value) = values.get(&name) else {
+                            continue;
+                        };
+                        prepared.push_str(&raw[cursor..span.start]);
+                        let start = prepared.len();
+                        prepared.push_str(value);
+                        cursor = span.end;
+                        changes.push((start..prepared.len(), span));
+                    }
                 }
                 prepared.push_str(&raw[cursor..]);
                 Statement {
@@ -120,9 +122,10 @@ pub(super) fn placeholders(sql: &str, d: Dialect) -> Vec<(Range<usize>, String)>
             {
                 return None;
             }
-            // PostgreSQL array slices such as a[1:upper] are not parameters.
+            // PostgreSQL array slices such as a[1:upper] and a[:upper].
             if d == Pg
-                && sql[..colon.span.start].ends_with(|c: char| c.is_alphanumeric() || c == ']')
+                && sql[..colon.span.start]
+                    .ends_with(|c: char| c.is_alphanumeric() || matches!(c, '[' | ']'))
             {
                 return None;
             }
@@ -216,6 +219,11 @@ pub struct Problem {
     mark: Option<(SharedString, Range<usize>)>,
 }
 impl Problem {
+    /// Keep the native driver code, detail and hint in grid errors too.
+    pub fn database_message(error: &anyhow::Error) -> String {
+        describe(error, "").0
+    }
+
     pub fn message(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -351,7 +359,8 @@ mod tests {
     use super::*;
     #[test]
     fn placeholders_ignore_casts_strings_comments_and_slices() {
-        let sql = "SELECT :id::int, ':not', $tag$:name$tag$, a[1:end], :имя, :id -- :end";
+        let sql =
+            "SELECT :id::int, ':not', $tag$:name$tag$, a[1:end], a[:upper], :имя, :id -- :end";
         let d = Draft {
             text: sql.into(),
             range: 0..sql.len(),

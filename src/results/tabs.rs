@@ -73,8 +73,9 @@ pub(super) fn replace(
     active: usize,
     preview: Option<Preview>,
 ) -> (usize, bool) {
+    let first = incoming.first().map_or(0, |set| set.grid.result_index);
     for (i, set) in incoming.iter_mut().enumerate() {
-        set.ordinal = i;
+        set.ordinal = first + i;
     }
     let mut focus = None;
     if let Some(p) = preview {
@@ -83,7 +84,8 @@ pub(super) fn replace(
         }
         let pins = old[..p.first].iter().filter(|s| s.pinned).count();
         for (i, provisional) in old.drain(p.first..).enumerate() {
-            if let Some(final_set) = incoming.get_mut(provisional.ordinal)
+            if let Some(index) = provisional.ordinal.checked_sub(first)
+                && let Some(final_set) = incoming.get_mut(index)
                 && final_set
                     .grid
                     .rows
@@ -93,13 +95,15 @@ pub(super) fn replace(
             {
                 final_set.layout = provisional.layout;
                 if active == p.first + i {
-                    focus = Some(pins + provisional.ordinal);
+                    focus = Some(pins + index);
                 }
             }
         }
     }
     old.retain(|s| s.pinned);
-    let next = focus.unwrap_or(old.len());
+    // When earlier tabs rolled off, show the script's final result. A user
+    // who explicitly selected a retained preview or pin keeps that selection.
+    let next = focus.unwrap_or_else(|| old.len() + if first == 0 { 0 } else { incoming.len() - 1 });
     old.append(&mut incoming);
     (next, focus.is_some())
 }
@@ -143,15 +147,14 @@ impl Workspace {
     pub(super) fn result_tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let p = self.palette();
         let out = &self.doc().output;
-        row()
+        let tabs = row()
             .id("batch-results")
             .overflow_x_scroll()
             .track_scroll(&out.tabs_scroll)
-            .flex_none()
-            .h(px(32.))
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .gap_1()
-            .px_2()
-            .bg(p.panel)
             .children(out.visible_sets().map(|(i, set)| {
                 let label = if set.pinned {
                     format!("{} · {}", set.ordinal + 1, set.timestamp)
@@ -180,7 +183,25 @@ impl Workspace {
                     .when(self.doc().is_sql(), |d| {
                         d.child(self.pin_result_button(i, cx))
                     })
-            }))
+            }));
+        row()
+            .flex_none()
+            .h(px(32.))
+            .px_2()
+            .bg(p.panel)
+            .when(
+                out.preview_sets.is_none() && out.omitted_results > 0,
+                |bar| {
+                    bar.child(
+                        div()
+                            .flex_none()
+                            .pr_2()
+                            .text_color(p.muted)
+                            .child(tr::results_from(out.omitted_results + 1)),
+                    )
+                },
+            )
+            .child(tabs)
     }
 }
 
@@ -227,6 +248,26 @@ mod tests {
         );
         assert!(Arc::ptr_eq(&layout, &tabs[2].layout));
         assert!(tabs[0].pinned);
+    }
+
+    #[test]
+    fn discarded_results_preserve_script_numbers_and_matching_preview() {
+        let mut page = set("page");
+        page.ordinal = 11;
+        let mut first = set("result 11");
+        Arc::make_mut(&mut first.grid).result_index = 10;
+        let complete = Set::new((*page.grid).clone(), Instant::now());
+        let mut tabs = vec![set("old"), set("dropped"), page];
+        let preview = Some(Preview {
+            first: 1,
+            previous: 0,
+        });
+        assert_eq!(
+            replace(&mut tabs, vec![first, complete], 2, preview),
+            (1, true)
+        );
+        assert_eq!(tabs[0].ordinal, 10);
+        assert_eq!(tabs[1].ordinal, 11);
     }
 
     #[test]

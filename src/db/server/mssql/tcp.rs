@@ -273,6 +273,7 @@ impl edit::Transaction for Session {
             })
             .await
             .context(tr::query_timeout())??;
+            ensure!(rows.len() <= 1, tr::edit_ambiguous());
             Ok(rows.len() == 1 && cells(&rows[0])? == original)
         })
     }

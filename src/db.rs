@@ -35,6 +35,18 @@ pub struct Catalog {
     /// Connectable sibling databases. Their objects are only read on expansion.
     pub siblings: Vec<String>,
 }
+
+/// Only attach this context to a metadata error after the server confirmed
+/// the connected database. Login and transport failures still prevent opening.
+#[derive(Debug)]
+pub(crate) struct CatalogUnavailable(pub Namespace);
+
+impl std::fmt::Display for CatalogUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(tr::catalog_unavailable())
+    }
+}
+
 pub const SAMPLE: &str = "SELECT id, name, email, city, orders\nFROM customers\nWHERE orders > 0\nORDER BY orders DESC\nLIMIT 100;";
 pub const LIMIT: usize = 200;
 pub const PAGE_SIZES: [usize; 5] = [50, 100, LIMIT, 500, 1000];
@@ -113,6 +125,8 @@ pub trait RowSink {
 
 #[derive(Default, Debug, Clone)]
 pub struct Grid {
+    /// Zero-based result number, including earlier results already discarded.
+    pub(crate) result_index: usize,
     pub columns: Vec<String>,
     pub rows: Vec<std::sync::Arc<Vec<Cell>>>,
     pub truncated: bool,
@@ -468,6 +482,7 @@ impl Source {
                     };
                     t.fields.push(edit::Field {
                         name: name.clone(),
+                        editor: edit::Editor::declared(&ty),
                         ty: ty.clone(),
                         nullable: pk == 0 && !r.get::<_, bool>(3)?,
                         generated: r.get::<_, i32>(4)? != 0,

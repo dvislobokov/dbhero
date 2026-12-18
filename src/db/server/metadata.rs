@@ -149,7 +149,23 @@ impl Profile {
         if !self.ms() {
             catalog.schemas.push(catalog.namespace.database.clone());
         }
-        for row in conn.meta(if self.ms() { MS_CATALOG } else { MY_CATALOG }, &[])? {
+        let rows = conn
+            .meta(if self.ms() { MS_CATALOG } else { MY_CATALOG }, &[])
+            .map_err(|error| {
+                let connected = match &conn.session {
+                    Session::Ms(client) => client.usable_after(&error),
+                    Session::My(_) => matches!(
+                        error.downcast_ref::<mysql::Error>(),
+                        Some(mysql::Error::MySqlError(_))
+                    ),
+                };
+                if connected {
+                    error.context(CatalogUnavailable(catalog.namespace.clone()))
+                } else {
+                    error
+                }
+            })?;
+        for row in rows {
             let schema = &row[0];
             if catalog.schemas.last() != Some(schema) {
                 catalog.schemas.push(schema.clone());
@@ -254,6 +270,11 @@ impl Profile {
             t.fields.push(edit::Field {
                 name: row[0].clone(),
                 ty: row[1].clone(),
+                editor: if ms {
+                    edit::Editor::declared(&row[1])
+                } else {
+                    edit::Editor::mysql(&row[1])
+                },
                 nullable: row[2].is_empty(),
                 generated: row[5] == "Y",
                 defaulted: row[6] == "Y",
@@ -301,10 +322,29 @@ impl Profile {
             )?;
             for r in &checks {
                 t.add(CHECK, r[0].clone(), r[1].clone());
+                if r[4] == "0" {
+                    edit::Editor::mark_checked_json(&mut t.fields, &r[1], true);
+                }
             }
             if !view {
                 t.ddl =
                     ms_script::table(&t, &columns, &index_rows, &fk, &checks).unwrap_or_default();
+            }
+        } else if self.engine == Engine::Maria
+            && t.fields
+                .iter()
+                .any(|f| f.ty.eq_ignore_ascii_case("longtext"))
+        {
+            // MariaDB exposes JSON as LONGTEXT with a JSON_VALID constraint.
+            // Older versions may not expose CHECK_CONSTRAINTS at all.
+            if let Ok(rows) = conn.meta(
+                "SELECT CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS
+                 WHERE CONSTRAINT_SCHEMA=? AND TABLE_NAME=?",
+                &args,
+            ) {
+                for row in rows {
+                    edit::Editor::mark_checked_json(&mut t.fields, &row[0], false);
+                }
             }
         }
         Ok(t)

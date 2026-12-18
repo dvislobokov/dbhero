@@ -152,7 +152,7 @@ impl Workspace {
         }
     }
 
-    pub fn request_batch(&mut self, mut mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
+    pub fn request_batch(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         if self.doc().busy() {
             return;
         }
@@ -163,13 +163,12 @@ impl Workspace {
         };
         let mut draft =
             Draft::capture(&c.editor, self.language.native, mode == Mode::Script, w, cx);
-        if self.source.pg()
-            && mode != Mode::Script
-            && let Some((analyze, sql)) = explain::prefix(draft.sql())
+        // Only the explicit plan action may rewrite EXPLAIN. Run always
+        // preserves the user's options, output format and following SQL.
+        if matches!(mode, Mode::Plan(_))
+            && self.source.pg()
+            && let Some((_, sql)) = explain::prefix(draft.sql())
         {
-            if mode == Mode::Current {
-                mode = Mode::Plan(analyze);
-            }
             draft.range.start = draft.range.end - sql.len();
         }
         let batch = Batch {
@@ -278,12 +277,8 @@ impl Workspace {
         if self.docs[tab].busy() || self.docs[tab].output.pending_edits() {
             return;
         }
-        if statements.is_empty() || statements.len() > 64 {
-            self.docs[tab].output.error = Some(Problem::message(if statements.is_empty() {
-                tr::enter_sql()
-            } else {
-                tr::too_many_results()
-            }));
+        if statements.is_empty() {
+            self.docs[tab].output.error = Some(Problem::message(tr::enter_sql()));
             cx.notify();
             return;
         }
@@ -366,14 +361,15 @@ pub(crate) fn execute_batch(
 ) -> (Vec<results::Set>, Option<Problem>) {
     let script = statements.len() > 1;
     let manual_plan = session.and_then(|s| s.status()).and_then(|s| s.showplan);
-    let mut sets = vec![];
+    let mut sets = std::collections::VecDeque::new();
+    let mut next = 0;
     let mut statements = statements.into_iter().enumerate();
     while let Some((n, mut statement)) = statements.next() {
         let start = Instant::now();
         let request = std::mem::take(&mut statement.request);
         let result = if let Some(session) = session {
             let preview = pages.as_ref().map(|sender| db::console::FirstPages {
-                base: sets.len(),
+                base: next,
                 sender: sender.clone(),
             });
             session.execute_streaming(source, &request, cancel, preview)
@@ -382,14 +378,11 @@ pub(crate) fn execute_batch(
         };
         match result {
             Ok(grids) => {
-                sets.extend(grids.into_iter().map(|grid| results::Set::new(grid, start)));
-                if sets.len() > 64 {
-                    sets.truncate(64);
-                    let mut problem = Problem::message(tr::too_many_results());
-                    if manual_plan.is_none() {
-                        restore_showplan(source, session, statements, &mut problem);
-                    }
-                    return (sets, Some(problem));
+                let base = next;
+                for mut grid in grids {
+                    grid.result_index += base;
+                    next = grid.result_index + 1;
+                    db::console::retain_result(&mut sets, results::Set::new(grid, start));
                 }
             }
             Err(error) => {
@@ -400,11 +393,11 @@ pub(crate) fn execute_batch(
                         restore_showplan(source, session, statements, &mut problem);
                     }
                 }
-                return (sets, Some(problem));
+                return (sets.into(), Some(problem));
             }
         }
     }
-    (sets, None)
+    (sets.into(), None)
 }
 
 // On failure respect an explicit matching OFF in the same script. Only issue

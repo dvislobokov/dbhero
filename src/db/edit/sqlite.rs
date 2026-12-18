@@ -76,7 +76,8 @@ impl Transaction for rusqlite::Transaction<'_> {
                 return Ok(false);
             }
         }
-        Ok(rows.next()?.is_none())
+        ensure!(rows.next()?.is_none(), tr::edit_ambiguous());
+        Ok(true)
     }
     fn write(&mut self, sql: &Sql) -> Result<u64> {
         Ok(self.execute(&sql.sql, params_from_iter(values(sql)?))? as u64)

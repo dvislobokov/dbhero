@@ -6,6 +6,8 @@ use crate::editor::Dialect;
 use std::{collections::BTreeMap, sync::Arc};
 mod postgres;
 mod sqlite;
+mod values;
+pub use values::{Editor, JsonRoot};
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +15,7 @@ mod tests;
 pub struct Field {
     pub name: String,
     pub ty: String,
+    pub editor: Editor,
     pub nullable: bool,
     pub generated: bool,
     pub defaulted: bool,
@@ -20,6 +23,11 @@ pub struct Field {
 impl Field {
     pub fn parse(&self, value: &str, dialect: Dialect) -> Result<Cell> {
         ensure!(!value.contains('\0'), tr::bad_value(&self.name));
+        if self.editor != Editor::Plain {
+            let cell = Cell::new(value, Kind::Text);
+            self.check_value(&cell)?;
+            return Ok(cell);
+        }
         let ty = self
             .ty
             .split(['(', ' '])
@@ -47,25 +55,27 @@ impl Field {
                 let text = match value.trim().to_ascii_lowercase().as_str() {
                     "true" | "1" | "t" => "t",
                     "false" | "0" | "f" => "f",
-                    _ => bail!(tr::bad_value(&self.name)),
+                    _ => return Ok(Cell::new(value, Kind::Text)),
                 };
                 Ok(Cell::new(text, Kind::Bool))
             }
             "smallint" | "int" | "integer" | "bigint" | "tinyint" | "mediumint" | "int2"
             | "int4" | "int8" => {
                 let s = value.trim();
-                ensure!(s.parse::<i128>().is_ok(), tr::edit_numeric(&self.name));
-                if dialect == Dialect::Sqlite {
-                    ensure!(s.parse::<i64>().is_ok(), tr::edit_numeric(&self.name));
+                // Preserve unfamiliar literals. The database decides which
+                // implicit casts and constraints apply at execution time.
+                if s.parse::<i128>().is_err()
+                    || (dialect == Dialect::Sqlite && s.parse::<i64>().is_err())
+                {
+                    return Ok(Cell::new(value, Kind::Text));
                 }
                 Ok(Cell::new(s, Kind::Number))
             }
             "real" | "numeric" | "decimal" | "double" | "float" | "float4" | "float8" => {
                 let s = value.trim();
-                ensure!(
-                    s.parse::<f64>().is_ok_and(f64::is_finite),
-                    tr::edit_numeric(&self.name)
-                );
+                if !s.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Ok(Cell::new(value, Kind::Text));
+                }
                 Ok(Cell::new(s, Kind::Number))
             }
             _ => Ok(Cell::new(value, Kind::Text)),
@@ -87,6 +97,18 @@ pub struct Change {
     pub values: BTreeMap<usize, Cell>,
 }
 
+pub fn read_only_reason(table: &Table) -> Option<&'static str> {
+    if table.view {
+        Some(tr::edit_view_only())
+    } else if !table.loaded || table.fields.is_empty() {
+        Some(tr::edit_refresh())
+    } else if !table.transactional {
+        Some(tr::editable_only())
+    } else {
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct Target {
     pub dialect: Dialect,
@@ -97,9 +119,6 @@ pub struct Target {
     pub(super) qualified: String,
 }
 impl Target {
-    pub fn writable(&self, col: usize, insert: bool) -> bool {
-        !self.fields[col].generated && (insert || !self.keys.contains(&col))
-    }
     pub(super) fn check_shape(&self, cols: &[String], keys: &[String]) -> Result<()> {
         ensure!(
             self.fields.iter().map(|f| &f.name).eq(cols.iter())
@@ -115,6 +134,53 @@ impl Target {
     fn col(&self, i: usize) -> String {
         self.dialect.ident(&self.fields[i].name, true)
     }
+
+    // Both the locking read and the write use the same original values,
+    // including when the draft changes a key. SQLite permits nullable PKs.
+    fn predicate(&self, sql: &mut Sql, row: &[Cell]) -> Result<String> {
+        ensure!(
+            row.len() == self.fields.len() && !row.is_empty(),
+            tr::edit_refresh()
+        );
+        let by_key = !self.keys.is_empty() && self.keys.iter().all(|&i| row[i].kind != Kind::Null);
+        let mut terms = Vec::new();
+        for (i, value) in row.iter().enumerate() {
+            if by_key && !self.keys.contains(&i) {
+                continue;
+            }
+            let col = self.col(i);
+            if value.kind == Kind::Null {
+                terms.push(format!("{col} IS NULL"));
+                continue;
+            }
+            let param = sql.bind(value);
+            let field = &self.fields[i];
+            terms.push(match self.dialect {
+                // Some types (json, xml) have no equality operator. Compare
+                // the same text representation returned by the grid reader.
+                Dialect::Pg if !by_key && value.kind == Kind::Text => {
+                    format!("({col} IS NOT NULL AND pg_catalog.format('%s', {col}) = {param})")
+                }
+                Dialect::Ms
+                    if matches!(
+                        field.ty.to_ascii_lowercase().as_str(),
+                        "xml" | "text" | "ntext"
+                    ) =>
+                {
+                    format!("CONVERT(nvarchar(max), {col}) = {param}")
+                }
+                Dialect::Ms if field.ty.eq_ignore_ascii_case("image") => {
+                    format!("CONVERT(varbinary(max), {col}) = {param}")
+                }
+                d if d.mysql() && field.ty.eq_ignore_ascii_case("json") => {
+                    format!("CAST({col} AS BINARY) = CAST({param} AS BINARY)")
+                }
+                _ => format!("{col} = {param}"),
+            });
+        }
+        ensure!(!terms.is_empty(), tr::edit_refresh());
+        Ok(terms.join(" AND "))
+    }
 }
 
 #[derive(Clone)]
@@ -126,12 +192,11 @@ pub struct Buffer {
 }
 impl Buffer {
     pub fn new(source: &Source, table: &Table, grid: Arc<Grid>) -> Result<Self> {
-        ensure!(
-            table.loaded && !table.view && table.transactional && !table.primary.is_empty(),
-            tr::editable_only()
-        );
+        if let Some(reason) = read_only_reason(table) {
+            bail!(reason);
+        }
         let request = &grid.request;
-        let browse = request.browse.clone().context(tr::editable_only())?;
+        let browse = request.browse.clone().context(tr::edit_table_only())?;
         ensure!(
             request.expected.is_some()
                 && request.schema.is_none()
@@ -172,8 +237,7 @@ impl Buffer {
         self.changes.iter().find(|c| c.row == row)
     }
     pub fn writable(&self, row: usize, column: usize) -> bool {
-        self.target.fields.get(column).is_some()
-            && self.target.writable(column, self.is_insert(row))
+        column < self.target.fields.len()
             && match self.change(row) {
                 Some(c) => c.action != Action::Delete,
                 None => !self.is_insert(row),
@@ -194,21 +258,6 @@ impl Buffer {
     pub fn is_insert(&self, row: usize) -> bool {
         row >= self.original.rows.len()
     }
-    fn check_key(&self, row: usize) -> Result<()> {
-        let values = self
-            .original
-            .rows
-            .get(row)
-            .context(tr::edit_key_missing())?;
-        ensure!(
-            self.target
-                .keys
-                .iter()
-                .all(|&i| values[i].kind != Kind::Null && !values[i].text.contains('\0')),
-            tr::edit_key_missing()
-        );
-        Ok(())
-    }
     pub fn put(&mut self, row: Option<usize>, mut values: BTreeMap<usize, Cell>) -> Result<usize> {
         let end = self.original.rows.len()
             + self
@@ -220,27 +269,13 @@ impl Buffer {
         let insert = self.is_insert(row);
         if insert {
             ensure!(row <= end, tr::edit_key_missing());
-        } else {
-            self.check_key(row)?;
         }
         let target = &self.target;
         for (&i, value) in &values {
             let field = target.fields.get(i).context(tr::edit_refresh())?;
-            ensure!(target.writable(i, insert), tr::edit_generated(&field.name));
-            ensure!(
-                value.kind != Kind::Null || field.nullable,
-                tr::edit_required(&field.name)
-            );
-            ensure!(!value.text.contains('\0'), tr::bad_value(&field.name));
+            field.check_value(value)?;
         }
-        if insert {
-            for (i, f) in target.fields.iter().enumerate() {
-                ensure!(
-                    f.generated || f.nullable || f.defaulted || values.contains_key(&i),
-                    tr::edit_required(&f.name)
-                );
-            }
-        } else {
+        if !insert {
             values.retain(|&i, v| v != &self.original.rows[row][i]);
             if values.is_empty() {
                 self.undo(row);
@@ -270,7 +305,6 @@ impl Buffer {
             self.undo(row);
             return Ok(());
         }
-        self.check_key(row)?;
         self.stage(Change {
             row,
             action: Action::Delete,
@@ -351,35 +385,31 @@ impl Buffer {
                     };
                 }
                 Action::Update | Action::Delete => {
-                    self.check_key(change.row)?;
                     let row = original.context(tr::edit_key_missing())?;
-                    let key = |s: &mut Sql| {
-                        t.keys
-                            .iter()
-                            .map(|&i| format!("{} = {}", t.col(i), s.bind(&row[i])))
-                            .collect::<Vec<_>>()
-                            .join(" AND ")
-                    };
                     let mut read = Sql::new(t.dialect);
-                    let predicate = key(&mut read);
+                    let predicate = t.predicate(&mut read, row)?;
                     read.sql = match t.dialect {
                         Dialect::Ms => format!(
-                            "SELECT * FROM {name} WITH (UPDLOCK, HOLDLOCK) WHERE {predicate}"
+                            "SELECT TOP (2) * FROM {name} WITH (UPDLOCK, HOLDLOCK) WHERE {predicate}"
                         ),
-                        Dialect::Sqlite => format!("SELECT * FROM {name} WHERE {predicate}"),
+                        Dialect::Sqlite => {
+                            format!("SELECT * FROM {name} WHERE {predicate} LIMIT 2")
+                        }
                         Dialect::Pg => {
                             // Match PostgreSQL's text protocol used in the original grid.
                             let columns=(0..t.fields.len()).map(|i|{
                                 let col=t.col(i);
                                 format!("CASE WHEN {col} IS NULL THEN NULL ELSE pg_catalog.format('%s', {col}) END")
                             }).collect::<Vec<_>>().join(", ");
-                            format!("SELECT {columns} FROM {name} WHERE {predicate} FOR UPDATE")
+                            format!(
+                                "SELECT {columns} FROM {name} WHERE {predicate} LIMIT 2 FOR UPDATE"
+                            )
                         }
-                        _ => format!("SELECT * FROM {name} WHERE {predicate} FOR UPDATE"),
+                        _ => format!("SELECT * FROM {name} WHERE {predicate} LIMIT 2 FOR UPDATE"),
                     };
                     lock = Some((read, row.clone()));
                     write.sql = if change.action == Action::Delete {
-                        format!("DELETE FROM {name} WHERE {}", key(&mut write))
+                        format!("DELETE FROM {name} WHERE {}", t.predicate(&mut write, row)?)
                     } else {
                         ensure!(!change.values.is_empty(), tr::edit_empty());
                         let setters = change
@@ -388,7 +418,10 @@ impl Buffer {
                             .map(|(&i, v)| format!("{} = {}", t.col(i), write.bind(v)))
                             .collect::<Vec<_>>()
                             .join(", ");
-                        format!("UPDATE {name} SET {setters} WHERE {}", key(&mut write))
+                        format!(
+                            "UPDATE {name} SET {setters} WHERE {}",
+                            t.predicate(&mut write, row)?
+                        )
                     };
                 }
             }
@@ -485,9 +518,17 @@ impl Plan {
                 ensure!(count == 1, tr::edit_count(count));
                 Ok(())
             })()
-            .with_context(|| tr::edit_failure(i + 1))?;
+            .with_context(|| FailedChange(i + 1))?;
         }
         Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct FailedChange(pub usize);
+impl std::fmt::Display for FailedChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&tr::edit_failure(self.0))
     }
 }
 

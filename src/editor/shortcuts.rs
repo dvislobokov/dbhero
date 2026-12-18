@@ -122,6 +122,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn run_as_written_skips_named_values_and_allows_the_next_command(cx: &mut TestAppContext) {
+        let (view, editor, cx) = console(cx);
+        let sql = "SELECT :server_value;";
+        cx.write_to_clipboard(ClipboardItem::new_string(sql.into()));
+        cx.simulate_keystrokes("secondary-a secondary-v secondary-enter");
+        let action = cx.debug_bounds("run-without-substitution").unwrap();
+        cx.simulate_click(action.center(), gpui::Modifiers::none());
+        view.read_with(cx, |v, _| {
+            assert!(v.parameters.is_none());
+            assert!(v.doc().session_status().is_some());
+            // SQLite reports an unbound value instead of receiving ''.
+            assert!(v.doc().output.error.is_some());
+        });
+        assert_eq!(editor.read_with(cx, |input, _| input.value()), sql);
+        cx.write_to_clipboard(ClipboardItem::new_string("SELECT 17;".into()));
+        cx.simulate_keystrokes("secondary-a secondary-v secondary-enter");
+        view.read_with(cx, |v, _| {
+            assert!(v.doc().output.error.is_none());
+            assert_eq!(v.doc().output.grid.rows[0][0], "17");
+        });
+    }
+
+    #[gpui::test]
+    fn run_script_executes_past_the_result_tab_limit(cx: &mut TestAppContext) {
+        let (view, _, cx) = console(cx);
+        let sql = format!(
+            "CREATE TEMP TABLE n(i int); {} SELECT count(*) FROM n;",
+            "INSERT INTO n VALUES(1);".repeat(75)
+        );
+        cx.write_to_clipboard(ClipboardItem::new_string(sql));
+        cx.simulate_keystrokes("secondary-a secondary-v secondary-shift-enter");
+        view.read_with(cx, |v, _| {
+            assert!(v.doc().output.error.is_none());
+            assert_eq!(v.doc().output.grid.rows[0][0], "75");
+            assert_eq!(v.doc().output.grid.result_index, 76);
+        });
+    }
+
+    #[gpui::test]
     fn only_the_focused_editor_submits_sql(cx: &mut TestAppContext) {
         let (view, editor, cx) = console(cx);
         let sql = "SELECT 'тест';";

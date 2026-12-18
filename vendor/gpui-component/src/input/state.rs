@@ -834,6 +834,11 @@ impl InputState {
         self.focus(window, cx);
     }
 
+    /// Extend the selection to a zero-based document position.
+    pub fn select_to_position(&mut self, position: Position, cx: &mut Context<Self>) {
+        self.select_to(self.text.position_to_offset(&position), cx);
+    }
+
     /// Focus the input field.
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_handle.focus(window);

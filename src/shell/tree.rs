@@ -570,6 +570,7 @@ impl Shell {
                 }
             }
         }
+        self.saved.index(&self.sessions, &self.tree.query);
         self.tree.rows = rows;
         cx.notify();
     }
@@ -578,7 +579,7 @@ impl Shell {
         let p = Palette::new(self.preferences.light);
         let list = uniform_list(
             "objects",
-            self.tree.rows.len,
+            self.tree.rows.len + self.saved.visible.len(),
             cx.processor(|s, range: Range<usize>, _, cx| {
                 range.map(|i| s.line(i, cx)).collect::<Vec<_>>()
             }),
@@ -682,17 +683,20 @@ impl Shell {
             )
     }
     fn line(&self, row_id: usize, cx: &mut Context<Self>) -> AnyElement {
+        let h = px(if self.sessions[self.active].view.read(cx).compact {
+            24.
+        } else {
+            28.
+        });
+        if row_id >= self.tree.rows.len {
+            return self.saved_line(row_id - self.tree.rows.len, h, cx);
+        }
         let (s, node) = self.tree.rows.at(row_id);
         let session = &self.sessions[s];
         let b = &session.branches;
         let v = session.view.read(cx);
         let p = Palette::new(self.preferences.light);
         let active = s == self.active;
-        let h = px(if self.sessions[self.active].view.read(cx).compact {
-            24.
-        } else {
-            28.
-        });
         let searching = !self.tree.query.is_empty();
         let sublevel = usize::from(v.source.remote() && !flat_schema(v));
         let mut info = String::new();
@@ -1006,7 +1010,7 @@ impl Shell {
         .into_any_element()
     }
 
-    fn set_connection_open(&mut self, s: usize, open: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_connection_open(&mut self, s: usize, open: bool, cx: &mut Context<Self>) {
         let owner = self.sessions[s].view.entity_id();
         for session in self
             .sessions

@@ -77,6 +77,7 @@ impl Transaction for ::postgres::Transaction<'_> {
         let args: Vec<_> = sql.args.iter().map(Param).collect();
         let args: Vec<_> = args.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
         let rows = self.query(&sql.sql, &args)?;
+        ensure!(rows.len() <= 1, tr::edit_ambiguous());
         if rows.len() != 1 || rows[0].len() != original.len() {
             return Ok(false);
         }

@@ -76,7 +76,29 @@ impl Workspace {
                         .child(f.ty.clone()),
                 );
             let mut line = row().flex_none().min_h(px(45.)).gap_1().child(name);
-            if let Some(input) = &e.input {
+            if let Some(choice) = &e.choice {
+                line = line
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(choices::control(choice)),
+                    )
+                    .child(
+                        p.button(("restore-enum", i), "undo", "")
+                            .px_1()
+                            .tooltip(move |w, cx| {
+                                Tooltip::new(if insert {
+                                    tr::edit_default()
+                                } else {
+                                    tr::edit_original()
+                                })
+                                .build(w, cx)
+                            })
+                            .on_click(cx.listener(move |s, _, w, cx| s.reset_choice(i, w, cx))),
+                    );
+            } else if let Some(input) = &e.input {
                 let muted = e.mode == Mode::Null;
                 line = line.child(
                     div().flex().flex_1().min_w(px(95.)).child(
@@ -87,34 +109,40 @@ impl Workspace {
                             .when(muted, |v| v.opacity(0.55)),
                     ),
                 );
-                if f.nullable {
-                    line = line.child(
-                        p.button(("set-null", i), "", "NULL")
-                            .text_xs()
-                            .when(muted, |d| d.bg(p.selected).text_color(p.blue))
-                            .on_click(
-                                cx.listener(move |v, _, w, cx| v.value_mode(i, Mode::Null, w, cx)),
-                            ),
-                    );
-                } else {
-                    line = line.child(div().w(px(46.)).flex_none());
-                }
                 line = line.child(
-                    p.button(("empty", i), "", "\"\"")
+                    p.button(("set-null", i), "", "NULL")
                         .text_xs()
-                        .when(
-                            e.mode == Mode::Value && input.read(cx).value().is_empty(),
-                            |d| d.bg(p.selected).text_color(p.blue),
-                        )
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            v.value_mode(i, Mode::Value, w, cx);
-                            if let Some(Modal::Form(form)) = &mut v.doc_mut().output.edits.modal
-                                && let Some(input) = &form.fields[i].input
-                            {
-                                input.update(cx, |v, cx| v.set_value("", w, cx));
-                            }
-                        })),
+                        .when(muted, |d| d.bg(p.selected).text_color(p.blue))
+                        .on_click(
+                            cx.listener(move |v, _, w, cx| v.value_mode(i, Mode::Null, w, cx)),
+                        ),
                 );
+                if f.can_open_json() {
+                    line = line.child(
+                        p.button(("expand-json", i), "code", "JSON")
+                            .text_color(p.blue)
+                            .debug_selector(|| format!("expand-json-{i}"))
+                            .on_click(cx.listener(move |s, _, w, cx| s.form_json(i, w, cx))),
+                    );
+                }
+                if f.editor.json_root().is_none() {
+                    line = line.child(
+                        p.button(("empty", i), "", "\"\"")
+                            .text_xs()
+                            .when(
+                                e.mode == Mode::Value && input.read(cx).value().is_empty(),
+                                |d| d.bg(p.selected).text_color(p.blue),
+                            )
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                v.value_mode(i, Mode::Value, w, cx);
+                                if let Some(Modal::Form(form)) = &mut v.doc_mut().output.edits.modal
+                                    && let Some(input) = &form.fields[i].input
+                                {
+                                    input.update(cx, |v, cx| v.set_value("", w, cx));
+                                }
+                            })),
+                    );
+                }
                 line = line.child(
                     p.button(("restore-value", i), "undo", "")
                         .px_1()
@@ -130,20 +158,6 @@ impl Workspace {
                             cx.listener(move |v, _, w, cx| v.value_mode(i, Mode::Original, w, cx)),
                         ),
                 );
-            } else {
-                let label = form
-                    .row
-                    .and_then(|i| form.original.rows.get(i))
-                    .map(|r| {
-                        Preferences::current(cx)
-                            .grid
-                            .display(&r[i], form.original.temporal(i))
-                    })
-                    .unwrap_or_else(|| tr::edit_automatic().into());
-                line = line
-                    .child(div().flex_1().truncate().text_color(p.muted).child(label))
-                    .child(glyph("shield"))
-                    .child(div().text_xs().text_color(p.muted).child(tr::read_only()));
             }
             list = list.child(line.border_b_1().border_color(p.line));
         }
@@ -151,6 +165,9 @@ impl Workspace {
     }
     pub fn edit_dialog(&self, cx: &Context<Self>) -> Option<Div> {
         let out = &self.doc().output;
+        if let Some(editor) = &out.edits.json {
+            return Some(motion::dialog(editor.clone()));
+        }
         let b = out.edits.buffer.as_ref()?;
         let panel = match out.edits.modal.as_ref()? {
             Modal::Form(form) => Panel::Form(form),
@@ -277,6 +294,15 @@ impl Workspace {
                             .text_color(p.muted)
                             .child(tr::edit_review_note()),
                     )
+                    .when(preview.match_all, |d| {
+                        d.child(
+                            div()
+                                .px_3()
+                                .pt_2()
+                                .text_color(p.blue)
+                                .child(tr::edit_match_all()),
+                        )
+                    })
                     .child(
                         div()
                             .bg(panel_tint(p.panel, cx))
@@ -311,6 +337,7 @@ impl Workspace {
             )
             .child(
                 p.primary_button("edit-confirm", action)
+                    .debug_selector(|| "edit-confirm".to_owned())
                     .when(matches!(modal, Panel::Discard), |d| d.bg(rgb(0xb33838)))
                     .on_click(
                         cx.listener(|s, _, w, cx| match &s.doc().output.edits.modal {
@@ -321,6 +348,22 @@ impl Workspace {
                         }),
                     ),
             );
-        motion::dialog(box_ui.child(foot)).p_4()
+        motion::dialog(box_ui.child(foot))
+            .when(matches!(modal, Panel::Form(_)), |d| {
+                d.capture_action(cx.listener(|s, e: &gpui_component::input::Enter, w, cx| {
+                    if e.secondary
+                        && let Some(Modal::Form(form)) = &s.doc().output.edits.modal
+                        && !form
+                            .fields
+                            .iter()
+                            .any(|f| f.choice.as_ref().is_some_and(|v| v.read(cx).is_open()))
+                    {
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        s.stage_row(w, cx);
+                    }
+                }))
+            })
+            .p_4()
     }
 }

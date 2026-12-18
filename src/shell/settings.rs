@@ -14,6 +14,7 @@ use sections::Tab;
 #[serde(default)]
 pub(crate) struct Preferences {
     language: Language,
+    pub show_saved_connections: bool,
     pub light: bool,
     pub motion: bool,
     pub translucent: bool,
@@ -35,6 +36,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             language: Language::default(),
+            show_saved_connections: false,
             light: false,
             motion: true,
             translucent: true,
@@ -334,6 +336,9 @@ impl Shell {
         self.settings_unreadable = false;
         self.preferences = draft;
         draft.apply(cx);
+        if draft.show_saved_connections != old.show_saved_connections {
+            self.reload_saved(cx);
+        }
         crate::ui::apply_backdrop(draft, w, cx);
         for session in &self.sessions {
             session.view.update(cx, |v, cx| {
@@ -408,6 +413,7 @@ mod tests {
         assert_eq!(Preferences::read(&path)?.language, Language::En);
         let prefs = Preferences {
             language: Language::Ru,
+            show_saved_connections: true,
             light: true,
             font_size: 19,
             compact: true,

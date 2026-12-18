@@ -28,6 +28,62 @@ fn tabs_keep_temporary_tables_and_transactions_separate() -> Result<()> {
 }
 
 #[test]
+fn result_retention_never_truncates_a_driver_batch() -> Result<()> {
+    let source = Source::demo();
+    let session = Session::default();
+    let cancel = Cancel::default();
+    let n = RESULT_LIMIT + 10;
+    let mut sql = "CREATE TEMP TABLE counter(id INTEGER);".to_string();
+    sql.push_str(&"INSERT INTO counter VALUES(1) RETURNING rowid;".repeat(n));
+    sql.push_str("SELECT count(*) FROM counter;");
+    let mut query: Read = sql.into();
+    query.limit = 1;
+    let (sender, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let sets = session.execute_streaming(
+        &source,
+        &query,
+        &cancel,
+        Some(FirstPages { base: 0, sender }),
+    )?;
+    assert_eq!(sets.len(), RESULT_LIMIT);
+    assert_eq!(sets[0].result_index, n + 1 - RESULT_LIMIT);
+    assert_eq!(sets.last().unwrap().result_index, n);
+    assert_eq!(sets.last().unwrap().rows[0][0].text, n.to_string());
+    for i in 0..RESULT_LIMIT {
+        assert_eq!(rx.try_recv()?.0, i);
+    }
+    assert!(rx.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn long_scripts_reach_late_errors_and_leave_the_session_open() -> Result<()> {
+    use crate::editor::Statement;
+    let source = Source::demo();
+    let session = Session::default();
+    let cancel = Cancel::default();
+    let n = RESULT_LIMIT + 15;
+    let mut script = vec![Statement::plain(
+        "CREATE TEMP TABLE changes_made(i int)".into(),
+    )];
+    script.extend((0..n).map(|_| Statement::plain("INSERT INTO changes_made VALUES (1)".into())));
+    script.push(Statement::plain("SELECT * FROM no_such_table".into()));
+    script.push(Statement::plain("DELETE FROM changes_made".into()));
+    let (sets, error) = crate::run::execute_batch(&source, Some(&session), script, &cancel, None);
+    assert_eq!(sets.len(), RESULT_LIMIT);
+    let error = error.unwrap();
+    assert!(error.message.contains("no_such_table"));
+    assert!(error.message.contains(&(n + 2).to_string()));
+    let rows = session.execute(
+        &source,
+        &"SELECT count(*) FROM changes_made".into(),
+        &cancel,
+    )?;
+    assert_eq!(rows[0].rows[0][0].text, n.to_string());
+    Ok(())
+}
+
+#[test]
 fn pages_and_export_never_replay_a_mutating_statement() -> Result<()> {
     let source = Source::demo();
     let session = Session::default();

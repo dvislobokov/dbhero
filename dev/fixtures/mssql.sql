@@ -42,3 +42,15 @@ CREATE TABLE dbo.qa_edits(id int, tag nvarchar(12), label nvarchar(160) NOT NULL
 INSERT INTO dbo.qa_edits(id,tag,label,raw) VALUES (1,N'a',N'first',0x00ff),(1,N'b',N'second',NULL),(2,N'b',N'third',NULL);
 GRANT INSERT, UPDATE, DELETE ON OBJECT::dbo.qa_edits TO dbhero;
 GO
+
+CREATE TABLE dbo.qa_documents(
+  id int PRIMARY KEY, payload nvarchar(max) CHECK (ISJSON(payload)=1)
+);
+INSERT INTO dbo.qa_documents(id,payload) VALUES(1,N'{"items":[{"id":42}]}');
+GRANT SELECT, INSERT, UPDATE, DELETE ON OBJECT::dbo.qa_documents TO dbhero;
+CREATE TABLE dbo.qa_keyless(id int IDENTITY(1,1), sample nvarchar(max) CHECK (ISJSON(sample) = 1));
+GRANT SELECT, INSERT, UPDATE, DELETE ON OBJECT::dbo.qa_keyless TO dbhero;
+CREATE TABLE dbo.qa_duplicates(label nvarchar(100), note nvarchar(100));
+INSERT INTO dbo.qa_duplicates VALUES (N'same',NULL), (N'same',NULL);
+GRANT SELECT, INSERT, UPDATE, DELETE ON OBJECT::dbo.qa_duplicates TO dbhero;
+GO

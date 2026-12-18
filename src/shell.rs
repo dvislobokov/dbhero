@@ -4,6 +4,7 @@ mod schema_actions;
 mod settings;
 pub(crate) use settings::Preferences;
 mod databases;
+mod saved;
 mod tree;
 use connect::Manager;
 use databases::Opening;
@@ -24,12 +25,13 @@ impl Workspace {
 
 pub enum ManagerEvent {
     Close,
-    Connected(String, Entity<Workspace>),
+    Connected(String, Entity<Workspace>, Option<uuid::Uuid>),
 }
 impl EventEmitter<ManagerEvent> for Manager {}
 
 struct Session {
     parent: Option<EntityId>,
+    profile: Option<uuid::Uuid>,
     opening: std::collections::HashMap<String, Opening>,
     name: String,
     view: Entity<Workspace>,
@@ -39,6 +41,7 @@ struct Session {
 
 pub struct Shell {
     sessions: Vec<Session>,
+    saved: saved::SavedConnections,
     active: usize,
     manager: Option<Entity<Manager>>,
     designer: Option<Entity<designer::Designer>>,
@@ -62,6 +65,12 @@ impl Shell {
         ui::apply_backdrop(preferences, w, cx);
         let mut shell = Self::empty(preferences, settings_unreadable, w, cx);
         shell.demo(w, cx);
+        if preferences.show_saved_connections {
+            shell.reload_saved(cx);
+            if !shell.saved.visible.is_empty() {
+                shell.set_connection_open(0, false, cx);
+            }
+        }
         shell
     }
 
@@ -73,6 +82,7 @@ impl Shell {
     ) -> Self {
         Self {
             sessions: vec![],
+            saved: Default::default(),
             active: 0,
             manager: None,
             designer: None,
@@ -90,16 +100,18 @@ impl Shell {
         let history = history::History::load(&src);
         let label = src.label();
         let view = cx.new(|cx| Workspace::new(src, tables, history, self.preferences.light, w, cx));
-        self.add(label, view, w, cx)
+        self.add(label, view, None, w, cx)
     }
     fn add(
         &mut self,
         name: String,
         view: Entity<Workspace>,
+        profile: Option<uuid::Uuid>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let index = self.attach(name, view, None, w, cx);
+        self.sessions[index].profile = profile;
         self.select(index, w, cx);
         if !self.tree.find.read(cx).value().is_empty() {
             self.tree.query.clear();
@@ -144,6 +156,7 @@ impl Shell {
         }
         self.sessions.push(Session {
             parent,
+            profile: None,
             opening: Default::default(),
             name,
             view,
@@ -399,8 +412,11 @@ impl Shell {
             let p = Palette::new(s.preferences.light);
             s.dialogs
                 .close(cx, move |_| Self::manager_panel(&manager, p));
-            if let ManagerEvent::Connected(name, view) = event {
-                s.add(name.clone(), view.clone(), w, cx);
+            if s.preferences.show_saved_connections {
+                s.reload_saved(cx);
+            }
+            if let ManagerEvent::Connected(name, view, profile) = event {
+                s.add(name.clone(), view.clone(), *profile, w, cx);
             } else if let Some(focus) = &previous {
                 w.focus(focus);
             } else {

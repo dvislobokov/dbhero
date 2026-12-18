@@ -424,8 +424,9 @@ pub(super) fn catalog(src: &Source, cancel: &Cancel) -> Result<Catalog> {
         }
     }
     cancel.check()?;
-    for row in tx.query(
-        "SELECT n.nspname, c.relname, c.relkind::text
+    let rows = tx
+        .query(
+            "SELECT n.nspname, c.relname, c.relkind::text
          FROM pg_catalog.pg_namespace n LEFT JOIN pg_catalog.pg_class c
            ON c.relnamespace=n.oid AND c.relkind IN ('r','p','v','m','f')
           AND pg_catalog.has_table_privilege(c.oid,'SELECT')
@@ -433,8 +434,16 @@ pub(super) fn catalog(src: &Source, cancel: &Cancel) -> Result<Catalog> {
            AND pg_catalog.has_schema_privilege(n.oid,'USAGE')
          ORDER BY n.nspname IN ('pg_catalog','information_schema'), n.nspname,
                   c.relkind='r' DESC, c.relkind, c.relname",
-        &[],
-    )? {
+            &[],
+        )
+        .map_err(|error| {
+            if error.as_db_error().is_some() {
+                anyhow::Error::new(error).context(CatalogUnavailable(out.namespace.clone()))
+            } else {
+                error.into()
+            }
+        })?;
+    for row in rows {
         let schema: String = row.try_get(0)?;
         if out.schemas.last() != Some(&schema) {
             out.schemas.push(schema.clone());
@@ -468,16 +477,38 @@ pub(super) fn describe(src: &Source, schema: &str, name: &str, cancel: &Cancel) 
     cancel.check()?;
     // Read metadata for this relation only, including references from other schemas.
     for r in tx.query(
-        "SELECT a.attname,format_type(a.atttypid,a.atttypmod) ||
+        "WITH RECURSIVE field_type(attnum, oid, required, defaulted) AS (
+            SELECT attnum,atttypid,attnotnull,atthasdef OR attidentity <> ''
+            FROM pg_attribute WHERE attrelid=$1 AND attnum>0 AND NOT attisdropped
+            UNION ALL
+            SELECT f.attnum,d.typbasetype,f.required OR d.typnotnull,f.defaulted OR d.typdefault IS NOT NULL
+            FROM field_type f JOIN pg_type d ON d.oid=f.oid WHERE d.typtype='d'
+         )
+         SELECT a.attname,format_type(a.atttypid,a.atttypmod) ||
             CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END ||
             coalesce(' DEFAULT '||pg_get_expr(d.adbin,d.adrelid),'') ||
             CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=a.attrelid AND i.indisprimary AND a.attnum=ANY(i.indkey))
                  THEN ' · PK' ELSE '' END || coalesce(' · '||col_description(a.attrelid,a.attnum),''),
-            format_type(a.atttypid,a.atttypmod), NOT a.attnotnull, a.attgenerated <> '' OR a.attidentity = 'a',
-            a.atthasdef OR a.attidentity <> ''
+            format_type(a.atttypid,a.atttypmod), NOT f.required, a.attgenerated <> '' OR a.attidentity = 'a',
+            f.defaulted, base.oid IN ('json'::regtype, 'jsonb'::regtype),
+            CASE WHEN base.typtype='e' THEN ARRAY(
+                SELECT e.enumlabel::text FROM pg_enum e WHERE e.enumtypid=base.oid ORDER BY e.enumsortorder
+            ) END
          FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+         JOIN field_type f ON f.attnum=a.attnum
+         JOIN pg_type base ON base.oid=f.oid AND base.typtype <> 'd'
          WHERE a.attrelid=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum",&[&id])?{
-        t.fields.push(edit::Field {name:r.try_get(0)?,ty:r.try_get(2)?,nullable:r.try_get(3)?,generated:r.try_get(4)?,defaulted:r.try_get(5)?});
+        let editor = if let Some(labels) = r.try_get::<_, Option<Vec<String>>>(7)? {
+            edit::Editor::Enum(labels.into())
+        } else if r.try_get::<_, bool>(6)? {
+            edit::Editor::Json(edit::JsonRoot::Any)
+        } else {
+            edit::Editor::Plain
+        };
+        t.fields.push(edit::Field {
+            name: r.try_get(0)?, ty: r.try_get(2)?, nullable: r.try_get(3)?,
+            generated: r.try_get(4)?, defaulted: r.try_get(5)?, editor,
+        });
         t.add(COL,r.try_get(0)?,r.try_get(1)?)
     }
     for r in tx.query(

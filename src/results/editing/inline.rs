@@ -56,7 +56,7 @@ impl Output {
         self.edits.inline.as_ref()?.error.as_deref()
     }
 
-    fn reveal_cell(&self, (i, j): (usize, usize), cx: &App) {
+    pub(super) fn reveal_cell(&self, (i, j): (usize, usize), cx: &App) {
         if let Some(pos) = self.layout.order.iter().position(|&c| c == j) {
             let scroll = f32::from(-self.scroll.offset().x);
             self.set_horizontal(self.layout.reveal(pos, scroll, self.viewport()));
@@ -72,6 +72,10 @@ impl Workspace {
         let Some((i, j)) = self.doc().output.selected else {
             return;
         };
+        if self.prefer_json(i, j) {
+            self.open_json(i, j, w, cx);
+            return;
+        }
         if !self.editable_table(cx) {
             self.inspect_cell(cx);
             return;
@@ -91,6 +95,11 @@ impl Workspace {
             .change(i)
             .and_then(|c| c.values.get(&j))
             .or_else(|| b.original.rows.get(i).map(|row| &row[j]));
+        if matches!(b.target.fields[j].editor, edit::Editor::Enum(_)) {
+            let state = super::choices::selector(&b.target.fields[j], value, b.is_insert(i), w, cx);
+            self.begin_choice((i, j), state, w, cx);
+            return;
+        }
         let (initial, hint) = match value {
             None => ("", "DEFAULT"),
             Some(v) if v.kind == db::Kind::Null => ("", "NULL"),
@@ -186,6 +195,9 @@ impl Workspace {
         let Some(b) = &mut out.edits.buffer else {
             return;
         };
+        if matches!(b.target.fields[j].editor, edit::Editor::Enum(_)) {
+            return;
+        }
         match b.put_cell(i, j, db::Cell::null()) {
             Ok(()) => {
                 out.selected = Some((i, j));

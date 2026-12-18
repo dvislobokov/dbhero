@@ -31,3 +31,19 @@ REVOKE ALL ON archive.qa_restricted FROM PUBLIC, dbhero;
 CREATE TABLE public.qa_edits(id int, tag text, label text NOT NULL, note text DEFAULT 'new', raw bytea, next_id int GENERATED ALWAYS AS (id+1) STORED, PRIMARY KEY(id,tag));
 INSERT INTO public.qa_edits(id,tag,label,raw) VALUES (1,'a','first',decode('00ff','hex')),(1,'b','second',NULL),(2,'b','third',NULL);
 GRANT SELECT,INSERT,UPDATE,DELETE ON public.qa_edits TO dbhero;
+
+CREATE TYPE public.qa_status AS ENUM ('draft','it''s','', 'NULL','готов',E'C:\\path',E'line\nend');
+ALTER TYPE public.qa_status ADD VALUE 'a,b' AFTER 'draft';
+CREATE DOMAIN public.qa_state AS public.qa_status;
+CREATE DOMAIN public.qa_payload AS jsonb;
+CREATE TABLE public.qa_documents(
+  id integer PRIMARY KEY, payload public.qa_payload,
+  state public.qa_state DEFAULT 'draft', raw json, plain_state public.qa_status
+);
+INSERT INTO public.qa_documents(id,payload) VALUES(1,'{"items":[{"id":42}]}');
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.qa_documents TO dbhero;
+CREATE TABLE public.qa_keyless(id int GENERATED ALWAYS AS IDENTITY, sample jsonb);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.qa_keyless TO dbhero;
+CREATE TABLE public.qa_duplicates(label text, note text);
+INSERT INTO public.qa_duplicates VALUES ('same',NULL), ('same',NULL);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.qa_duplicates TO dbhero;

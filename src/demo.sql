@@ -8,7 +8,7 @@ CREATE TABLE customers(
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX idx_customers_city ON customers(city);
-CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), total REAL CHECK (total >= 0));
+CREATE TABLE orders(id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id), total REAL CHECK (total >= 0), details JSON);
 CREATE INDEX idx_orders_customer ON orders(customer_id);
 CREATE TABLE audit(customer_id INTEGER, changed_at TEXT);
 CREATE TRIGGER audit_customers AFTER UPDATE ON customers BEGIN
@@ -30,4 +30,8 @@ INSERT INTO customers VALUES
 (11,'Алина Козлова','alina@example.com','Москва',11,'2026-02-11'),
 (12,'Роман Семёнов','roman@example.com','Казань',1,'2026-02-12');
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<12)
-INSERT INTO orders(customer_id,total) SELECT id, id*100+i*25 FROM customers JOIN n ON i<=orders;
+INSERT INTO orders(customer_id,total,details)
+SELECT id, id*100+i*25,
+       json_object('delivery',json_object('city',city,'express',json(CASE WHEN i%2=0 THEN 'true' ELSE 'false' END)),
+                   'items',json_array(json_object('sku','DB-'||id,'quantity',i)))
+FROM customers JOIN n ON i<=orders;

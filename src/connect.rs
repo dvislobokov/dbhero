@@ -369,6 +369,16 @@ impl Manager {
             cx.emit(ManagerEvent::Close);
         }
     }
+    pub(super) fn select_profile(
+        &mut self,
+        id: uuid::Uuid,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(i) = self.profiles.iter().position(|p| p.id == id) {
+            self.select(i, w, cx);
+        }
+    }
     fn select(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -552,6 +562,7 @@ impl Manager {
         self.form.message = tr::testing().into();
         let remember = self.remember;
         let editing = self.editing;
+        let saved_id = draft.as_ref().filter(|_| remember).map(|(p, _)| p.id);
         let task = cx.background_executor().spawn(async move {
             let src = match &draft {
                 Some((profile, secrets)) => profile.prepare(secrets)?,
@@ -569,7 +580,7 @@ impl Manager {
                     history::History::default(),
                 ));
             }
-            let tables = src.catalog()?;
+            let prepared = catalog::Prepared::open(&src, &crate::db::Cancel::default())?;
             let text = if apply {
                 if let Some((profile, secrets)) = draft {
                     if remember {
@@ -580,15 +591,14 @@ impl Manager {
                     src.label()
                 }
             } else {
-                tr::connected_objects(tables.tables.len())
+                tr::connected_objects(prepared.tables.len())
             };
             let history = if apply {
                 history::History::load(&src)
             } else {
                 history::History::default()
             };
-            let prepared = apply.then(|| catalog::Prepared::new(&src, tables));
-            Ok((src, prepared, text, history))
+            Ok((src, apply.then_some(prepared), text, history))
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await;
@@ -605,7 +615,7 @@ impl Manager {
                         Ok((source, Some(tables), name, history)) => {
                             let view = cx
                                 .new(|cx| Workspace::new(source, tables, history, s.light, w, cx));
-                            cx.emit(ManagerEvent::Connected(name, view));
+                            cx.emit(ManagerEvent::Connected(name, view, saved_id));
                         }
                     }
                     cx.notify()
