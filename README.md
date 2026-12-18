@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">DB Hero</h1>
 <p align="center">
-  A desktop database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse and Cassandra.<br>
+  A desktop database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse, Cassandra and MongoDB.<br>
   Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
 </p>
 <p align="center">
@@ -21,21 +21,21 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.6](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.6)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/SHA256SUMS.txt)
+**[DB Hero 0.1.7](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.7)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.6/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.6
+### What's new in 0.1.7
 
-- **[Connect to Cassandra](#cassandra)** over the native CQL protocol. Open two consoles on the same connection and switch keyspaces independently.
-- **Inspect a table** to find its partition key, clustering columns, indexes and creation script. Browse user-defined types and routines in the same tree.
-- **Run CQL scripts** with batch-aware statement selection, completion and native paging. Export results to CSV, JSON or Excel.
+- **[Connect to MongoDB](#mongodb)** and browse collections, views, indexes and validators. Double-click **Document** to explore the complete record, including fields missing from the first row.
+- Run a pipeline, change documents or start a transaction in a MongoDB console. Each tab keeps its own database and session.
+- Export a whole result to JSON to keep nested objects, arrays, dates and ObjectIds. A full export uses MongoDB Extended JSON.
 
 ## Try it in the demo
 
@@ -173,6 +173,7 @@ If the server denies access to the table list after login, the console still ope
 | SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
 | ClickHouse | HTTP or HTTPS, optional CA | Tables, views, materialized views, keys, data skipping indexes, functions and types |
 | Apache Cassandra | Native CQL, optional password authentication, TLS and custom CA | Keyspaces, tables, materialized views, partition and clustering keys, indexes, functions, aggregates and user-defined types |
+| MongoDB | Direct connection, optional SCRAM authentication, TLS and custom CA | Collections, views, sampled fields, indexes and validators |
 
 ### ClickHouse
 
@@ -203,6 +204,25 @@ SELECT keyspace_name FROM system_schema.keyspaces;
 Open another console and run `USE` with a different keyspace. Each console keeps its own selection. You can open and save `.cql` scripts. The editor treats a batch ending in `APPLY BATCH` as one statement.
 
 The grid uses the server's paging tokens. Filter by a partition key before sorting a clustering column. DB Hero leaves `ALLOW FILTERING` up to you. Use the console for writes and schema changes. The grid displays lists, maps, tuples and user-defined values as JSON. Maps with non-text keys use an array of key-value pairs.
+
+### MongoDB
+
+Choose **Connection → MongoDB**. Enter the server name and port (default `27017`). Set **Database** to the database you want to open and **Auth database** to the one where your user was created. It defaults to `admin`. For the [local lab](dev/README.md#mongodb), use `127.0.0.1:27027`, database `shop` and TLS `disable`. For a TLS endpoint, select `verify-full` and supply the CA file if needed.
+
+Open a collection to browse documents. The tree infers field types from up to 16 documents. The last column holds the complete document even when the fields differ between rows. Double-click it to read the JSON. Right-click a row to prepare an update or deletion by scalar `_id` or ObjectId. Review it in the console and run it explicitly.
+
+```javascript
+db.orders.find({status: "paid"}).sort({placed: -1}).limit(20);
+db.orders.aggregate([
+  {$unwind: "$items"},
+  {$group: {_id: "$items.sku", units: {$sum: "$items.qty"}}},
+  {$sort: {units: -1}}
+]);
+```
+
+The editor accepts common shell calls, Extended JSON command documents and `db.runCommand({...})`. It can open and save `.js` files. Separate commands with semicolons. Use `use shop;` to switch databases in one tab. On a replica set, `session.startTransaction()`, `session.commitTransaction()` and `session.abortTransaction()` operate on that tab's session.
+
+DB Hero connects to a single host. SRV discovery, automatic failover and general-purpose JavaScript execution are outside this release. Cancelling stops the client from reading more results. A write already sent to the server may still finish.
 
 ### Find an object
 
