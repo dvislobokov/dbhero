@@ -82,7 +82,8 @@ impl Client {
         let mut fields: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
         self.stream(
             schema,
-            doc! {"find":name,"filter":{},"limit":SAMPLE_SIZE,"singleBatch":true},
+            // MongoDB implements views as aggregations, which reject singleBatch.
+            doc! {"find":name,"filter":{},"limit":SAMPLE_SIZE},
             cancel,
             |doc| {
                 for (k, v) in doc {

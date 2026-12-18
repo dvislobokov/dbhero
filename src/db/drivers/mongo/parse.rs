@@ -329,7 +329,6 @@ impl Parser<'_> {
                 }
                 if method == "findOne" {
                     cmd.insert("limit", 1);
-                    cmd.insert("singleBatch", true);
                 }
                 cmd
             }
@@ -701,8 +700,8 @@ mod tests {
         );
         assert_eq!(cmd("db.runCommand({ping:1})"), doc! {"ping":1});
         assert_eq!(
-            cmd("db['order.items'].findOne()").get_i32("limit").unwrap(),
-            1
+            cmd("db['order.items'].findOne()"),
+            doc! {"find":"order.items","filter":{},"limit":1}
         );
         assert_eq!(
             cmd("db.items.find().explain('executionStats')")

@@ -193,7 +193,9 @@ fn live_commands_catalog_and_transactions() -> Result<()> {
             .iter()
             .any(|f| f.name == "price" && f.ty == "decimal")
     );
-    assert!(src.describe("dbhero_test", "ops")?.view);
+    let view = src.describe("dbhero_test", "ops")?;
+    assert!(view.view && view.fields.iter().any(|f| f.name == "team"));
+    assert_eq!(query("db.ops.findOne({team:'ops'})")?.rows.len(), 1);
     assert!(
         src.search_catalog("not", 0, &Cancel::default())?
             .hits
