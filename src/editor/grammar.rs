@@ -361,7 +361,7 @@ impl Suggestions {
         let clause = q.clause();
         let common = "COUNT SUM AVG MIN MAX COALESCE NULLIF CAST LOWER UPPER TRIM ROUND ABS LENGTH SUBSTRING ROW_NUMBER DENSE_RANK RANK LEAD LAG";
         for name in common.split_whitespace().chain(extra.split_whitespace()) {
-            if matches!(clause, "ON" | "WHERE" | "GROUP")
+            if matches!(clause, "ON" | "WHERE" | "PREWHERE" | "GROUP")
                 && matches!(
                     name,
                     "COUNT"
@@ -370,6 +370,13 @@ impl Suggestions {
                         | "MIN"
                         | "MAX"
                         | "array_agg"
+                        | "groupArray"
+                        | "uniqExact"
+                        | "countIf"
+                        | "sumIf"
+                        | "argMax"
+                        | "argMin"
+                        | "quantile"
                         | "jsonb_agg"
                         | "string_agg"
                         | "GROUP_CONCAT"
@@ -391,6 +398,9 @@ impl Suggestions {
             let no_args = matches!(
                 name,
                 "now"
+                    | "currentDatabase"
+                    | "today"
+                    | "yesterday"
                     | "current_database"
                     | "current_schema"
                     | "GETDATE"

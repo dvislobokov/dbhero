@@ -238,6 +238,7 @@ impl Source {
                 Ok(defs.join("\n\n"))
             }
             Self::Server(p) => p.routine_definition(schema, name),
+            Self::Driver(p) => p.connect()?.routine_definition(schema, name),
             _ => Ok(String::new()),
         }
     }

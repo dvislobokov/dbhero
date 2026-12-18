@@ -153,6 +153,9 @@ pub(super) trait Connection {
     ) -> Result<Vec<(String, String)>>;
     fn search(&mut self, prefix: &str, offset: i64, cancel: &Cancel) -> Result<Vec<search::Hit>>;
     fn symbols(&mut self) -> Result<Symbols>;
+    fn routine_definition(&mut self, _schema: &str, _name: &str) -> Result<String> {
+        Ok(String::new())
+    }
     fn columns(&mut self, tables: &[Relation]) -> Result<Vec<Columns>>;
     fn diagram(&mut self, ids: &[TableId]) -> Result<Metadata>;
     fn scan(

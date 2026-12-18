@@ -54,5 +54,9 @@ for attempt in {1..90}; do
     fi
     sleep 1
 done
+ch() { docker exec -i "$container" clickhouse-client --user dbhero --password "$DBHERO_CH_PASSWORD" --multiquery; }
+ch <<<'CREATE DATABASE shop'
+ch < dev/fixtures/clickhouse.sql
+test "$(ch <<<'SELECT count() FROM shop.events')" = 1201
 cargo test --locked --release --config profile.release.package.db-hero.debug=1 \
     --bin db-hero 'db::drivers::clickhouse::tests::live_' -- --ignored --test-threads=1

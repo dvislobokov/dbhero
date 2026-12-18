@@ -94,6 +94,12 @@ impl Client {
     }
 }
 
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.io.close(&self.profile);
+    }
+}
+
 impl Connection for Client {
     fn check(&mut self) -> Result<String> {
         let (version, ns) = self.identify(Request::Metadata, &Cancel::default())?;
@@ -272,27 +278,66 @@ impl Connection for Client {
             path: vec![schema.clone()],
             items: Vec::new(),
         };
-        for [name, family, alias] in self.query(
-            "SELECT name, if(is_aggregate, 'a', 'f') AS family, alias_to FROM system.functions
-             UNION ALL SELECT name, 't', alias_to FROM system.data_type_families LIMIT 16384",
-            &Cancel::default(),
-        )? {
+        let cancel = Cancel::default();
+        let functions = self
+            .query(
+                "SELECT name, if(is_aggregate, 'a', 'f'), leftUTF8(syntax, 256),
+                    if(empty(description),alias_to,leftUTF8(description, 384)) FROM system.functions
+             UNION ALL SELECT name, 't', '', alias_to FROM system.data_type_families LIMIT 16384",
+                &cancel,
+            )
+            .or_else(|_| {
+                self.query(
+                    "SELECT name, if(is_aggregate, 'a', 'f'), '', alias_to FROM system.functions
+             UNION ALL SELECT name, 't', '', alias_to FROM system.data_type_families LIMIT 16384",
+                    &cancel,
+                )
+            })?;
+        for [name, family, syntax, description] in functions {
             let kind = match family.as_str() {
                 "f" => symbols::Kind::Function,
                 "a" => symbols::Kind::Aggregate,
                 _ => symbols::Kind::Type,
             };
+            let signature = syntax
+                .lines()
+                .next()
+                .and_then(|line| line.split_once('('))
+                .and_then(|(_, args)| args.trim().strip_suffix(')'))
+                .unwrap_or(if family == "t" { "" } else { "…" })
+                .to_owned();
             out.items.push(symbols::Symbol {
                 schema: schema.clone(),
                 name,
                 kind,
                 visible: true,
-                signature: String::new(),
+                signature,
                 result: String::new(),
-                description: alias,
+                description,
             });
         }
         Ok(out)
+    }
+    fn routine_definition(&mut self, _schema: &str, name: &str) -> Result<String> {
+        let filter = format!("FROM system.functions WHERE name = {}", literal(name));
+        let cancel = Cancel::default();
+        let rows = self
+            .query::<3>(
+                &format!("SELECT create_query, syntax, description {filter}"),
+                &cancel,
+            )
+            .or_else(|_| {
+                self.query(
+                    &format!("SELECT create_query, '', alias_to {filter}"),
+                    &cancel,
+                )
+            })?;
+        Ok(rows
+            .into_iter()
+            .flatten()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
     fn columns(&mut self, tables: &[Relation]) -> Result<Vec<Columns>> {
         let ids = tables

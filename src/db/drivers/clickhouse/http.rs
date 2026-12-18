@@ -60,6 +60,29 @@ impl Transport {
             .header(reqwest::header::CONTENT_TYPE, "text/plain; charset=utf-8")
     }
 
+    pub fn close(&mut self, p: &Profile) {
+        if self.closed || std::thread::panicking() {
+            return;
+        }
+        let Some(id) = self.session.take() else {
+            return;
+        };
+        // Runs on the console worker. Release temporary tables now instead
+        // of retaining them until the server's idle timeout.
+        let request = self
+            .post(p)
+            .timeout(Duration::from_secs(2))
+            .query(&[
+                ("session_id", id.as_str()),
+                ("session_check", "1"),
+                ("close_session", "1"),
+            ])
+            .body("SELECT 1");
+        let _ = self
+            .rt
+            .block_on(async { request.send().await?.bytes().await });
+    }
+
     pub fn execute(
         &mut self,
         p: &Profile,

@@ -29,6 +29,17 @@ services:
       MARIADB_ROOT_PASSWORD: ${MARIA_ROOT:?}
     ports: ["${LAB_BIND:-127.0.0.1}:23307:3306"]
     volumes: [maria:/var/lib/mysql]
+  clickhouse:
+    profiles: [clickhouse]
+    image: clickhouse/clickhouse-server:25.8
+    environment:
+      CLICKHOUSE_DB: shop
+      CLICKHOUSE_USER: dbhero
+      CLICKHOUSE_PASSWORD: ${DBHERO_PASSWORD:?}
+    ports: ["${LAB_BIND:-127.0.0.1}:28123:8123"]
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./fixtures/clickhouse.sql:/docker-entrypoint-initdb.d/events.sql:ro,Z
   mongo:
     image: mongo:7
     environment:
@@ -74,6 +85,7 @@ services:
 networks:
   ignite:
 volumes:
+  clickhouse:
   ignite:
   pg:
   mysql:

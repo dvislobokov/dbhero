@@ -454,7 +454,9 @@ impl Index {
                 if sym.kind == Kind::Window && d == Pg && !matches!(clause, "SELECT" | "ORDER") {
                     continue;
                 }
-                if sym.kind == Kind::Aggregate && matches!(clause, "WHERE" | "GROUP" | "ON") {
+                if sym.kind == Kind::Aggregate
+                    && matches!(clause, "WHERE" | "PREWHERE" | "GROUP" | "ON")
+                {
                     continue;
                 }
                 if want != mode && !(from_function && sym.kind == Kind::Function) {

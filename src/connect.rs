@@ -8,6 +8,8 @@ use gpui_component::input::InputEvent;
 use postgres::config::ChannelBinding;
 use profiles::{Binding, Client, Profile, Secrets, Settings};
 use shell::ManagerEvent;
+#[cfg(all(test, feature = "ui-tests"))]
+mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -699,6 +701,7 @@ impl Render for Manager {
             side = if i < 3 || Engine::from_id(i).is_some() || Driver::from_id(i).is_some() {
                 side.child(
                     item.id(("driver", i))
+                        .debug_selector(move || format!("driver-{i}"))
                         .cursor_pointer()
                         .hover(move |d| d.bg(p.hover))
                         .when(f.driver == i && self.editing.is_none(), |d| {
@@ -807,6 +810,7 @@ impl Render for Manager {
                 }
                 tabs = tabs.child(
                     p.button(name, icon, name)
+                        .debug_selector(move || format!("connection-tab-{}", tab as usize))
                         .h(px(36.))
                         .rounded_none()
                         .when(tab == f.tab, |d| {
@@ -942,6 +946,7 @@ impl Render for Manager {
                         }
                         modes = modes.child(
                             p.button(mode.name(), "", mode.name())
+                                .debug_selector(move || format!("connection-tls-{}", mode.name()))
                                 .px_2()
                                 .when(f.mode == mode, |d| d.bg(p.selected).text_color(p.blue))
                                 .on_click(cx.listener(move |s, _, w, cx| {

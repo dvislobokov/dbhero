@@ -140,6 +140,13 @@ fn live_http_catalog_console_paging_and_export() -> Result<()> {
         assert!(!src.objects("dbhero_test", *category, 0)?.items.is_empty());
     }
     let symbols = src.symbols()?;
+    let routine = format!("add_one_{}", uuid::Uuid::new_v4().simple());
+    run(&format!("CREATE FUNCTION {routine} AS x -> x + 1"))?;
+    assert!(
+        src.routine_definition("dbhero_test", &routine)?
+            .contains(&routine)
+    );
+    run(&format!("DROP FUNCTION {routine}"))?;
     assert!(
         symbols
             .items
@@ -209,6 +216,9 @@ fn live_isolated_sessions_errors_and_cancellation() -> Result<()> {
     let a = Session::default();
     let b = Session::default();
     let run = |sql: &str| execute(&a, &db, sql);
+    let raw = run("SELECT 'query' AS tag FORMAT JSONEachRow")?;
+    assert_eq!(raw.columns, ["JSONEachRow"]);
+    assert!(raw.rows[0][0].contains("query"));
     run("SET max_threads = 3")?;
     assert_eq!(run("SELECT getSetting('max_threads')")?.rows[0][0], "3");
     run("CREATE TEMPORARY TABLE local_test(id UInt64)")?;
