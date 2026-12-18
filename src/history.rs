@@ -76,6 +76,21 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_workspace_releases_its_lock_even_with_a_duplicate_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        let (store, _) = Store::open(path.clone()).unwrap();
+        let duplicate = store.lock.try_clone().unwrap();
+        assert!(Store::open(path.clone()).is_err());
+        drop(store);
+        let (reopened, _) = Store::open(path.clone()).unwrap();
+        drop(duplicate);
+        assert!(Store::open(path.clone()).is_err());
+        drop(reopened);
+        assert!(Store::open(path).is_ok());
+    }
+
+    #[test]
     fn table_rename_updates_recovery_but_preserves_custom_titles_and_sql() {
         use crate::{Page, db::diagram::TableId};
         let before = TableId::new("app", "items");
@@ -307,8 +322,16 @@ pub(super) fn source_key(source: &Source) -> String {
 
 struct Store {
     path: PathBuf,
-    _lock: File,
+    lock: File,
     written: Mutex<u64>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A child starting concurrently can still hold a duplicate file
+        // descriptor. Release ownership when the last Store user exits.
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Store {
@@ -322,7 +345,12 @@ impl Store {
             .write(true)
             .open(path.with_extension("lock"))?;
         lock.try_lock().context(tr::history_in_use())?;
-        let snapshot = match File::open(&path) {
+        let store = Self {
+            path,
+            lock,
+            written: Mutex::new(0),
+        };
+        let snapshot = match File::open(&store.path) {
             Ok(file) => {
                 let snapshot: Snapshot = serde_json::from_reader(std::io::BufReader::new(file))?;
                 ensure!(snapshot.version == 1, tr::history_version());
@@ -331,14 +359,7 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         };
-        Ok((
-            Self {
-                path,
-                _lock: lock,
-                written: Mutex::new(0),
-            },
-            snapshot,
-        ))
+        Ok((store, snapshot))
     }
 
     // A slow background save must not overwrite a newer close/exit snapshot.
