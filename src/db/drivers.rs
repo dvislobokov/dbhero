@@ -12,46 +12,77 @@ use crate::editor::Dialect;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+pub(super) mod cassandra;
 mod clickhouse;
+
+// Keep driver I/O alive between UI actions. Background metadata requests
+// share pools. Each console still creates a separate logical session.
+fn runtime() -> Result<&'static tokio::runtime::Runtime> {
+    static RT: std::sync::OnceLock<std::io::Result<tokio::runtime::Runtime>> =
+        std::sync::OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("dbhero-network")
+            .enable_all()
+            .build()
+    })
+    .as_ref()
+    .map_err(|e| anyhow::anyhow!("{e}"))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     ClickHouse,
+    Cassandra,
 }
 impl Engine {
     pub fn from_id(id: usize) -> Option<Self> {
         match id {
             8 => Some(Self::ClickHouse),
+            9 => Some(Self::Cassandra),
             _ => None,
         }
     }
     pub fn id(self) -> usize {
         match self {
             Self::ClickHouse => 8,
+            Self::Cassandra => 9,
         }
     }
     pub fn dialect(self) -> Dialect {
         match self {
             Self::ClickHouse => Dialect::ClickHouse,
+            Self::Cassandra => Dialect::Cassandra,
         }
     }
     pub fn port(self, tls: bool) -> u16 {
         match self {
             Self::ClickHouse if tls => 8443,
             Self::ClickHouse => 8123,
+            Self::Cassandra => 9042,
         }
     }
     pub fn database(self) -> &'static str {
         match self {
             Self::ClickHouse => "default",
+            Self::Cassandra => "system",
         }
     }
     pub fn default_user(self) -> &'static str {
         match self {
             Self::ClickHouse => "default",
+            Self::Cassandra => "",
         }
     }
     pub fn prepare(self, options: &Options, user: &str, password: &str) -> Result<Source> {
+        tls::init();
+        if self == Self::Cassandra {
+            ensure!(
+                !user.is_empty() || password.is_empty(),
+                tr::cql_invalid_credentials()
+            );
+        }
         ensure!(
             !options.shared_memory && !options.windows_auth,
             tr::ms_windows_only()
@@ -91,6 +122,7 @@ impl Engine {
         }
         Ok(Source::Driver(Arc::new(Profile {
             engine: self,
+            cql: Default::default(),
             options,
             user: Zeroizing::new(user.into()),
             password: Zeroizing::new(password.into()),
@@ -100,6 +132,7 @@ impl Engine {
 
 pub struct Profile {
     pub engine: Engine,
+    cql: cassandra::Pool,
     pub options: Options,
     user: Zeroizing<String>,
     password: Zeroizing<String>,
@@ -136,6 +169,7 @@ impl Profile {
     pub(super) fn connect(self: &Arc<Self>) -> Result<Box<dyn Connection>> {
         match self.engine {
             Engine::ClickHouse => Ok(Box::new(clickhouse::Client::new(self.clone())?)),
+            Engine::Cassandra => Ok(Box::new(cassandra::Client::new(self.clone()))),
         }
     }
 }

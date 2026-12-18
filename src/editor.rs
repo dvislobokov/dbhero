@@ -38,6 +38,7 @@ pub enum Dialect {
     Mysql,
     Maria,
     ClickHouse,
+    Cassandra,
     Mongo,
 }
 use Dialect::*;
@@ -53,6 +54,7 @@ impl Dialect {
             Mysql => "MySQL",
             Maria => "MariaDB",
             ClickHouse => "ClickHouse",
+            Cassandra => "Cassandra",
             Mongo => "MongoDB",
         }
     }
@@ -61,7 +63,7 @@ impl Dialect {
             && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
         if !force
             && bare
-            && (self != Pg || !name.bytes().any(|c| c.is_ascii_uppercase()))
+            && (!matches!(self, Pg | Cassandra) || !name.bytes().any(|c| c.is_ascii_uppercase()))
             && !matches!(
                 name.to_ascii_uppercase().as_str(),
                 "SELECT"

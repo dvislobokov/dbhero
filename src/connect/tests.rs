@@ -37,6 +37,21 @@ fn draft(view: &Entity<Manager>, cx: &mut VisualTestContext) -> Source {
 }
 
 #[gpui::test]
+fn cassandra_keyspace_and_tls(cx: &mut TestAppContext) {
+    let (manager, cx) = setup(cx);
+    click("driver-9", cx);
+    let driver = draft(&manager, cx);
+    assert_eq!(driver.dialect(), crate::editor::Dialect::Cassandra);
+    assert_eq!(driver.label(), "system");
+    assert_eq!(driver.endpoint(), "localhost:9042");
+    click("connection-tab-1", cx);
+    click("connection-tls-disable", cx);
+    assert!(
+        matches!(draft(&manager,cx),Source::Driver(p) if p.options.tls==Tls::Disable && p.options.port==9042)
+    );
+}
+
+#[gpui::test]
 fn clickhouse_uses_https_and_preserves_a_custom_port(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-8", cx);

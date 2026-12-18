@@ -361,6 +361,12 @@ messages! {
     edit_connection => "Edit connection", "Изменить подключение";
     new_connection => "New connection", "Новое подключение";
     planned_drivers => "Planned drivers", "Драйверы в планах";
+    cql_keyspace => "Keyspace", "Пространство ключей";
+    cql_metadata => "Unexpected Cassandra schema response.", "Неожиданный формат метаданных Cassandra.";
+    cassandra_connection => "Enter a CQL endpoint, usually on port 9042. Leave the username and password empty for anonymous access. The default keyspace is system.", "Укажите адрес CQL, обычно это порт 9042. Для анонимного доступа оставьте имя и пароль пустыми. Пространство ключей по умолчанию — system.";
+    cql_invalid_credentials => "Enter a Cassandra username or clear the password for anonymous access.", "Укажите пользователя Cassandra или очистите пароль для анонимного доступа.";
+    cql_scan => "Use a table tab to browse data. Run CQL in a console.", "Для просмотра откройте таблицу. Запускайте CQL в консоли.";
+    cql_filter => "Enter a CQL value that matches the column type. Use the console for collection and null predicates.", "Введите значение CQL подходящего типа. Условия для коллекций и NULL задавайте в консоли.";
     clickhouse_connection => "Use the HTTP interface. HTTPS usually uses port 8443. For local HTTP, select disable under SSL / TLS to switch to 8123.", "Используйте интерфейс HTTP. Для HTTPS обычно нужен порт 8443. Для локального HTTP выберите disable на вкладке SSL / TLS, порт сменится на 8123.";
     delete_profile => "Delete profile", "Удалить профиль";
     browse => "Browse", "Обзор";

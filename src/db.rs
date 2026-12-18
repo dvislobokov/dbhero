@@ -27,6 +27,7 @@ pub use execution::{Cancel, Namespace, Read};
 pub mod diagram;
 pub mod stats;
 pub mod symbols;
+pub(crate) mod tls;
 #[derive(Default)]
 pub struct Catalog {
     pub monitoring: stats::Access,
@@ -336,7 +337,10 @@ impl Source {
         format!("{}.{}", self.ident(schema), self.ident(name))
     }
     pub fn select(&self, table: &Table) -> String {
-        if self.dialect() == crate::editor::Dialect::ClickHouse {
+        if matches!(
+            self.dialect(),
+            crate::editor::Dialect::ClickHouse | crate::editor::Dialect::Cassandra
+        ) {
             return format!(
                 "SELECT * FROM {}\nLIMIT {LIMIT};",
                 self.table_name(&table.schema, &table.name)

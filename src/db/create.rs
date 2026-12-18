@@ -51,7 +51,7 @@ pub fn supports(dialect: Dialect, schema: &str) -> bool {
             schema.to_ascii_lowercase().as_str(),
             "sys" | "information_schema" | "guest"
         ),
-        Dialect::ClickHouse | Dialect::Mongo => false,
+        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo => false,
     }
 }
 

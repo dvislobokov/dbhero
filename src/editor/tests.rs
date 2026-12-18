@@ -225,6 +225,14 @@ fn dialects_are_isolated() {
             "WHERE",
         ),
         (ClickHouse, "SELECT * FROM events LIMIT 100 FORM", "FORMAT"),
+        (Cassandra, "SELECT writet", "writetime"),
+        (Cassandra, "SELECT * FROM events PER P", "PARTITION LIMIT"),
+        (
+            Cassandra,
+            "SELECT * FROM events WHERE id=1 ALL",
+            "ALLOW FILTERING",
+        ),
+        (Cassandra, "UPDATE events USING T", "TTL"),
         (
             ClickHouse,
             "SELECT * FROM events FORMAT JSONE",

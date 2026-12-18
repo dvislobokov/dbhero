@@ -57,7 +57,7 @@ struct Form {
     pub message: String,
     error: bool,
 }
-fn names() -> [&'static str; 9] {
+fn names() -> [&'static str; 10] {
     [
         tr::demo(),
         "SQLite",
@@ -68,6 +68,7 @@ fn names() -> [&'static str; 9] {
         "MariaDB",
         "Redis",
         "ClickHouse",
+        "Cassandra",
     ]
 }
 
@@ -244,6 +245,7 @@ impl Form {
                     (Some(Engine::Maria), _) => Settings::Mariadb(options),
                     (Some(Engine::Mysql), _) => Settings::Mysql(options),
                     (_, Some(Driver::ClickHouse)) => Settings::Clickhouse(options),
+                    (_, Some(Driver::Cassandra)) => Settings::Cassandra(options),
                     _ => anyhow::bail!(tr::driver_unavailable()),
                 }
             }
@@ -267,7 +269,8 @@ impl Form {
             Settings::Mysql(o)
             | Settings::Mssql(o)
             | Settings::Mariadb(o)
-            | Settings::Clickhouse(o) => {
+            | Settings::Clickhouse(o)
+            | Settings::Cassandra(o) => {
                 f.windows_auth = o.windows_auth;
                 f.shared_memory = o.shared_memory;
                 set(Host, o.host.clone());
@@ -678,7 +681,7 @@ impl Render for Manager {
             }
         }
         side = side.child(bold(tr::new_connection()).p_2());
-        for i in [0, 1, 2, 3, 6, 4, 8, 5, 7] {
+        for i in [0, 1, 2, 3, 6, 4, 8, 9, 5, 7] {
             let name = &names()[i];
             if i == 5 {
                 side = side.child(
@@ -894,7 +897,14 @@ impl Render for Manager {
                     } else {
                         panel = panel.child(field(Port, tr::port()));
                     }
-                    panel = panel.child(field(Database, tr::database()));
+                    panel = panel.child(field(
+                        Database,
+                        if f.driver == Driver::Cassandra.id() {
+                            tr::cql_keyspace()
+                        } else {
+                            tr::database()
+                        },
+                    ));
                     if mssql && (cfg!(windows) || f.windows_auth) {
                         let mut methods = row().child(div().w(px(150.)).child(tr::ms_auth()));
                         for (windows, label) in [(false, "SQL Server"), (true, "Windows")] {
@@ -931,6 +941,8 @@ impl Render for Manager {
                                 tr::credentials_hint()
                             } else if f.driver == Driver::ClickHouse.id() {
                                 tr::clickhouse_connection()
+                            } else if f.driver == Driver::Cassandra.id() {
+                                tr::cassandra_connection()
                             } else {
                                 tr::server_access_hint()
                             }));

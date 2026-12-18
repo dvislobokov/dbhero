@@ -160,6 +160,10 @@ const LOGOS: &[(&str, &[u8])] = &[
         "clickhouse.svg",
         include_bytes!("../design/icons/clickhouse.svg"),
     ),
+    (
+        "cassandra.svg",
+        include_bytes!("../design/icons/cassandra.svg"),
+    ),
     ("title.png", include_bytes!("../assets/app/title.png")),
 ];
 pub fn app_icon() -> Img {

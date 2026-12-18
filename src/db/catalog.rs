@@ -50,6 +50,7 @@ pub const MS: &[Category] = &[Functions, Procedures, Types, Sequences, Synonyms]
 pub const MYSQL: &[Category] = &[Functions, Procedures, Events];
 pub const MARIA: &[Category] = &[Functions, Procedures, Events, Sequences];
 pub const CLICKHOUSE: &[Category] = &[Functions, Aggregates, Types];
+pub const CASSANDRA: &[Category] = &[Types, Functions, Aggregates];
 impl Category {
     pub fn label(self) -> &'static str {
         match self {

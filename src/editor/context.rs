@@ -148,6 +148,17 @@ fn ranges(sql: &str, d: Dialect, batch: bool) -> Vec<Range<usize>> {
             match t.key.as_str() {
                 "BEGIN" if d == Dialect::Pg && at(&tokens, i + 1) == "ATOMIC" => block += 1,
                 "BEGIN"
+                    if d == Dialect::Cassandra
+                        && (at(&tokens, i + 1) == "BATCH"
+                            || matches!(at(&tokens, i + 1), "UNLOGGED" | "COUNTER")
+                                && at(&tokens, i + 2) == "BATCH") =>
+                {
+                    block += 1
+                }
+                "APPLY" if d == Dialect::Cassandra && at(&tokens, i + 1) == "BATCH" => {
+                    block = block.saturating_sub(1)
+                }
+                "BEGIN"
                     if ms
                         && !matches!(
                             at(&tokens, i + 1),
@@ -217,7 +228,7 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
         let line_comment =
             rest.starts_with("--") && (!d.mysql() || b.get(i + 2).is_none_or(|next| *next <= b' '));
         if line_comment
-            || mongo && rest.starts_with("//")
+            || (mongo || d == Dialect::Cassandra) && rest.starts_with("//")
             || (d.mysql() || d == Dialect::ClickHouse) && c == b'#'
         {
             i += rest.find('\n').unwrap_or(rest.len());
@@ -261,7 +272,7 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
         let mut name = None;
         let key;
         if c == b'$'
-            && matches!(d, Dialect::Pg | Dialect::ClickHouse)
+            && matches!(d, Dialect::Pg | Dialect::ClickHouse | Dialect::Cassandra)
             && let Some(n) = rest[1..].find('$')
             && rest[1..1 + n]
                 .chars()

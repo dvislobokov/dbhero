@@ -104,7 +104,12 @@ impl Workspace {
         } else {
             preferred
                 .map(|i| source.select(&tables[i]))
-                .unwrap_or_else(|| "SELECT 1;".to_owned())
+                .unwrap_or_else(|| match source.dialect() {
+                    editor::Dialect::Cassandra => {
+                        "SELECT release_version, cluster_name FROM system.local;".to_owned()
+                    }
+                    _ => "SELECT 1;".to_owned(),
+                })
         };
         let mut first = Document::console(0, tr::console_name(1), sql, window, cx);
         if demo {
@@ -489,6 +494,7 @@ fn main() {
         return;
     }
     logging::init();
+    db::tls::init();
     Application::new().with_assets(Icons).run(|cx| {
         init_components(cx);
         cx.on_window_closed(|cx| {

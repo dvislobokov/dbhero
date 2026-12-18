@@ -87,6 +87,7 @@ pub struct Profile {
 
 impl Options {
     pub fn prepare(&self, engine: Engine, user: &str, password: &str) -> Result<Source> {
+        super::tls::init();
         let ms = engine == Engine::Ms;
         if self.windows_auth || self.shared_memory {
             ensure!(ms && cfg!(windows), tr::ms_windows_only());

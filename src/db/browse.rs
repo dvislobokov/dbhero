@@ -53,6 +53,55 @@ pub struct Predicate {
     kind: Kind,
 }
 impl Predicate {
+    fn cql(&self, t: &Table) -> Result<String> {
+        let column = t
+            .fields
+            .iter()
+            .find(|f| f.name == self.column)
+            .context(tr::cql_filter())?;
+        let value = self.value.trim();
+        ensure!(
+            !self.op.unary() && self.op != Operator::Contains && !self.value.contains('\0'),
+            tr::cql_filter()
+        );
+        let literal = match column.ty.as_str() {
+            "tinyint" | "smallint" | "int" | "bigint" | "counter" | "varint" | "decimal"
+            | "double" | "float" => {
+                ensure!(
+                    value.parse::<serde_json::Number>().is_ok(),
+                    tr::cql_filter()
+                );
+                value.to_string()
+            }
+            "boolean" => value
+                .to_ascii_lowercase()
+                .parse::<bool>()
+                .map_err(|_| anyhow::anyhow!(tr::cql_filter()))?
+                .to_string(),
+            "uuid" | "timeuuid" => uuid::Uuid::parse_str(value)
+                .context(tr::cql_filter())?
+                .to_string(),
+            "blob" => {
+                let hex = value.strip_prefix("0x").context(tr::cql_filter())?;
+                ensure!(
+                    hex.len() % 2 == 0 && hex.bytes().all(|c| c.is_ascii_hexdigit()),
+                    tr::cql_filter()
+                );
+                value.to_string()
+            }
+            "text" | "varchar" | "ascii" | "time" | "timestamp" | "date" | "inet" => {
+                Dialect::Cassandra.text_literal(&self.value)
+            }
+            _ => bail!(tr::cql_filter()),
+        };
+        let op = if self.op == Operator::NotEqual {
+            "!="
+        } else {
+            self.op.label()
+        };
+        Ok(format!("{} {op} {literal}", quote(&self.column)))
+    }
+
     pub fn new(column: String, op: Operator, value: String) -> Self {
         Self {
             column,
@@ -135,6 +184,7 @@ impl Predicate {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Browse {
+    pub(crate) cql: Option<drivers::cassandra::Cursors>,
     pub order: Option<(String, bool)>,
     pub filters: Vec<Predicate>,
     pub stable: bool,
@@ -143,11 +193,19 @@ pub struct Browse {
 
 impl Browse {
     pub fn request(mut self, source: &Source, t: &Table, limit: usize) -> Result<Read> {
+        let cql = source.dialect() == Dialect::Cassandra;
+        self.cql = cql.then(Default::default);
         let mut sql = format!("SELECT * FROM {}", source.table_name(&t.schema, &t.name));
         let filters = self
             .filters
             .iter()
-            .map(|f| f.sql(source.dialect()))
+            .map(|f| {
+                if cql {
+                    f.cql(t)
+                } else {
+                    f.sql(source.dialect())
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         if !filters.is_empty() {
             sql.push_str(" WHERE ");
@@ -161,7 +219,8 @@ impl Browse {
                 if *desc { "DESC" } else { "ASC" }
             ));
         }
-        for column in &t.primary {
+        // CQL only permits explicit clustering order within a partition.
+        for column in t.primary.iter().filter(|_| !cql) {
             if !self.order.as_ref().is_some_and(|(key, _)| key == column) {
                 let id = source.ident(column);
                 order.push(if self.primary_desc {

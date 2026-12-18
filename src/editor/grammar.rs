@@ -5,7 +5,8 @@ impl Suggestions {
     fn words(&mut self, words: &str) {
         for w in words.split('|') {
             if self.accepts(w) {
-                self.add(w, w.into(), K::KEYWORD, "SQL", None);
+                let language = if self.d == Cassandra { "CQL" } else { "SQL" };
+                self.add(w, w.into(), K::KEYWORD, language, None);
             }
         }
     }
@@ -48,6 +49,35 @@ impl Suggestions {
             self.words("CROSS APPLY|OUTER APPLY");
         }
     }
+    fn cql(&mut self, q: &Query) -> Mode {
+        use Mode::*;
+        let k = q.key(0);
+        match k {
+            "" => self.words("SELECT|INSERT INTO|UPDATE|DELETE FROM|BEGIN BATCH|BEGIN UNLOGGED BATCH|BEGIN COUNTER BATCH|APPLY BATCH|CREATE|ALTER|DROP|TRUNCATE TABLE|DESCRIBE|USE|GRANT|REVOKE|LIST ROLES"),
+            "CREATE" | "ALTER" | "DROP" => self.words("KEYSPACE|TABLE|TYPE|INDEX|MATERIALIZED VIEW|FUNCTION|AGGREGATE|ROLE"),
+            "DESCRIBE" => self.words("KEYSPACE|KEYSPACES|TABLE|TABLES|TYPE|TYPES|FUNCTION|AGGREGATE|MATERIALIZED VIEW|SCHEMA"),
+            "SELECT" => { self.words("JSON|DISTINCT|* FROM"); return Expr; }
+            "INSERT" => self.words("INTO"),
+            "USING" => self.words("TTL|TIMESTAMP"),
+            "PER" => self.words("PARTITION LIMIT"),
+            "PARTITION" if q.key(1)=="PER" => self.words("LIMIT"),
+            "ALLOW" => self.words("FILTERING"),
+            "ORDER" | "GROUP" => self.words("BY"),
+            "BEGIN" => self.words("BATCH|UNLOGGED BATCH|COUNTER BATCH"),
+            "APPLY" => self.words("BATCH"),
+            "IF" => self.words("EXISTS|NOT EXISTS"),
+            _ => match q.clause() {
+                "SELECT" => { self.words("FROM|AS");return Expr; }
+                "FROM" => self.words("WHERE|GROUP BY|ORDER BY|PER PARTITION LIMIT|LIMIT|ALLOW FILTERING"),
+                "WHERE" => { self.words("AND|IN|CONTAINS|CONTAINS KEY|GROUP BY|ORDER BY|PER PARTITION LIMIT|LIMIT|ALLOW FILTERING|IF EXISTS");return Expr; }
+                "GROUP" | "ORDER" => {self.words("ASC|DESC|LIMIT|ALLOW FILTERING");return Expr;}
+                "LIMIT" => self.words("ALLOW FILTERING"),
+                _ => {self.words("SET|WHERE|VALUES|USING TTL|USING TIMESTAMP|IF NOT EXISTS|IF EXISTS|PRIMARY KEY");return Expr;}
+            }
+        }
+        Only
+    }
+
     pub(super) fn syntax(&mut self, q: &Query) -> Mode {
         use Mode::*;
         let clause = q.clause();
@@ -81,6 +111,9 @@ impl Suggestions {
         }
         if q.qualifier.is_some() {
             return Expr;
+        }
+        if self.d == Cassandra {
+            return self.cql(q);
         }
         if k.is_empty() {
             if self.d == ClickHouse {
@@ -328,6 +361,9 @@ impl Suggestions {
                 ClickHouse => {
                     "UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 Int8 Int16 Int32 Int64 Int128 Int256 Decimal Float32 Float64 Bool String FixedString Date Date32 DateTime DateTime64 UUID IPv4 IPv6 Enum8 Enum16 Array Tuple Map Nullable LowCardinality JSON Variant Dynamic AggregateFunction SimpleAggregateFunction"
                 }
+                Cassandra => {
+                    "ascii bigint blob boolean counter date decimal double duration float inet int smallint text time timestamp timeuuid tinyint uuid varchar varint list set map tuple frozen vector"
+                }
                 Mongo => "",
             };
             for ty in types.split_whitespace() {
@@ -356,10 +392,17 @@ impl Suggestions {
             ClickHouse => {
                 "currentDatabase toDate toDateTime toDateTime64 toStartOfDay toStartOfHour toStartOfMonth toUInt64 toString now today yesterday dateDiff arrayJoin groupArray uniqExact countIf sumIf argMax argMin multiIf ifNull JSONExtractString quantile"
             }
+            Cassandra => {
+                "COUNT SUM MIN MAX AVG CAST token writetime ttl now uuid currentTimestamp currentTimeUUID currentDate currentTime minTimeuuid maxTimeuuid toDate toTimestamp toUnixTimestamp toJson fromJson blobAsInt intAsBlob"
+            }
             Mongo => "",
         };
         let clause = q.clause();
-        let common = "COUNT SUM AVG MIN MAX COALESCE NULLIF CAST LOWER UPPER TRIM ROUND ABS LENGTH SUBSTRING ROW_NUMBER DENSE_RANK RANK LEAD LAG";
+        let common = if self.d == Cassandra {
+            ""
+        } else {
+            "COUNT SUM AVG MIN MAX COALESCE NULLIF CAST LOWER UPPER TRIM ROUND ABS LENGTH SUBSTRING ROW_NUMBER DENSE_RANK RANK LEAD LAG"
+        };
         for name in common.split_whitespace().chain(extra.split_whitespace()) {
             if matches!(clause, "ON" | "WHERE" | "PREWHERE" | "GROUP")
                 && matches!(
@@ -398,6 +441,11 @@ impl Suggestions {
             let no_args = matches!(
                 name,
                 "now"
+                    | "uuid"
+                    | "currentTimestamp"
+                    | "currentTimeUUID"
+                    | "currentDate"
+                    | "currentTime"
                     | "currentDatabase"
                     | "today"
                     | "yesterday"

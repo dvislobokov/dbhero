@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 #[serde(tag = "driver", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Settings {
     Clickhouse(ServerOptions),
+    Cassandra(ServerOptions),
     Mysql(ServerOptions),
     Mariadb(ServerOptions),
     Mssql(ServerOptions),
@@ -146,6 +147,7 @@ impl Profile {
             Settings::Mssql(_) => 4,
             Settings::Mariadb(_) => 6,
             Settings::Clickhouse(_) => crate::db::drivers::Engine::ClickHouse.id(),
+            Settings::Cassandra(_) => crate::db::drivers::Engine::Cassandra.id(),
         }
     }
     fn needs_credentials(&self) -> bool {
@@ -253,6 +255,9 @@ impl Profile {
         use postgres::config::ChannelBinding;
         match &self.settings {
             Settings::Sqlite { file } => Ok(Source::File(file.clone())),
+            Settings::Cassandra(o) => {
+                crate::db::drivers::Engine::Cassandra.prepare(o, &secrets.user, &secrets.password)
+            }
             Settings::Mariadb(o) => o.prepare(Engine::Maria, &secrets.user, &secrets.password),
             Settings::Clickhouse(o) => {
                 crate::db::drivers::Engine::ClickHouse.prepare(o, &secrets.user, &secrets.password)
@@ -364,6 +369,7 @@ mod tests {
             (Settings::Mssql(o.clone()), 4),
             (Settings::Mariadb(o.clone()), 6),
             (Settings::Clickhouse(o.clone()), 8),
+            (Settings::Cassandra(o.clone()), 9),
         ] {
             let profile = Profile::new("One".into(), settings);
             let json = serde_json::to_string(&profile)?;

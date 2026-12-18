@@ -174,7 +174,7 @@ pub fn privileges(dialect: Dialect, target: &Target) -> &'static [Privilege] {
             Select, Insert, Update, Delete, References, Trigger, Create, Alter, Index, ShowView,
         ],
         (Mysql | Maria, Table { view: true, .. }) => &[Select, Insert, Update, Delete, ShowView],
-        (Sqlite | ClickHouse | Mongo, _) => &[],
+        (Sqlite | ClickHouse | Cassandra | Mongo, _) => &[],
     }
 }
 

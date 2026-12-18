@@ -1,6 +1,6 @@
 [package]
 name = "db-hero"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 
 [features]
@@ -8,10 +8,13 @@ ui-tests = ["gpui/test-support"]
 
 [dependencies]
 bytes = "1"
+scylla = { version = "1.10", default-features = false, features = ["rustls-023", "chrono-04", "bigdecimal-04", "num-bigint-04"] }
+bigdecimal = "0.4"
+num-bigint = "0.4"
 reqwest = { package = "zed-reqwest", version = "0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
 tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls", "chrono"] }
-tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
 tokio-util = { version = "0.7", features = ["compat", "rt"] }
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
