@@ -174,6 +174,11 @@ fn live_catalog_sessions_and_server_errors() -> Result<()> {
     let table = src.describe("dbhero_test", "notes")?;
     assert_eq!(table.primary, ["team", "seq"]);
     assert_eq!(table.comment, "desk");
+    let types = src.objects("dbhero_test", Category::Types, 0)?;
+    let address = types
+        .object(0, "dbhero_test", Category::Types)
+        .context("missing user-defined type")?;
+    assert!(address.definition(&src)?.contains("CREATE TYPE"));
     assert!(table.ddl.contains("CREATE TABLE"), "{}", table.ddl);
     assert!(
         table

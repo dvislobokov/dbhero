@@ -165,7 +165,7 @@ messages! {
     retry => "Retry", "Повторить";
 
     switch_connection => "Switch to connection", "Перейти к подключению";
-    new_console => "New SQL console", "Новая SQL-консоль";
+    new_console => "New console", "Новая консоль";
     refresh_objects => "Refresh objects", "Обновить объекты";
     catalog_unavailable => "Could not load objects", "Не удалось загрузить объекты";
     copy_database => "Copy database name", "Копировать имя базы";
@@ -205,9 +205,9 @@ messages! {
     close_question(name) => "Close “{name}”?", "Закрыть «{name}»?";
     copy_title(name) => "{name} · copy", "{name} · копия";
     console_title => "Console name", "Название консоли";
-    open_sql_dialog => "Open SQL…", "Открыть SQL…";
-    save_sql => "Save SQL", "Сохранить SQL";
-    save_sql_as => "Save SQL as…", "Сохранить SQL как…";
+    open_sql_dialog => "Open script…", "Открыть скрипт…";
+    save_sql => "Save script", "Сохранить скрипт";
+    save_sql_as => "Save script as…", "Сохранить скрипт как…";
     rename => "Rename", "Переименовать";
     duplicate => "Duplicate", "Дублировать";
     refresh_data => "Refresh data", "Обновить данные";
@@ -232,14 +232,13 @@ messages! {
     refresh_retry => "Refresh the catalog and try again.", "Обновите каталог и попробуйте снова.";
 
 
-    select_sql => "Choose a .sql file", "Выберите файл .sql";
-    read_sql => "Could not read SQL as UTF-8", "Не удалось прочитать SQL в UTF-8";
+    read_sql => "Could not read the script as UTF-8", "Не удалось прочитать скрипт в UTF-8";
     require_extension(ext) => "File must end in .{ext}", "Требуется расширение .{ext}";
     file_changed => "File changed outside DB Hero. Use “Save SQL as…” to save a copy.", "Файл изменён вне DB Hero. Используйте «Сохранить SQL как…».";
     choose_folder => "Choose a folder", "Укажите папку";
     file_error => "Could not process file", "Не удалось обработать файл";
     open_tabs => "Open tab set", "Открыть набор вкладок";
-    open_sql => "Open SQL", "Открыть SQL";
+    open_sql => "Open script", "Открыть скрипт";
     save_tabs_question => "Save tabs for this connection?", "Сохранить вкладки этого подключения?";
     save_tabs_warning => "The .dbhero file will contain object names and plain SQL text, including any secrets in queries. Results and connection credentials are excluded.", "В файл .dbhero попадут названия объектов и открытый текст SQL, включая возможные секреты в запросах. Результаты и параметры входа не сохраняются.";
     choose_file => "Choose file", "Выбрать файл";
@@ -605,7 +604,7 @@ messages! {
 
     next_signature => "Next overload · Ctrl+Shift+Space", "Следующая сигнатура · Ctrl+Shift+Пробел";
 
-    editable_only => "DB Hero cannot guarantee rollback for this object. Use the SQL console to write to it.", "Для этого объекта DB Hero не может гарантировать откат. Выполните запрос в SQL-консоли.";
+    editable_only => "DB Hero cannot guarantee rollback for this object. Use the console to write to it.", "Для этого объекта DB Hero не может гарантировать откат. Выполните запрос в консоли.";
     edit_view_only => "Views are read-only in the grid. Open the underlying table to edit its rows.", "Представление доступно для просмотра. Для правки откройте исходную таблицу.";
     edit_table_only => "Open the table in Objects to add or edit rows.", "Чтобы добавить или изменить строки, откройте таблицу в дереве объектов.";
     edit_ambiguous => "More than one row matches the original values. No changes were saved. Use a unique key or a more specific query in the SQL console.", "Исходным значениям соответствует несколько строк. Правки не записаны. Добавьте уникальный ключ или уточните условие в SQL-консоли.";

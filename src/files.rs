@@ -39,11 +39,11 @@ enum SavedContent {
     },
 }
 
-fn read_sql(path: &Path) -> Result<String> {
+fn read_script(path: &Path, extension: &str) -> Result<String> {
     ensure!(
         path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("sql")),
-        tr::select_sql()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
+        tr::require_extension(extension)
     );
     let sql = fs::read_to_string(path).context(tr::read_sql())?;
     Ok(sql
@@ -68,7 +68,7 @@ pub(super) fn write_file(
         tr::require_extension(ext)
     );
     if let Some(text) = original {
-        ensure!(read_sql(&path)? == text, tr::file_changed());
+        ensure!(read_script(&path, ext)? == text, tr::file_changed());
     }
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context(tr::choose_folder())?)?;
     tmp.write_all(bytes)?;
@@ -112,8 +112,10 @@ impl Workspace {
         let mut name = doc
             .name
             .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-        if !name.to_lowercase().ends_with(".sql") {
-            name.push_str(".sql");
+        let ext = self.source.dialect().script_extension();
+        if !name.to_lowercase().ends_with(&format!(".{ext}")) {
+            name.push('.');
+            name.push_str(ext);
         }
         let picker = existing
             .is_none()
@@ -134,7 +136,7 @@ impl Workspace {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = write_file(path, "sql", text.as_bytes(), original.as_deref());
+                    let result = write_file(path, ext, text.as_bytes(), original.as_deref());
                     result.map(|path| (path, text))
                 })
                 .await;
@@ -174,6 +176,7 @@ impl Workspace {
     }
 
     pub fn open_files(&mut self, layout: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let ext = self.source.dialect().script_extension();
         let dialog = cx.prompt_for_paths(PathPromptOptions {
             directories: false,
             files: true,
@@ -199,7 +202,7 @@ impl Workspace {
                         let data:Layout=serde_json::from_slice(&fs::read(path)?)?;
                         Ok::<_,anyhow::Error>(Opened::Layout(data))
                     } else {
-                        let text=read_sql(&path)?;
+                        let text=read_script(&path,ext)?;
                         Ok(Opened::Sql(path,text))
                     }
                 }).await;
@@ -381,7 +384,17 @@ enum Opened {
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, Page, SavedContent, SavedTab, read_sql, write_file};
+    use super::{Layout, Page, SavedContent, SavedTab, read_script, write_file};
+
+    #[test]
+    fn scripts_stay_in_their_source_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let ext = crate::editor::Dialect::Cassandra.script_extension();
+        let path = write_file(dir.path().join("notes"), ext, b"USE shop;", None).unwrap();
+        assert_eq!(path.extension().unwrap(), "cql");
+        assert_eq!(read_script(&path, ext).unwrap(), "USE shop;");
+        assert!(read_script(&path, "sql").is_err());
+    }
     use std::fs;
 
     #[test]
@@ -395,7 +408,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(path.extension().unwrap(), "sql");
-        let text = read_sql(&path).unwrap();
+        let text = read_script(&path, "sql").unwrap();
         assert_eq!(text, "SELECT 'Тула';");
         write_file(path.clone(), "sql", b"SELECT 2;", Some(&text)).unwrap();
         assert!(write_file(path.clone(), "sql", b"SELECT 3;", Some(&text)).is_err());

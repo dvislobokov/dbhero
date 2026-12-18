@@ -43,6 +43,20 @@ pub enum Dialect {
 }
 use Dialect::*;
 impl Dialect {
+    pub fn console_label(self) -> &'static str {
+        match self {
+            Self::Cassandra => "CQL",
+            _ => "SQL",
+        }
+    }
+
+    pub fn script_extension(self) -> &'static str {
+        match self {
+            Self::Cassandra => "cql",
+            _ => "sql",
+        }
+    }
+
     pub(crate) fn mysql(self) -> bool {
         matches!(self, Mysql | Maria)
     }
@@ -187,6 +201,13 @@ impl Index {
                 .schemas
                 .iter()
                 .map(|(name, _)| name.clone())
+                .chain(
+                    catalog
+                        .siblings
+                        .iter()
+                        .filter(|_| matches!(source.dialect(), Cassandra | ClickHouse))
+                        .cloned(),
+                )
                 .collect(),
             tables: tables
                 .iter()
@@ -315,6 +336,27 @@ impl Index {
             return out.items;
         }
         let live = d == self.native;
+        if live
+            && matches!(d, Cassandra | ClickHouse)
+            && (q.key(0) == "USE"
+                || d == Cassandra && q.key(0) == "KEYSPACE" && q.key(1) != "CREATE")
+        {
+            for name in &self.schemas {
+                out.name(
+                    name,
+                    K::MODULE,
+                    if d == Cassandra {
+                        tr::cql_keyspace()
+                    } else {
+                        tr::database()
+                    },
+                );
+                if out.full() {
+                    break;
+                }
+            }
+            return out.items;
+        }
         let mode = out.syntax(q);
         let qual = q.qualifier.as_deref();
         let schema = qual.is_some_and(|s| {
@@ -334,7 +376,15 @@ impl Index {
             )
         {
             for name in &self.schemas {
-                out.name(name, K::MODULE, tr::schema());
+                out.name(
+                    name,
+                    K::MODULE,
+                    match d {
+                        Cassandra => tr::cql_keyspace(),
+                        ClickHouse => tr::database(),
+                        _ => tr::schema(),
+                    },
+                );
             }
         }
         if mode == Mode::Table || schema && mode == Mode::Expr {

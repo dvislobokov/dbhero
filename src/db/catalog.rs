@@ -362,9 +362,7 @@ impl Object {
             Source::Server(_) if matches!(self.kind, Functions | Procedures) => {
                 source.routine_definition(&self.schema, &self.name)
             }
-            Source::Driver(_) if matches!(self.kind, Functions | Aggregates) => {
-                source.routine_definition(&self.schema, &self.name)
-            }
+            Source::Driver(p) => p.connect()?.object_definition(self),
             Source::Postgres(_)
                 if matches!(self.kind, Functions | Procedures | WindowFunctions)
                     || (self.kind == Types && self.detail == "enum") =>

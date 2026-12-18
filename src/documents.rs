@@ -863,7 +863,7 @@ impl Workspace {
             .border_color(p.line)
             .child(tabs)
             .child(
-                p.button("new-console", "plus", "SQL")
+                p.button("new-console", "plus", self.source.dialect().console_label())
                     .text_color(p.blue)
                     .on_click(cx.listener(|s, _, w, cx| s.new_console(w, cx))),
             )

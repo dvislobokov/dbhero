@@ -13,7 +13,13 @@ use scylla::{
     statement::unprepared::Statement,
     value::{CqlValue, Row},
 };
-use std::{collections::BTreeMap, num::NonZeroUsize, ops::ControlFlow, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::SocketAddr,
+    num::NonZeroUsize,
+    ops::ControlFlow,
+    sync::Mutex,
+};
 
 mod metadata;
 #[cfg(test)]
@@ -60,28 +66,64 @@ impl Client {
     }
 
     async fn open(p: &Profile) -> Result<Arc<Session>> {
+        tokio::time::timeout(p.options.connect_time(), Self::connect_endpoint(p)).await?
+    }
+
+    async fn connect_endpoint(p: &Profile) -> Result<Arc<Session>> {
         let o = &p.options;
-        // Don't follow advertised peers outside the configured endpoint
-        // (e.g. addresses inside Docker or behind a forwarded port).
-        let hosts = AllowListHostFilter::new([p.endpoint()])?;
+        let endpoint = tokio::net::lookup_host(p.endpoint())
+            .await?
+            .min_by_key(|a| a.is_ipv6())
+            .context(tr::required_fields())?;
         let policy = ExecutionProfile::builder()
             .request_timeout(o.statement_time())
             .retry_policy(Arc::new(FallthroughRetryPolicy::new()))
             .build()
             .into_handle();
         let mut builder = SessionBuilder::new()
-            .known_node(p.endpoint())
-            .host_filter(Arc::new(hosts))
+            .known_node_addr(endpoint)
+            .disallow_shard_aware_port(true)
             .pool_size(PoolSize::PerHost(NonZeroUsize::MIN))
             .connection_timeout(o.connect_time())
             .fetch_schema_metadata(false)
             .default_execution_profile_handle(policy)
-            .tls_context(tls::for_endpoint(o)?)
-            .use_keyspace(o.database.clone(), true);
+            .tls_context(tls::for_endpoint(o)?);
         if !p.user.is_empty() {
             builder = builder.user(p.user.as_str(), p.password.as_str());
         }
-        let session = tokio::time::timeout(o.connect_time(), builder.build()).await??;
+        // The metadata connection goes to the contact point. Data pools use
+        // system.local.rpc_address, which can be a private address behind a
+        // forwarded port. Map only the coordinator back to the contact point.
+        // Never dial a different address supplied by the cluster.
+        let routed = |advertised: SocketAddr| -> Result<_> {
+            let hosts = AllowListHostFilter::new([advertised])?;
+            Ok(builder
+                .clone()
+                .host_filter(Arc::new(hosts))
+                .address_translator(Arc::new(HashMap::from([(advertised, endpoint)]))))
+        };
+        let mut session = routed(endpoint)?.build().await?;
+        let state = session.get_cluster_state();
+        let nodes = state.get_nodes_info();
+        if !nodes.iter().any(|n| n.is_enabled()) {
+            let first = nodes.first().context(tr::cql_metadata())?;
+            let address =
+                |n: &scylla::cluster::Node| SocketAddr::new(n.address.ip(), n.address.port());
+            session = routed(address(first))?.build().await?;
+            if nodes.len() > 1 {
+                // Metadata order does not identify the node behind a tunnel.
+                let (id,) = session
+                    .query_unpaged("SELECT host_id FROM system.local", ())
+                    .await?
+                    .into_rows_result()?
+                    .single_row::<(uuid::Uuid,)>()?;
+                if id != first.host_id {
+                    let local = state.get_node_by_host_id(id).context(tr::cql_metadata())?;
+                    session = routed(address(local))?.build().await?;
+                }
+            }
+        }
+        session.use_keyspace(o.database.clone(), true).await?;
         Ok(Arc::new(session))
     }
 
@@ -227,6 +269,15 @@ impl super::Connection for Client {
     }
     fn routine_definition(&mut self, schema: &str, name: &str) -> Result<String> {
         self.definition("FUNCTION", schema, name, &Cancel::default())
+    }
+    fn object_definition(&mut self, object: &catalog::Object) -> Result<String> {
+        let kind = match object.kind {
+            Category::Types => "TYPE",
+            Category::Aggregates => "AGGREGATE",
+            Category::Functions => "FUNCTION",
+            _ => return Ok(String::new()),
+        };
+        self.definition(kind, &object.schema, &object.name, &Cancel::default())
     }
 
     fn scan(

@@ -317,7 +317,11 @@ impl Shell {
                         target = format!("{full}.{}", v.source.ident(member));
                         if group.title == db::COL {
                             let ident = v.source.ident(member);
-                            select = format!("SELECT {ident} FROM {full};");
+                            select = if dialect == crate::editor::Dialect::Cassandra {
+                                format!("SELECT {ident} FROM {full}\nLIMIT {};", db::LIMIT)
+                            } else {
+                                format!("SELECT {ident} FROM {full};")
+                            };
                             if self_active
                                 && matches!(&v.doc().content,crate::Content::Sql(c) if !c.show_history)
                             {

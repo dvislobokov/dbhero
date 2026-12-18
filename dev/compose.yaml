@@ -40,6 +40,18 @@ services:
     volumes:
       - clickhouse:/var/lib/clickhouse
       - ./fixtures/clickhouse.sql:/docker-entrypoint-initdb.d/events.sql:ro,Z
+  cassandra:
+    profiles: [cassandra]
+    image: cassandra:5.0
+    environment:
+      DBHERO_PASSWORD: ${DBHERO_PASSWORD:?}
+      MAX_HEAP_SIZE: 768M
+      HEAP_NEWSIZE: 160M
+    entrypoint: [bash, /opt/dbhero/cassandra.sh]
+    ports: ["127.0.0.1:29042:9042"]
+    volumes:
+      - cassandra:/var/lib/cassandra
+      - ./cassandra.sh:/opt/dbhero/cassandra.sh:ro,Z
   mongo:
     image: mongo:7
     environment:
@@ -85,6 +97,7 @@ services:
 networks:
   ignite:
 volumes:
+  cassandra:
   clickhouse:
   ignite:
   pg:

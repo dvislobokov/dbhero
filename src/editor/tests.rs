@@ -210,6 +210,18 @@ fn sqlite_catalog_and_aliases() {
     );
 }
 #[test]
+fn cql_use_suggests_only_matching_keyspaces() {
+    let mut i = index(Source::demo());
+    let state = Arc::get_mut(&mut i).unwrap();
+    state.native = Cassandra;
+    state.schemas = vec!["system".into(), "ShopLogs".into()];
+    let values = items(&i, Cassandra, "USE sho");
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].insert, "\"ShopLogs\"");
+    assert_eq!(names(&i, Cassandra, "DESCRIBE KEYSPACE sy"), ["system"]);
+}
+
+#[test]
 fn dialects_are_isolated() {
     let i = index(Source::demo());
     for (d, sql, want) in [

@@ -190,6 +190,14 @@ pub(super) trait Connection {
     fn routine_definition(&mut self, _schema: &str, _name: &str) -> Result<String> {
         Ok(String::new())
     }
+    fn object_definition(&mut self, object: &catalog::Object) -> Result<String> {
+        match object.kind {
+            Category::Functions | Category::Aggregates => {
+                self.routine_definition(&object.schema, &object.name)
+            }
+            _ => Ok(String::new()),
+        }
+    }
     fn columns(&mut self, tables: &[Relation]) -> Result<Vec<Columns>>;
     fn diagram(&mut self, ids: &[TableId]) -> Result<Metadata>;
     fn scan(
