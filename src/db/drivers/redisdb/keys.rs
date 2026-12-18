@@ -150,6 +150,7 @@ impl Client {
                 }
             }
             if keys.is_empty() {
+                self.profile.redis.visible.lock().unwrap().clear();
                 return Ok::<_, anyhow::Error>(Vec::new());
             }
             let mut metadata = redis::pipe();

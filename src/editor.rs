@@ -351,7 +351,7 @@ impl Index {
     fn suggest_in(&self, q: &Query, d: Dialect, scope: Option<&str>) -> Vec<Choice> {
         let mut out = Suggestions::new(q, d);
         if d == Redis {
-            redis::suggest(q, self, &mut out);
+            redis::suggest(q, self, scope, &mut out);
             return out.items;
         }
         if d == Mongo {

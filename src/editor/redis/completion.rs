@@ -172,7 +172,12 @@ pub(in crate::editor) fn at(text: &str, pos: usize, hover: bool) -> Option<Query
     })
 }
 
-pub(in crate::editor) fn suggest(q: &Query, index: &Index, out: &mut Suggestions) {
+pub(in crate::editor) fn suggest(
+    q: &Query,
+    index: &Index,
+    database: Option<&str>,
+    out: &mut Suggestions,
+) {
     let Some(cmd) = q.before.first() else {
         for &usage in COMMANDS {
             let name = usage.split_ascii_whitespace().next().unwrap();
@@ -190,7 +195,7 @@ pub(in crate::editor) fn suggest(q: &Query, index: &Index, out: &mut Suggestions
         })
     }) && let Source::Driver(profile) = &index.source
     {
-        for key in profile.visible_keys() {
+        for key in profile.visible_keys(database) {
             out.add(&key, key.clone(), K::FIELD, tr::redis_key(), None);
         }
     }

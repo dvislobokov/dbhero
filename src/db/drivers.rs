@@ -181,7 +181,11 @@ pub struct Profile {
     password: Zeroizing<String>,
 }
 impl Profile {
-    pub(crate) fn visible_keys(&self) -> Vec<String> {
+    pub(crate) fn visible_keys(&self, database: Option<&str>) -> Vec<String> {
+        // SELECT changes only the console. The browser still scans the profile's database.
+        if database.is_some_and(|db| db != self.options.database) {
+            return Vec::new();
+        }
         self.redis.loaded()
     }
     pub(super) fn in_database(&self, database: &str) -> Result<Source> {

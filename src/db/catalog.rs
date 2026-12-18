@@ -79,6 +79,7 @@ impl Category {
     }
 }
 
+#[derive(Default)]
 pub struct Entries {
     pub items: Vec<(String, String)>,
     routine_ids: Vec<u32>,

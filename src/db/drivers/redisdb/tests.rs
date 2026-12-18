@@ -111,6 +111,50 @@ fn live_authentication_tls_and_hostname_verification() -> Result<()> {
 
 #[test]
 #[ignore = "dev/test-redis.sh"]
+fn live_watch_abort_and_exec_errors_keep_the_console_in_sync() -> Result<()> {
+    let src = live_source("dbhero", "0")?;
+    let (a, b) = (Console::default(), Console::default());
+    let query = |cmd: &str| run(&a, &src, cmd);
+
+    // A conflicting write cancels the entire transaction, including SELECT.
+    query("SET watch:conflict original")?;
+    query("WATCH watch:conflict")?;
+    query("MULTI")?;
+    query("SET watch:conflict in-transaction")?;
+    query("SELECT 1")?;
+    run(&b, &src, "SET watch:conflict changed-by-peer")?;
+    assert_eq!(query("EXEC")?.rows[0][0].kind, Kind::Null);
+    let status = a.status().unwrap();
+    assert!(!status.transaction);
+    assert_eq!(status.namespace.database, "0");
+    assert_eq!(query("GET watch:conflict")?.rows[0][0], "changed-by-peer");
+
+    // An error while queuing also aborts EXEC and must clear queued switches.
+    query("MULTI")?;
+    query("SELECT 2")?;
+    assert!(query("SET only-a-key").is_err());
+    let err = query("EXEC").unwrap_err();
+    assert!(format!("{err:#}").contains("EXECABORT"), "{err:#}");
+    assert!(!a.status().unwrap().transaction);
+    assert_eq!(a.status().unwrap().namespace.database, "0");
+
+    // An error in one executed slot does not roll back subsequent commands.
+    query("MULTI")?;
+    query("HGETALL watch:conflict")?;
+    query("SELECT 1")?;
+    query("SET watch:result committed")?;
+    let result = query("EXEC")?;
+    assert!(result.rows[0][0].text.contains("WRONGTYPE"));
+    assert_eq!(result.rows[1][0], "OK");
+    assert_eq!(result.rows[2][0], "OK");
+    assert_eq!(a.status().unwrap().namespace.database, "1");
+    assert_eq!(query("GET watch:result")?.rows[0][0], "committed");
+    assert_eq!(b.status().unwrap().namespace.database, "0");
+    Ok(())
+}
+
+#[test]
+#[ignore = "dev/test-redis.sh"]
 fn live_commands_sessions_and_cancellation() -> Result<()> {
     let src = live_source("dbhero", "0")?;
     let (a, b) = (Console::default(), Console::default());
@@ -223,7 +267,12 @@ fn live_scan_types_ttl_acl_and_literal_search() -> Result<()> {
     let Source::Driver(p) = &src else {
         unreachable!()
     };
-    assert_eq!(p.visible_keys(), ["star*?[]:id"]);
+    assert_eq!(p.visible_keys(None), ["star*?[]:id"]);
+    assert!(p.visible_keys(Some("2")).is_empty());
+    assert_eq!(p.visible_keys(Some("3")), ["star*?[]:id"]);
+    let empty = src.search_catalog("missing:prefix", 0, &cancel)?;
+    assert!(empty.hits.is_empty());
+    assert!(p.visible_keys(None).is_empty());
     let restricted = live_source("restricted", "3")?;
     assert!(restricted.catalog()?.siblings.is_empty());
     assert_eq!(

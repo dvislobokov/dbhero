@@ -332,11 +332,20 @@ mod tests {
     fn shell(
         cx: &mut TestAppContext,
     ) -> (Entity<Shell>, Entity<Workspace>, &mut VisualTestContext) {
+        let source = db::Source::demo();
+        let data = source.catalog().unwrap();
+        shell_with_catalog(cx, source, data)
+    }
+
+    fn shell_with_catalog(
+        cx: &mut TestAppContext,
+        source: db::Source,
+        data: db::Catalog,
+    ) -> (Entity<Shell>, Entity<Workspace>, &mut VisualTestContext) {
         cx.update(crate::init_components);
         let mut fixture = None;
         let (_, cx) = cx.add_window_view(|w, cx| {
-            let source = db::Source::demo();
-            let catalog = catalog::Prepared::new(&source, source.catalog().unwrap());
+            let catalog = catalog::Prepared::new(&source, data);
             let view =
                 cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
             let shell = cx.new(|cx| {
@@ -351,6 +360,78 @@ mod tests {
         cx.run_until_parked();
         (shell, view, cx)
     }
+    #[gpui::test]
+    fn redis_keys_expand_and_collapse_without_a_schema_or_an_open_console_session(
+        cx: &mut TestAppContext,
+    ) {
+        use super::super::{Category, Node, Scope};
+        use db::server::{Options, Tls};
+
+        let options = Options {
+            host: "127.0.0.1".into(),
+            port: 1,
+            database: "3".into(),
+            tls: Tls::Disable,
+            ca: None,
+            connect_timeout: 1,
+            statement_timeout: 1000,
+            windows_auth: false,
+            shared_memory: false,
+        };
+        let source = db::drivers::Engine::Redis
+            .prepare(&options, "", "")
+            .unwrap();
+        let data = db::Catalog {
+            schemas: vec!["3".into()],
+            namespace: db::Namespace::fixed("3".into(), "3".into()),
+            siblings: vec!["4".into()],
+            ..Default::default()
+        };
+        let (shell, view, cx) = shell_with_catalog(cx, source, data);
+        let branch = (Scope::Schema(0), Category::RedisKeys);
+        let group = Node::Extra(branch);
+        let nodes = |s: &Shell| {
+            let rows = &s.tree.rows;
+            (0..rows.len).map(|i| rows.at(i).1).collect::<Vec<_>>()
+        };
+        let closed = [Node::Root, Node::Database, group, Node::Sibling(0)];
+
+        cx.update(|w, cx| {
+            view.update(cx, |v, _| {
+                let mut entries = db::catalog::Entries::default();
+                entries
+                    .items
+                    .push(("cart:42".into(), "hash · 7 · TTL 30 s".into()));
+                v.catalog.groups.insert(branch, Ok(entries));
+            });
+            shell.update(cx, |s, cx| {
+                assert_eq!(nodes(s), closed);
+                s.toggle(0, group, w, cx);
+                assert_eq!(
+                    nodes(s),
+                    [
+                        Node::Root,
+                        Node::Database,
+                        group,
+                        Node::Entry(branch, 0),
+                        Node::Sibling(0)
+                    ]
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            shell.update(cx, |s, cx| {
+                s.toggle(0, group, w, cx);
+                assert_eq!(nodes(s), closed);
+            });
+            let Content::Sql(console) = &view.read(cx).doc().content else {
+                panic!("expected the Redis console");
+            };
+            assert!(console.session.status().is_none());
+        });
+    }
+
     fn type_prefix(shell: &Entity<Shell>, text: &str, cx: &mut VisualTestContext) {
         cx.update(|w, cx| {
             shell.read(cx).tree.find.clone().update(cx, |field, cx| {
