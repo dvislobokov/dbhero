@@ -518,6 +518,7 @@ pub(super) struct Tree {
     pub(super) query: String,
     prefix_mode: bool,
     delay: Option<Task<()>>,
+    pub(super) enter_waiting: bool,
     pending: Option<(EntityId, db::search::Hit)>,
 }
 impl Tree {
@@ -527,6 +528,8 @@ impl Tree {
             if matches!(event, InputEvent::Change) {
                 s.tree.query = find.read(cx).value().trim().to_lowercase();
                 s.search_changed(cx);
+            } else if matches!(event, InputEvent::Blur) {
+                s.tree.enter_waiting = false;
             }
         })
         .detach();
@@ -537,6 +540,7 @@ impl Tree {
             query: String::new(),
             prefix_mode: true,
             delay: None,
+            enter_waiting: false,
             pending: None,
         }
     }
@@ -631,6 +635,7 @@ impl Shell {
                                     w.prevent_default();
                                     cx.stop_propagation();
                                     if s.tree.searching() {
+                                        s.start_prefix_search(cx);
                                         s.open_first_hit(w, cx);
                                     }
                                 },
@@ -650,6 +655,7 @@ impl Shell {
                             .on_click(cx.listener(|s, _, w, cx| {
                                 for session in &mut s.sessions {
                                     session.branches.root = false;
+                                    session.cancel_expansions();
                                     session
                                         .view
                                         .update(cx, |v, _| v.cancel_hidden(|_, _| false));
@@ -1007,6 +1013,9 @@ impl Shell {
             .iter_mut()
             .filter(|session| session.belongs_to(owner))
         {
+            if !open {
+                session.cancel_expansions();
+            }
             let b = &mut session.branches;
             b.set_root(open);
             session.view.update(cx, |v, cx| {

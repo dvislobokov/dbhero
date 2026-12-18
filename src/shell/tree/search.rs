@@ -32,6 +32,7 @@ impl Shell {
     pub(in crate::shell) fn search_changed(&mut self, cx: &mut Context<Self>) {
         self.tree.delay = None;
         self.tree.pending = None;
+        self.tree.enter_waiting = false;
         for session in &self.sessions {
             session.view.update(cx, |v, _| v.clear_lookup());
         }
@@ -55,6 +56,13 @@ impl Shell {
                 }
             });
         }));
+    }
+
+    pub(super) fn start_prefix_search(&mut self, cx: &mut Context<Self>) {
+        self.tree.delay = None;
+        for i in 0..self.sessions.len() {
+            self.search_attached(i, cx);
+        }
     }
 
     pub(in crate::shell) fn search_attached(&self, index: usize, cx: &mut Context<Self>) {
@@ -219,12 +227,29 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn open_first_hit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let first = std::iter::once(self.active)
-            .chain(0..self.sessions.len())
-            .find(|&s| self.sessions[s].view.read(cx).catalog.hit(0).is_some());
-        if let Some(s) = first {
-            self.open_hit(s, 0, w, cx);
+    pub(in crate::shell) fn open_first_hit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.tree.enter_waiting = false;
+        if !self.tree.searching() || !self.tree.find.focus_handle(cx).is_focused(w) {
+            return;
+        }
+        // Prefer the active database even if another server replied faster.
+        let active = self.active;
+        for s in std::iter::once(active).chain((0..self.sessions.len()).filter(|&i| i != active)) {
+            let result = self.sessions[s]
+                .view
+                .read(cx)
+                .catalog
+                .lookup
+                .as_ref()
+                .and_then(|q| q.result.as_ref());
+            match result {
+                Some(Ok(page)) if !page.hits.is_empty() => return self.open_hit(s, 0, w, cx),
+                None => {
+                    self.tree.enter_waiting = true;
+                    return;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -244,6 +269,7 @@ impl Shell {
             return;
         };
         self.tree.pending = None;
+        self.tree.enter_waiting = false;
         self.select(s, w, cx);
         if self.active == s {
             self.reveal_hit(hit, true, w, cx);
@@ -335,6 +361,52 @@ mod tests {
         cx.background_executor
             .advance_clock(Duration::from_millis(250));
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn enter_during_debounce_submits_once_and_keeps_the_search_text(cx: &mut TestAppContext) {
+        let (shell, view, cx) = shell(cx);
+        type_prefix(&shell, "changed_", cx);
+        assert!(view.read_with(cx, |v, _| v.catalog.lookup.is_none()));
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        shell.read_with(cx, |s, cx| {
+            assert!(!s.tree.enter_waiting);
+            assert_eq!(s.tree.find.read(cx).value().as_ref(), "changed_");
+            let v = view.read(cx);
+            assert_eq!(
+                v.doc().member_focus,
+                Some((db::COL, "changed_at".to_owned()))
+            );
+            assert_eq!(v.docs.len(), 2);
+        });
+    }
+
+    #[gpui::test]
+    fn collapsing_cancels_passive_sibling_reads_only(cx: &mut TestAppContext) {
+        use super::{Intent, Opening};
+        let (shell, view, cx) = shell(cx);
+        let passive = db::Cancel::default();
+        let explicit = db::Cancel::default();
+        let id = view.entity_id();
+        cx.update(|_, cx| {
+            shell.update(cx, |s, cx| {
+                s.sessions[0].opening.insert(
+                    "a".into(),
+                    Opening::Loading(Intent::Expand, id, passive.clone()),
+                );
+                s.sessions[0].opening.insert(
+                    "b".into(),
+                    Opening::Loading(Intent::Console, id, explicit.clone()),
+                );
+                s.set_connection_open(0, false, cx);
+                assert!(passive.requested());
+                assert!(!explicit.requested());
+                assert!(!s.sessions[0].opening.contains_key("a"));
+                s.sessions[0].opening.clear();
+                assert!(explicit.requested());
+            })
+        });
     }
 
     #[gpui::test]

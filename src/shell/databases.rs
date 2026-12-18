@@ -9,11 +9,26 @@ pub(super) enum Intent {
     Diagram,
 }
 pub(super) enum Opening {
-    Loading(Intent, EntityId),
+    Loading(Intent, EntityId, db::Cancel),
     Failed(String),
 }
 
+// Disconnecting the parent or discarding a collapsed expansion releases its
+// slot. A late reply must not consume a newer slot with the same database name.
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if let Self::Loading(_, _, cancel) = self {
+            cancel.request();
+        }
+    }
+}
+
 impl Session {
+    pub(super) fn cancel_expansions(&mut self) {
+        self.opening
+            .retain(|_, opening| !matches!(opening, Opening::Loading(Intent::Expand, _, _)));
+    }
+
     pub(super) fn belongs_to(&self, root: EntityId) -> bool {
         self.view.entity_id() == root || self.parent == Some(root)
     }
@@ -35,21 +50,26 @@ impl Shell {
         let Some(name) = workspace.catalog.siblings.get(index).cloned() else {
             return;
         };
-        if let Some(Opening::Loading(previous, from)) = session.opening.get_mut(&name) {
+        if let Some(Opening::Loading(previous, from, _)) = session.opening.get_mut(&name) {
             if intent != Intent::Expand {
                 *previous = intent;
                 *from = active;
             }
             return;
         }
-        session
-            .opening
-            .insert(name.clone(), Opening::Loading(intent, active));
+        let cancel = db::Cancel::default();
+        session.opening.insert(
+            name.clone(),
+            Opening::Loading(intent, active, cancel.clone()),
+        );
         let source = workspace.source.clone();
         let database = name.clone();
+        let worker = cancel.clone();
         let task = cx.background_executor().spawn(async move {
+            worker.check()?;
             let source = source.in_database(&database)?;
-            let catalog = catalog::Prepared::new(&source, source.catalog()?);
+            let catalog = catalog::Prepared::new(&source, source.catalog_cancel(&worker)?);
+            worker.check()?;
             let history = history::History::load(&source);
             Ok::<_, anyhow::Error>((source, catalog, history))
         });
@@ -61,7 +81,10 @@ impl Shell {
                     else {
                         return;
                     };
-                    let Some(Opening::Loading(intent, from)) = root.opening.remove(&name) else {
+                    if cancel.requested() {
+                        return;
+                    }
+                    let Some(Opening::Loading(intent, from, _)) = root.opening.remove(&name) else {
                         return;
                     };
                     match result {

@@ -130,6 +130,9 @@ impl Shell {
                 if event.0.is_some() || view.read(cx).catalog.refresh_error.is_some() {
                     s.resume_hit(view, w, cx);
                 }
+                if s.tree.enter_waiting {
+                    s.open_first_hit(w, cx);
+                }
                 s.reindex(cx);
             }
         });
