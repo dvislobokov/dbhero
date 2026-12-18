@@ -218,6 +218,18 @@ fn dialects_are_isolated() {
         (Mysql, "SELECT DATE_F", "DATE_FORMAT"),
         (Maria, "SELECT JSON_DE", "JSON_DETAILED"),
         (ClickHouse, "SELECT toStartOfH", "toStartOfHour"),
+        (ClickHouse, "SELECT * FROM events PREW", "PREWHERE"),
+        (
+            ClickHouse,
+            "SELECT * FROM events PREWHERE id > 0 WH",
+            "WHERE",
+        ),
+        (ClickHouse, "SELECT * FROM events LIMIT 100 FORM", "FORMAT"),
+        (
+            ClickHouse,
+            "SELECT * FROM events FORMAT JSONE",
+            "JSONEachRow",
+        ),
         (Pg, "SELECT city::js", "jsonb"),
         (Mongo, "db.orders.fi", "find"),
         (Mongo, "db.orders.aggregate([{ $ma", "$match"),

@@ -361,6 +361,9 @@ fn alias(t: &Token) -> bool {
             t.key.as_str(),
             "ON" | "USING"
                 | "WHERE"
+                | "PREWHERE"
+                | "FINAL"
+                | "SAMPLE"
                 | "JOIN"
                 | "LEFT"
                 | "RIGHT"
@@ -507,7 +510,7 @@ impl Query {
             }
             if matches!(
                 key,
-                "WHERE" | "GROUP" | "HAVING" | "ORDER" | "LIMIT" | "SET" | "UNION"
+                "WHERE" | "PREWHERE" | "GROUP" | "HAVING" | "ORDER" | "LIMIT" | "SET" | "UNION"
             ) {
                 in_from = false;
             }
@@ -604,9 +607,9 @@ impl Query {
             match key {
                 ")" => level += 1,
                 "(" if level > 0 => level -= 1,
-                "SELECT" | "FROM" | "JOIN" | "ON" | "WHERE" | "GROUP" | "ORDER" | "HAVING"
-                | "LIMIT" | "OFFSET" | "UNION" | "EXCEPT" | "INTERSECT" | "UPDATE" | "SET"
-                | "INTO" | "VALUES" | "RETURNING" | "WINDOW" | "CALL" | "EXEC"
+                "SELECT" | "FROM" | "JOIN" | "ON" | "WHERE" | "PREWHERE" | "GROUP" | "ORDER"
+                | "HAVING" | "LIMIT" | "OFFSET" | "UNION" | "EXCEPT" | "INTERSECT" | "UPDATE"
+                | "SET" | "INTO" | "VALUES" | "RETURNING" | "WINDOW" | "CALL" | "EXEC"
                     if level == 0 =>
                 {
                     return key;

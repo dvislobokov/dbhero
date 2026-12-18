@@ -336,6 +336,12 @@ impl Source {
         format!("{}.{}", self.ident(schema), self.ident(name))
     }
     pub fn select(&self, table: &Table) -> String {
+        if self.dialect() == crate::editor::Dialect::ClickHouse {
+            return format!(
+                "SELECT * FROM {}\nLIMIT {LIMIT};",
+                self.table_name(&table.schema, &table.name)
+            );
+        }
         format!(
             "SELECT * FROM {};",
             self.table_name(&table.schema, &table.name)

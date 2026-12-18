@@ -296,7 +296,7 @@ impl Tree {
         dialect != Dialect::Mongo
             && !column.is_empty()
             && !column.contains('\0')
-            && (dialect != Dialect::Pg
+            && (!matches!(dialect, Dialect::Pg | Dialect::ClickHouse)
                 || !self
                     .keys(id)
                     .iter()
@@ -312,6 +312,20 @@ impl Tree {
             return Some(col);
         }
         let nested = matches!(self.nodes[id].token, b'{' | b'[');
+        if dialect == Dialect::ClickHouse {
+            // JSONExtractRaw accepts literal keys and one-based array positions.
+            let args = self
+                .keys(id)
+                .iter()
+                .filter_map(|key| match key {
+                    Key::Field(value) => Some(dialect.text_literal(value)),
+                    Key::Index(index) => Some((index + 1).to_string()),
+                    Key::Root => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Some(format!("JSONExtractRaw(toString({col}), {args})"));
+        }
         if dialect == Dialect::Pg {
             let mut keys = vec![];
             for key in self.keys(id) {
@@ -409,6 +423,10 @@ mod tests {
         );
         assert_eq!(&original[tree.nodes[4].span.clone()], r#""Лёд""#);
         assert_eq!(tree.path(3), r#"$.items[0]."x.y""#);
+        assert_eq!(
+            tree.sql(3, "payload", Dialect::ClickHouse).unwrap(),
+            "JSONExtractRaw(toString(`payload`), 'items', 1, 'x.y')"
+        );
         assert_eq!(tree.visible(original, &[0].into(), ""), [0, 1, 5]);
         assert_eq!(
             tree.visible(original, &Default::default(), "лЁд"),

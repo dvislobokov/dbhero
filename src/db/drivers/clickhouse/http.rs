@@ -87,7 +87,7 @@ impl Transport {
                 request = request.query(&[("session_check", "1")]);
             }
         }
-        if self.session.is_none() || mode == Request::Start {
+        if self.session.is_none() {
             request = request.query(&[("database", &p.options.database)]);
         }
         if mode == Request::Browse {

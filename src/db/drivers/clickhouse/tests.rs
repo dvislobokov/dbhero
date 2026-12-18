@@ -100,6 +100,7 @@ fn live_http_catalog_console_paging_and_export() -> Result<()> {
     assert!(p.check()?.contains("dbhero_test"));
     let session = Session::default();
     let run = |sql: &str| execute(&session, &src, sql);
+    assert_eq!(run("SELECT currentDatabase()")?.rows[0][0], "dbhero_test");
     let cancel = Cancel::default();
     let table = format!("events_{}", uuid::Uuid::new_v4().simple());
     let view = format!("view_{table}");
@@ -208,6 +209,8 @@ fn live_isolated_sessions_errors_and_cancellation() -> Result<()> {
     let a = Session::default();
     let b = Session::default();
     let run = |sql: &str| execute(&a, &db, sql);
+    run("SET max_threads = 3")?;
+    assert_eq!(run("SELECT getSetting('max_threads')")?.rows[0][0], "3");
     run("CREATE TEMPORARY TABLE local_test(id UInt64)")?;
     run("INSERT INTO local_test VALUES (7)")?;
     assert_eq!(run("SELECT id FROM local_test")?.rows[0][0], "7");

@@ -361,7 +361,19 @@ impl Connection for Client {
     }
 
     fn start_session(&mut self) -> Result<Namespace> {
-        let (_, ns) = self.identify(Request::Start, &Cancel::default())?;
+        // The HTTP database parameter only affects a single request. USE
+        // changes the session context. Verify it in a second request before
+        // sending any user SQL, even when the first statement is a write.
+        let cancel = Cancel::default();
+        let database = Dialect::ClickHouse.ident(&self.profile.options.database, true);
+        self.io.execute(
+            &self.profile,
+            &format!("USE {database}"),
+            Request::Start,
+            &cancel,
+            &mut Grid::default(),
+        )?;
+        let (_, ns) = self.identify(Request::Metadata, &cancel)?;
         ensure!(
             ns.database == self.profile.options.database,
             tr::context_changed()

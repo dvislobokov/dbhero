@@ -10,6 +10,9 @@ impl Suggestions {
         }
     }
     fn tail(&mut self) {
+        if self.d == ClickHouse {
+            self.words("SETTINGS|FORMAT");
+        }
         if self.d != Ms {
             self.words("LIMIT");
         }
@@ -35,6 +38,9 @@ impl Suggestions {
     }
     fn joins(&mut self) {
         self.words("JOIN|LEFT JOIN|INNER JOIN|RIGHT JOIN|CROSS JOIN");
+        if self.d == ClickHouse {
+            self.words("ANY LEFT JOIN|ASOF JOIN|ARRAY JOIN");
+        }
         if !self.d.mysql() {
             self.words("FULL JOIN");
         }
@@ -77,6 +83,10 @@ impl Suggestions {
             return Expr;
         }
         if k.is_empty() {
+            if self.d == ClickHouse {
+                self.words("SELECT|WITH|INSERT INTO|DELETE FROM|CREATE|ALTER TABLE|DROP|TRUNCATE TABLE|DESCRIBE TABLE|SHOW TABLES|SHOW DATABASES|SHOW CREATE TABLE|EXPLAIN|EXPLAIN PIPELINE|EXPLAIN indexes = 1|OPTIMIZE TABLE|USE|SET|SYSTEM");
+                return Only;
+            }
             self.words("SELECT|WITH|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP");
             match self.d {
                 Pg => self.words("EXPLAIN|EXPLAIN ANALYZE|CALL|VALUES|SHOW|BEGIN|COMMIT|ROLLBACK"),
@@ -93,6 +103,18 @@ impl Suggestions {
             return Only;
         }
         match k {
+            "FORMAT" if self.d == ClickHouse => {
+                self.words("JSON|JSONEachRow|JSONCompact|CSV|CSVWithNames|TabSeparated|PrettyCompact|Vertical");
+                return Only;
+            }
+            "ENGINE" if self.d == ClickHouse => {
+                self.words("= MergeTree|= ReplacingMergeTree|= AggregatingMergeTree|= SummingMergeTree|= Memory|= Distributed");
+                return Only;
+            }
+            "EXPLAIN" if self.d == ClickHouse => {
+                self.words("PIPELINE|PLAN|AST|SYNTAX|indexes = 1|SELECT");
+                return Only;
+            }
             "GROUP" | "ORDER" | "PARTITION" => {
                 self.words("BY");
                 return Only;
@@ -121,6 +143,12 @@ impl Suggestions {
                 return Only;
             }
             "CREATE" | "ALTER" | "DROP" => {
+                if self.d == ClickHouse {
+                    self.words(
+                        "TABLE|VIEW|MATERIALIZED VIEW|DATABASE|DICTIONARY|FUNCTION|USER|ROLE",
+                    );
+                    return Only;
+                }
                 self.words("TABLE|VIEW|INDEX|TRIGGER");
                 if self.d != Sqlite {
                     self.words("SCHEMA|FUNCTION|PROCEDURE|DATABASE");
@@ -141,7 +169,7 @@ impl Suggestions {
                 self.words("NOT");
                 return Expr;
             }
-            "WHERE" | "AND" | "OR" | "ON" | "WHEN" => {
+            "WHERE" | "PREWHERE" | "AND" | "OR" | "ON" | "WHEN" => {
                 self.words("EXISTS|NOT EXISTS|NOT|CASE WHEN");
                 return Expr;
             }
@@ -206,6 +234,9 @@ impl Suggestions {
                 }
             }
             "FROM" | "JOIN" | "ON" => {
+                if self.d == ClickHouse && clause == "FROM" {
+                    self.words("PREWHERE|FINAL|SAMPLE");
+                }
                 if clause == "JOIN" {
                     self.words("ON");
                     if self.d != Ms {
@@ -221,6 +252,11 @@ impl Suggestions {
                 self.words("WHERE");
                 self.joins();
                 self.words("GROUP BY|ORDER BY");
+                self.tail();
+            }
+            "PREWHERE" if self.d == ClickHouse => {
+                self.words("WHERE|GROUP BY|ORDER BY");
+                self.conditions();
                 self.tail();
             }
             "WHERE" => {
@@ -250,6 +286,7 @@ impl Suggestions {
                     self.tail();
                 }
             }
+            "LIMIT" if self.d == ClickHouse => self.words("BY|OFFSET|SETTINGS|FORMAT"),
             "LIMIT" if self.d != Ms => self.words("OFFSET"),
             "UPDATE" => self.words("SET"),
             "INTO" => self.words("VALUES|SELECT"),
