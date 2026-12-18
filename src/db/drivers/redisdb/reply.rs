@@ -51,7 +51,7 @@ pub(super) fn cell(value: Value) -> Cell {
         Value::Okay => Cell::new("OK", Kind::Text),
         Value::BulkString(bytes) => string(bytes),
         Value::SimpleString(s) | Value::VerbatimString { text: s, .. } => Cell::new(s, Kind::Text),
-        Value::ServerError(e) => Cell::new(format!("ERR · {e}"), Kind::Text),
+        Value::ServerError(e) => Cell::new(server_message(&e), Kind::Text),
         Value::BigNumber(n) => Cell::new(String::from_utf8_lossy(&n).into_owned(), Kind::Number),
         Value::Attribute { data, .. } => cell(*data),
         v @ (Value::Array(_) | Value::Set(_) | Value::Map(_) | Value::Push { .. }) => {

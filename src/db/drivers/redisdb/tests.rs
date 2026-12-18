@@ -44,6 +44,22 @@ fn profiles_default_to_zero_and_reject_invalid_databases() -> Result<()> {
 }
 
 #[test]
+fn server_errors_keep_their_redis_codes_and_messages() -> Result<()> {
+    for message in [
+        "EXECABORT Transaction discarded because of previous errors.",
+        "WRONGTYPE Operation against a key holding the wrong kind of value",
+        "NOPERM access denied",
+        "ERR",
+    ] {
+        let wire = format!("-{message}\r\n");
+        let value = redis::parse_redis_value(wire.as_bytes())?;
+        assert_eq!(checked(value.clone()).unwrap_err().to_string(), message);
+        assert_eq!(reply::cell(value).text, message);
+    }
+    Ok(())
+}
+
+#[test]
 fn typed_replies_preserve_nil_binary_and_nested_values() {
     use reply::{cell, nested};
     assert_eq!(cell(Value::Nil).kind, Kind::Null);

@@ -44,6 +44,23 @@ fn selected(args: &[Vec<u8>]) -> Option<u32> {
     std::str::from_utf8(id).ok()?.parse().ok()
 }
 
+// The driver's Display implementation prints Rust variant names (e.g. ExecAbort).
+// Preserve the server's RESP error code in the console and inside EXEC replies.
+fn server_message(error: &redis::ServerError) -> String {
+    let code = error.code();
+    match error.details() {
+        Some(text) if !text.is_empty() => format!("{code} {text}"),
+        _ => code.to_owned(),
+    }
+}
+
+fn checked(reply: Value) -> Result<Value> {
+    match reply {
+        Value::ServerError(error) => bail!(server_message(&error)),
+        value => Ok(value),
+    }
+}
+
 fn command(args: &[Vec<u8>]) -> Result<(String, Cmd)> {
     let name = std::str::from_utf8(&args[0])?.to_ascii_uppercase();
     let mut cmd = redis::cmd(&name);
@@ -182,8 +199,7 @@ impl Client {
 impl super::Connection for Client {
     fn check(&mut self) -> Result<String> {
         self.socket = Some(self.open(&Cancel::default())?);
-        self.send(&redis::cmd("PING"), &Cancel::default())?
-            .extract_error()?;
+        checked(self.send(&redis::cmd("PING"), &Cancel::default())?)?;
         Ok(format!("Redis · {}", self.profile.endpoint()))
     }
     fn catalog(&mut self, cancel: &Cancel) -> Result<Catalog> {
@@ -191,7 +207,7 @@ impl super::Connection for Client {
         if let Value::ServerError(e) = self.send(&redis::cmd("PING"), cancel)?
             && e.code() != "NOPERM"
         {
-            bail!("{e}");
+            bail!(server_message(&e));
         }
         let id = database(&self.profile.options.database)?;
         let siblings = self.databases(id, cancel)?;
@@ -265,9 +281,7 @@ impl super::Connection for Client {
             let response = self.send(&cmd, cancel)?;
             self.observe(&name, &args, &response, status);
             out.namespace = status.namespace.clone();
-            if let Value::ServerError(e) = response {
-                bail!("{e}")
-            }
+            let response = checked(response)?;
             reply::write(&name, &args, response, cancel, out)?;
         }
         Ok(())
