@@ -153,6 +153,7 @@ pub(super) struct Output {
     pending: Option<Browse>,
     predicate: Option<table::Filter>,
     sets: Vec<Set>,
+    tabs_scroll: ScrollHandle,
     active_set: usize,
     preview_sets: Option<tabs::Preview>,
     pub export_scope: Option<export_menu::Scope>,
@@ -205,6 +206,7 @@ impl Output {
             pending: None,
             predicate: None,
             sets: vec![],
+            tabs_scroll: ScrollHandle::new(),
             active_set: 0,
             preview_sets: None,
             export_scope: None,
@@ -270,6 +272,7 @@ impl Output {
                 // The row Arcs haven't changed. Keep scroll, selection, filter and widths.
                 self.grid = self.sets[index].grid.clone();
                 self.layout = self.sets[index].layout.clone();
+                self.tabs_scroll.scroll_to_item(index);
                 cx.notify();
                 return;
             }
@@ -282,6 +285,9 @@ impl Output {
             return;
         };
         self.active_set = index;
+        if let Some(position) = self.visible_sets().position(|(i, _)| i == index) {
+            self.tabs_scroll.scroll_to_item(position);
+        }
         self.grid = set.grid.clone();
         self.edits = Default::default();
         let grid = &self.grid;
@@ -469,6 +475,7 @@ impl Workspace {
         }
         let grid = &out.grid;
         let ids = out.indices(cx);
+        let multiple = out.visible_sets().nth(1).is_some();
         let tools = bar.when(!grid.columns.is_empty(), |bar| {
             bar.child(
                 div()
@@ -514,16 +521,17 @@ impl Workspace {
                         cx.notify()
                     })),
             )
-            .when(self.doc().is_sql() && out.sets.len() == 1, |bar| {
-                bar.child(self.pin_result_button(0, cx))
-            })
+            .when(
+                self.doc().is_sql() && !multiple && !out.sets.is_empty(),
+                |bar| bar.child(self.pin_result_button(out.active_set, cx)),
+            )
             .child(self.export_button(cx))
         });
         let mut page = col()
             .size_full()
             .child(tools)
             .children(self.table_filters(cx));
-        if out.sets.len() > 1 {
+        if multiple {
             page = page.child(self.result_tabs(cx));
         }
         let mut bottom_bar = None;

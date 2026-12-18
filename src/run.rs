@@ -78,6 +78,7 @@ impl Workspace {
             cancel: cancel.clone(),
         });
         doc.output.error = None;
+        doc.output.export_scope = None;
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()

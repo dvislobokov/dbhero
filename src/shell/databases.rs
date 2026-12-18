@@ -17,17 +17,6 @@ impl Session {
     pub(super) fn belongs_to(&self, root: EntityId) -> bool {
         self.view.entity_id() == root || self.parent == Some(root)
     }
-    pub(super) fn prime_counts(&self, cx: &mut App) {
-        let v = self.view.read(cx);
-        if v.source.pg() {
-            let scopes = self.branches.expanded_scopes(v);
-            self.view.update(cx, |v, cx| {
-                for scope in scopes {
-                    v.load_counts(scope, cx);
-                }
-            });
-        }
-    }
 }
 
 impl Shell {
@@ -60,7 +49,7 @@ impl Shell {
         let database = name.clone();
         let task = cx.background_executor().spawn(async move {
             let source = source.in_database(&database)?;
-            let catalog = source.catalog()?;
+            let catalog = catalog::Prepared::new(&source, source.catalog()?);
             let history = history::History::load(&source);
             Ok::<_, anyhow::Error>((source, catalog, history))
         });

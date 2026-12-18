@@ -85,33 +85,19 @@ impl Workspace {
     }
     fn new(
         source: Source,
-        catalog: db::Catalog,
+        catalog: catalog::Prepared,
         history: history::History,
         light: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let demo = matches!(source, Source::Demo(_));
-        let db::Catalog {
+        let catalog::Prepared {
             tables,
-            schemas,
-            namespace,
-            siblings,
-            monitoring,
+            state: catalog,
+            language,
+            preferred,
         } = catalog;
-        let mut catalog = catalog::State::new(schemas, &tables, source.pg());
-        catalog.namespace = namespace;
-        catalog.siblings = siblings;
-        catalog.monitoring = monitoring;
-        let preferred = tables
-            .iter()
-            .position(|t| t.name == "customers")
-            .or_else(|| {
-                tables.iter().position(|t| {
-                    !source.pg()
-                        || !matches!(t.schema.as_str(), "pg_catalog" | "information_schema")
-                })
-            });
         let sql = if demo {
             db::SAMPLE.to_owned()
         } else {
@@ -122,20 +108,28 @@ impl Workspace {
         let mut first = Document::console(0, tr::console_name(1), sql, window, cx);
         if demo {
             let start = Instant::now();
-            if let Ok(grid) = source.page(
-                db::Read {
+            // A sample is a pinnable snapshot, but should not start a live
+            // console session until the user actually submits a statement.
+            if let Ok(sets) = db::console::Session::default().execute(
+                &source,
+                &db::Read {
                     limit: Preferences::current(cx).page_size,
                     ..db::SAMPLE.into()
                 },
                 &db::Cancel::default(),
             ) {
-                first
-                    .output
-                    .publish(vec![results::Set::new(grid, start)], false, window, cx);
+                first.output.publish(
+                    sets.into_iter()
+                        .map(|grid| results::Set::new(grid, start))
+                        .collect(),
+                    false,
+                    window,
+                    cx,
+                );
             }
         }
         let mut s = Self {
-            language: editor::Index::new(&source, &tables, &catalog),
+            language,
             completion: Default::default(),
             source,
             tables,

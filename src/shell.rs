@@ -60,7 +60,18 @@ impl Shell {
         let preferences = loaded.unwrap_or_default();
         preferences.apply(cx);
         ui::apply_backdrop(preferences, w, cx);
-        let mut shell = Self {
+        let mut shell = Self::empty(preferences, settings_unreadable, w, cx);
+        shell.demo(w, cx);
+        shell
+    }
+
+    fn empty(
+        preferences: Preferences,
+        settings_unreadable: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
             sessions: vec![],
             active: 0,
             manager: None,
@@ -71,13 +82,11 @@ impl Shell {
             dialogs: Default::default(),
             settings_unreadable,
             tree: Tree::new(w, cx),
-        };
-        shell.demo(w, cx);
-        shell
+        }
     }
     fn demo(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let src = Source::demo();
-        let tables = src.catalog().expect("Схема демобазы");
+        let tables = catalog::Prepared::new(&src, src.catalog().expect("Схема демобазы"));
         let history = history::History::load(&src);
         let label = src.label();
         let view = cx.new(|cx| Workspace::new(src, tables, history, self.preferences.light, w, cx));
@@ -116,8 +125,7 @@ impl Shell {
             if let Some(session) = s.sessions.iter_mut().find(|it| it.view == *view) {
                 if let Some(map) = &event.0 {
                     session.branches.sync(map, &view.read(cx).catalog);
-                    session.prime_counts(cx);
-                    view.update(cx, |v, cx| session.branches.restore(v, Some(map), cx));
+                    view.update(cx, |v, cx| session.branches.restore(v, cx));
                 }
                 if event.0.is_some() || view.read(cx).catalog.refresh_error.is_some() {
                     s.resume_hit(view, w, cx);
@@ -125,7 +133,12 @@ impl Shell {
                 s.reindex(cx);
             }
         });
-        let branches = Branches::new(view.read(cx));
+        let mut branches = Branches::new(view.read(cx));
+        if let Some(owner) = parent
+            && let Some(root) = self.sessions.iter().find(|it| it.view.entity_id() == owner)
+        {
+            branches.set_root(root.branches.is_open());
+        }
         self.sessions.push(Session {
             parent,
             opening: Default::default(),
@@ -135,7 +148,14 @@ impl Shell {
             _subscriptions: [subscription, changed],
         });
         let index = self.sessions.len() - 1;
-        self.sessions[index].prime_counts(cx);
+        let session = &self.sessions[index];
+        session.view.update(cx, |v, cx| {
+            if session.branches.is_open() {
+                session.branches.restore(v, cx);
+            } else {
+                v.cancel_hidden(|_, _| false);
+            }
+        });
         self.search_attached(index, cx);
         index
     }

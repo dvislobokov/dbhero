@@ -564,7 +564,7 @@ impl Manager {
                 };
                 return Ok::<_, anyhow::Error>((
                     src,
-                    db::Catalog::default(),
+                    None,
                     tr::connected(detail),
                     history::History::default(),
                 ));
@@ -587,7 +587,8 @@ impl Manager {
             } else {
                 history::History::default()
             };
-            Ok((src, tables, text, history))
+            let prepared = apply.then(|| catalog::Prepared::new(&src, tables));
+            Ok((src, prepared, text, history))
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await;
@@ -600,8 +601,8 @@ impl Manager {
                             s.form.error = true;
                             s.form.message = format!("{e:#}")
                         }
-                        Ok((_, _, message, _)) if !apply => s.form.message = message,
-                        Ok((source, tables, name, history)) => {
+                        Ok((_, None, message, _)) => s.form.message = message,
+                        Ok((source, Some(tables), name, history)) => {
                             let view = cx
                                 .new(|cx| Workspace::new(source, tables, history, s.light, w, cx));
                             cx.emit(ManagerEvent::Connected(name, view));

@@ -56,6 +56,18 @@ xdotool type --clearmodifiers --delay 45 'select 42;'
 xdotool key --clearmodifiers ctrl+Return
 wait_for_log 'engine="sqlite-demo" action="console".*count=1$'
 
+# Search unopened columns. The demo has both audit.customer_id and
+# orders.customer_id. Enter should open audit's single group of columns.
+xdotool mousemove --window "$window" 90 101 click 1
+xdotool type --clearmodifiers --delay 35 'customer_i'
+wait_for_log 'engine="sqlite-demo" action="catalog_search".*count=2$'
+sleep 0.4
+xdotool key --clearmodifiers Return
+wait_for_log 'engine="sqlite-demo" action="describe".*count=1$'
+xdotool mousemove --window "$window" 90 101 click 1 key --clearmodifiers ctrl+a BackSpace
+sleep 0.5
+echo "Catalog search found both customer_id columns and opened audit"
+
 # At 96 dpi the demo connection is the first row in Objects.
 xdotool mousemove --window "$window" 94 134 click 3
 sleep 0.5

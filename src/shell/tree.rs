@@ -144,29 +144,37 @@ impl Branches {
         }
     }
 
-    pub(super) fn restore(
-        &self,
-        v: &mut Workspace,
-        map: Option<&catalog::Remap>,
-        cx: &mut Context<Workspace>,
-    ) {
-        for &i in &self.tables {
-            if self.visible(Request::Table(i), v)
-                && !v.tables[i].loaded
-                && !v.catalog.errors.contains_key(&i)
-            {
-                v.load_table(i, cx);
+    pub(super) fn restore(&self, v: &mut Workspace, cx: &mut Context<Workspace>) {
+        if !self.root {
+            return;
+        }
+        let tables = self
+            .tables
+            .iter()
+            .copied()
+            .filter(|&i| self.visible(Request::Table(i), v))
+            .collect();
+        let groups = self
+            .extra
+            .iter()
+            .copied()
+            .filter(|&k| self.visible(Request::Group(k, 0), v))
+            .collect();
+        v.restore_details(tables, groups, cx);
+        if v.source.pg() {
+            for scope in self.expanded_scopes(v) {
+                if self.visible(Request::Count(scope), v) {
+                    v.load_counts(scope, cx);
+                }
             }
         }
-        for &key in &self.extra {
-            if self.visible(Request::Group(key, 0), v) {
-                let page = map
-                    .and_then(|m| m.pages.get(&key))
-                    .copied()
-                    .unwrap_or_default();
-                v.reveal_group(key, page, cx);
-            }
-        }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.root
+    }
+    pub(super) fn set_root(&mut self, open: bool) {
+        self.root = open;
     }
 }
 
@@ -515,12 +523,10 @@ pub(super) struct Tree {
 impl Tree {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>) -> Self {
         let find = cx.new(|cx| InputState::new(w, cx).placeholder(tr::catalog_prefix()));
-        cx.subscribe_in(&find, w, |s, find, event: &InputEvent, w, cx| {
+        cx.subscribe(&find, |s, find, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 s.tree.query = find.read(cx).value().trim().to_lowercase();
                 s.search_changed(cx);
-            } else if matches!(event, InputEvent::PressEnter { .. }) && s.tree.searching() {
-                s.open_first_hit(w, cx);
             }
         })
         .detach();
@@ -617,12 +623,24 @@ impl Shell {
                     .py_2()
                     .gap_1()
                     .child(
-                        div().min_w_0().flex_1().child(
-                            Input::new(&self.tree.find)
-                                .small()
-                                .prefix(glyph("search"))
-                                .cleanable(true),
-                        ),
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .capture_action(cx.listener(
+                                |s, _: &gpui_component::input::Enter, w, cx| {
+                                    w.prevent_default();
+                                    cx.stop_propagation();
+                                    if s.tree.searching() {
+                                        s.open_first_hit(w, cx);
+                                    }
+                                },
+                            ))
+                            .child(
+                                Input::new(&self.tree.find)
+                                    .small()
+                                    .prefix(glyph("search"))
+                                    .cleanable(true),
+                            ),
                     )
                     .child(self.search_mode_button(cx))
                     .child(
@@ -982,14 +1000,36 @@ impl Shell {
         .into_any_element()
     }
 
+    fn set_connection_open(&mut self, s: usize, open: bool, cx: &mut Context<Self>) {
+        let owner = self.sessions[s].view.entity_id();
+        for session in self
+            .sessions
+            .iter_mut()
+            .filter(|session| session.belongs_to(owner))
+        {
+            let b = &mut session.branches;
+            b.set_root(open);
+            session.view.update(cx, |v, cx| {
+                if open {
+                    b.restore(v, cx);
+                } else {
+                    v.cancel_hidden(|_, _| false);
+                }
+            });
+        }
+        self.reindex(cx);
+    }
+
     fn toggle(&mut self, s: usize, node: Node, w: &mut Window, cx: &mut Context<Self>) {
         if let Sibling(i) = node {
             return self.open_database(s, i, Intent::Expand, w, cx);
         }
+        if node == Root {
+            return self.set_connection_open(s, !self.sessions[s].branches.root, cx);
+        }
         let session = &mut self.sessions[s];
         let b = &mut session.branches;
         session.view.update(cx, |v, cx| match node {
-            Root => b.root = !b.root,
             Database => b.database = !b.database,
             DatabaseObjects => {
                 b.database_objects = !b.database_objects;
@@ -1030,7 +1070,7 @@ impl Shell {
             }
             Extra(k) if !b.extra.remove(&k) => {
                 b.extra.insert(k);
-                v.reveal_group(k, 0, cx);
+                v.reveal_group(k, cx);
             }
             _ => {}
         });
@@ -1038,14 +1078,9 @@ impl Shell {
             v.cancel_hidden(|request, view| b.visible(request, view));
             if matches!(
                 node,
-                Root | Database | Schema(_) | Folder(..) | DatabaseObjects | ServerObjects
+                Database | Schema(_) | Folder(..) | DatabaseObjects | ServerObjects
             ) {
-                b.restore(v, None, cx);
-                for scope in b.expanded_scopes(v) {
-                    if b.visible(Request::Count(scope), v) {
-                        v.load_counts(scope, cx);
-                    }
-                }
+                b.restore(v, cx);
             }
         });
         self.reindex(cx);
@@ -1075,8 +1110,7 @@ impl Shell {
                     self.toggle(s, node, w, cx);
                 } else {
                     self.select(s, w, cx);
-                    self.sessions[s].branches.root = true;
-                    self.reindex(cx);
+                    self.set_connection_open(s, true, cx);
                 }
             }
             Database => {
@@ -1084,8 +1118,9 @@ impl Shell {
                     self.toggle(s, node, w, cx)
                 } else {
                     self.select(s, w, cx);
-                    self.sessions[s].branches.database = true;
-                    self.reindex(cx);
+                    if !self.sessions[s].branches.database {
+                        self.toggle(s, Database, w, cx);
+                    }
                 }
             }
             Sibling(i) => self.open_database(s, i, Intent::Activate, w, cx),
@@ -1172,7 +1207,9 @@ mod tests {
         b.folded.insert(3);
         b.extra.insert((Scope::Schema(1), Category::Functions));
         b.extra.insert((Scope::Schema(0), Category::Types));
-        b.sync(&Remap::new(&before, &old, &after, &new), &after);
+        let index = crate::editor::Index::new(&db::Source::demo(), &old, &before);
+        let positions = Remap::positions(&index, &new);
+        b.sync(&Remap::new(&before, &old, &after, &new, positions), &after);
         assert!(b.root && b.database && b.schemas.contains("q"));
         assert!(!b.schemas.contains("a"));
         assert_eq!(b.tables.into_iter().collect::<Vec<_>>(), [1]);

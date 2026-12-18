@@ -53,7 +53,7 @@ mod tests {
         let mut workspace = None;
         let (_, cx) = cx.add_window_view(|w, cx| {
             let source = Source::demo();
-            let catalog = source.catalog().unwrap();
+            let catalog = crate::catalog::Prepared::new(&source, source.catalog().unwrap());
             let view =
                 cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
             workspace = Some(view.clone());

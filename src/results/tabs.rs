@@ -9,6 +9,13 @@ pub(super) struct Preview {
 }
 
 impl Output {
+    pub(super) fn visible_sets(&self) -> impl Iterator<Item = (usize, &Set)> {
+        self.sets
+            .iter()
+            .enumerate()
+            .filter(|(i, set)| self.preview_sets.is_none() || set.pinned || self.previewing(*i))
+    }
+
     pub(super) fn previewing(&self, index: usize) -> bool {
         self.preview_sets.is_some_and(|p| index >= p.first)
     }
@@ -106,6 +113,7 @@ impl Workspace {
         let p = self.palette();
         let grid = Arc::downgrade(&set.grid);
         p.button(("pin-result", index), "", "")
+            .debug_selector(|| format!("pin-result-{index}"))
             .px_1()
             .child(glyph("pin").text_color(if pinned { p.blue } else { p.muted }))
             .when(pinned, |d| d.bg(p.selected))
@@ -138,43 +146,40 @@ impl Workspace {
         row()
             .id("batch-results")
             .overflow_x_scroll()
+            .track_scroll(&out.tabs_scroll)
             .flex_none()
             .h(px(32.))
             .gap_1()
             .px_2()
             .bg(p.panel)
-            .children(out.sets.iter().enumerate().filter_map(|(i, set)| {
-                if out.preview_sets.is_some() && !set.pinned && !out.previewing(i) {
-                    return None;
-                }
+            .children(out.visible_sets().map(|(i, set)| {
                 let label = if set.pinned {
                     format!("{} · {}", set.ordinal + 1, set.timestamp)
                 } else {
                     format!("{} · {}", set.ordinal + 1, set.grid.rows.len())
                 };
                 let original = Arc::downgrade(&set.grid);
-                Some(
-                    row()
-                        .flex_none()
-                        .child(
-                            p.button(("set", i), "grid", label)
-                                .when(i == out.active_set, |d| d.bg(p.selected).text_color(p.blue))
-                                .on_click(cx.listener(move |v, _, w, cx| {
-                                    let doc = v.doc();
-                                    if (!doc.busy() || doc.output.preview_sets.is_some())
-                                        && let Some(set) = doc.output.sets.get(i)
-                                        && original
-                                            .upgrade()
-                                            .is_some_and(|g| Arc::ptr_eq(&g, &set.grid))
-                                    {
-                                        v.doc_mut().output.show_set(i, w, cx);
-                                    }
-                                })),
-                        )
-                        .when(self.doc().is_sql(), |d| {
-                            d.child(self.pin_result_button(i, cx))
-                        }),
-                )
+                row()
+                    .flex_none()
+                    .child(
+                        p.button(("set", i), "grid", label)
+                            .debug_selector(|| format!("result-{i}"))
+                            .when(i == out.active_set, |d| d.bg(p.selected).text_color(p.blue))
+                            .on_click(cx.listener(move |v, _, w, cx| {
+                                let doc = v.doc();
+                                if (!doc.busy() || doc.output.preview_sets.is_some())
+                                    && let Some(set) = doc.output.sets.get(i)
+                                    && original
+                                        .upgrade()
+                                        .is_some_and(|g| Arc::ptr_eq(&g, &set.grid))
+                                {
+                                    v.doc_mut().output.show_set(i, w, cx);
+                                }
+                            })),
+                    )
+                    .when(self.doc().is_sql(), |d| {
+                        d.child(self.pin_result_button(i, cx))
+                    })
             }))
     }
 }
@@ -235,5 +240,72 @@ mod tests {
         assert_eq!(replace(&mut tabs, vec![set("ok")], 1, preview), (0, false));
         assert_eq!(tabs.len(), 1);
         assert_eq!(tabs[0].grid.rows[0][0], "ok");
+    }
+}
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod ui_tests {
+    use crate::{Root, Source, Workspace, catalog, db, editor};
+    use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext, px, size};
+
+    fn click(id: &'static str, cx: &mut VisualTestContext) {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn pin_page_switch_and_unpin_across_executions(cx: &mut TestAppContext) {
+        cx.update(crate::init_components);
+        let mut workspace = None;
+        let (_, cx) = cx.add_window_view(|w, cx| {
+            let source = Source::demo();
+            let catalog = catalog::Prepared::new(&source, source.catalog().unwrap());
+            let view =
+                cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
+            workspace = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        cx.simulate_resize(size(px(1500.), px(900.)));
+        cx.run_until_parked();
+        let view = workspace.unwrap();
+        let execute = |sql: &str, cx: &mut VisualTestContext| {
+            cx.update(|w, cx| {
+                view.update(cx, |v, cx| {
+                    let read = db::Read {
+                        limit: 3,
+                        ..sql.into()
+                    };
+                    v.execute(v.active, vec![editor::Statement::plain(read)], false, w, cx);
+                })
+            });
+            cx.run_until_parked();
+        };
+        execute("SELECT id FROM orders ORDER BY id", cx);
+        click("pin-result-0", cx);
+        assert!(view.read_with(cx, |v, _| v.doc().output.sets[0].pinned));
+        execute("SELECT 999", cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.doc().output.sets.len(), 2);
+            assert_eq!(v.doc().output.grid.rows[0][0], "999");
+        });
+        click("result-0", cx);
+        cx.update(|w, cx| view.update(cx, |v, cx| v.page_to(3, 3, w, cx)));
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            assert!(v.doc().output.sets[0].pinned);
+            assert_eq!(v.doc().output.grid.rows[0][0], "4");
+        });
+        execute("SELECT 123", cx);
+        click("result-0", cx);
+        assert!(view.read_with(cx, |v, _| v.doc().output.grid.rows[0][0] == "4"));
+        click("pin-result-0", cx);
+        execute("SELECT 456", cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.doc().output.sets.len(), 1);
+            assert_eq!(v.doc().output.grid.rows[0][0], "456");
+        });
     }
 }

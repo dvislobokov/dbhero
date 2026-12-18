@@ -2,12 +2,53 @@ use super::*;
 use crate::i18n as tr;
 use db::catalog::{Category, Entries};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     ops::Range,
 };
 
 mod cache;
 use cache::Detail;
+
+/// Prepare the tree and completion index together on the metadata worker.
+/// A large catalog must not allocate two strings per table on the UI thread.
+pub struct Prepared {
+    pub tables: Vec<Table>,
+    pub state: State,
+    pub language: std::sync::Arc<editor::Index>,
+    pub preferred: Option<usize>,
+}
+
+impl Prepared {
+    pub fn new(source: &Source, catalog: db::Catalog) -> Self {
+        let db::Catalog {
+            tables,
+            schemas,
+            namespace,
+            siblings,
+            monitoring,
+        } = catalog;
+        let mut state = State::new(schemas, &tables, source.pg());
+        state.namespace = namespace;
+        state.siblings = siblings;
+        state.monitoring = monitoring;
+        let preferred = tables
+            .iter()
+            .position(|t| t.name == "customers")
+            .or_else(|| {
+                tables.iter().position(|t| {
+                    !source.pg()
+                        || !matches!(t.schema.as_str(), "pg_catalog" | "information_schema")
+                })
+            });
+        let language = editor::Index::new(source, &tables, &state);
+        Self {
+            tables,
+            state,
+            language,
+            preferred,
+        }
+    }
+}
 
 pub struct Changed(pub Option<Box<Remap>>);
 impl EventEmitter<Changed> for Workspace {}
@@ -42,16 +83,33 @@ pub struct Remap {
     pub tables: Vec<Option<usize>>,
     pub folders: HashMap<usize, usize>,
     pub schemas: Vec<Option<usize>>,
-    pub pages: HashMap<Branch, usize>,
 }
 
 impl Remap {
-    pub(crate) fn new(old: &State, tables: &[Table], next: &State, new_tables: &[Table]) -> Self {
+    pub(crate) fn positions(old: &editor::Index, new_tables: &[Table]) -> Vec<Option<usize>> {
         let by_name: HashMap<_, _> = new_tables
             .iter()
             .enumerate()
             .map(|(i, t)| ((t.schema.as_str(), t.name.as_str()), i))
             .collect();
+        old.relation_names()
+            .map(|name| by_name.get(&name).copied())
+            .collect()
+    }
+
+    pub(crate) fn new(
+        old: &State,
+        tables: &[Table],
+        next: &State,
+        new_tables: &[Table],
+        mut positions: Vec<Option<usize>>,
+    ) -> Self {
+        // ALTER can rename an open table before the language index is rebuilt.
+        for &i in &old.renamed {
+            positions[i] = new_tables
+                .iter()
+                .position(|t| t.schema == tables[i].schema && t.name == tables[i].name);
+        }
         let schema_ids: HashMap<_, _> = next
             .schemas
             .iter()
@@ -75,23 +133,11 @@ impl Remap {
                 }
             }
         }
-        let mut map = Self {
-            tables: tables
-                .iter()
-                .map(|t| by_name.get(&(t.schema.as_str(), t.name.as_str())).copied())
-                .collect(),
+        Self {
+            tables: positions,
             schemas,
             folders,
-            pages: HashMap::new(),
-        };
-        for (&key, value) in &old.groups {
-            if let Ok(page) = value
-                && let Some(next_key) = map.branch(key)
-            {
-                map.pages.insert(next_key, page.page);
-            }
         }
-        map
     }
 
     pub fn branch(&self, (scope, kind): Branch) -> Option<Branch> {
@@ -103,8 +149,15 @@ impl Remap {
             kind,
         ))
     }
+
+    fn detail(&self, detail: Detail) -> Option<Detail> {
+        match detail {
+            Detail::Table(i) => Some(Detail::Table(self.tables.get(i).copied().flatten()?)),
+            Detail::Group(k) => self.branch(k).map(Detail::Group),
+        }
+    }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Request {
     Refresh,
     Search,
@@ -113,7 +166,7 @@ pub(crate) enum Request {
     Count(Scope),
 }
 enum Reply {
-    Refresh(db::Catalog),
+    Refresh(Box<Prepared>, Vec<Option<usize>>),
     Search(db::search::Page),
     Table(Table),
     Group(Entries),
@@ -139,6 +192,9 @@ pub struct State {
     queue: VecDeque<Request>,
     running: Option<db::Cancel>,
     cache: cache::Cache,
+    renamed: HashSet<usize>,
+    evicted: HashSet<Detail>,
+    pages: HashMap<Branch, usize>,
     pub groups: HashMap<Branch, Result<Entries, String>>,
     pub errors: HashMap<usize, String>,
     pub counts: HashMap<Scope, db::catalog::Counts>,
@@ -226,7 +282,7 @@ impl State {
         });
     }
     fn enqueue(&mut self, request: Request) -> bool {
-        if self.queued(request) {
+        if self.queued(request) && request != Request::Refresh {
             return false;
         }
         match request {
@@ -255,6 +311,7 @@ impl Drop for Workspace {
 
 impl Workspace {
     fn track_detail(&mut self, detail: Detail, bytes: usize) {
+        self.catalog.evicted.remove(&detail);
         self.catalog.cache.record(detail, bytes);
         let victims = self.catalog.cache.evict(|key| {
             key == detail || matches!(key, Detail::Table(i) if self.docs.iter().enumerate().any(|(n,d)|
@@ -262,6 +319,7 @@ impl Workspace {
                     || d.output.pending_edits() || d.output.editing())))
         });
         for victim in victims {
+            self.catalog.evicted.insert(victim);
             match victim {
                 Detail::Table(i) => cache::unload(&mut self.tables[i]),
                 Detail::Group(k) => {
@@ -272,7 +330,7 @@ impl Workspace {
     }
 
     pub fn cancel_hidden(&mut self, visible: impl Fn(Request, &Self) -> bool) {
-        let hidden: std::collections::HashSet<_> = self
+        let hidden: HashSet<_> = self
             .catalog
             .pending()
             .copied()
@@ -327,6 +385,7 @@ impl Workspace {
             }
         }
         if before != after {
+            self.catalog.renamed.insert(index);
             self.history.rename_table(before, after);
             self.save_tabs_later(cx);
         }
@@ -358,9 +417,19 @@ impl Workspace {
         cx.emit(Changed(None));
     }
     // Tabs hold table indices. Resolve every open tab before replacing the catalog.
-    fn replace_catalog(&mut self, catalog: db::Catalog) -> Result<Remap, String> {
-        let mut state = State::new(catalog.schemas, &catalog.tables, self.source.pg());
-        let remap = Remap::new(&self.catalog, &self.tables, &state, &catalog.tables);
+    fn replace_catalog(
+        &mut self,
+        catalog: Prepared,
+        positions: Vec<Option<usize>>,
+        cx: &mut Context<Self>,
+    ) -> Result<Remap, String> {
+        let Prepared {
+            mut state,
+            tables,
+            language,
+            ..
+        } = catalog;
+        let remap = Remap::new(&self.catalog, &self.tables, &state, &tables, positions);
         let find = |i: usize| remap.tables.get(i).copied().flatten();
         let mut updates = vec![];
         for doc in &mut self.docs {
@@ -373,14 +442,30 @@ impl Workspace {
             *index = next;
         }
         self.current = self.current.and_then(find);
-        state.namespace = catalog.namespace;
-        state.siblings = catalog.siblings;
-        state.monitoring = catalog.monitoring;
         state.revision = self.catalog.revision + 1;
         state.lookup = self.catalog.lookup.take();
-        self.language = editor::Index::new(&self.source, &catalog.tables, &state);
-        self.catalog = state;
-        self.tables = catalog.tables;
+        state.evicted = self
+            .catalog
+            .evicted
+            .iter()
+            .filter_map(|&d| remap.detail(d))
+            .collect();
+        state.pages = self
+            .catalog
+            .pages
+            .iter()
+            .filter_map(|(&k, &page)| Some((remap.branch(k)?, page)))
+            .collect();
+        let old = (
+            std::mem::replace(&mut self.language, language),
+            std::mem::replace(&mut self.catalog, state),
+            std::mem::replace(&mut self.tables, tables),
+        );
+        cx.background_executor()
+            .spawn(async move {
+                drop(old);
+            })
+            .detach();
         Ok(remap)
     }
     pub fn load_table(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -403,6 +488,7 @@ impl Workspace {
         }
     }
     pub fn load_group(&mut self, key: Branch, page: usize, cx: &mut Context<Self>) {
+        self.catalog.pages.insert(key, page);
         self.catalog.cache.forget(Detail::Group(key));
         self.catalog.groups.remove(&key);
         cx.emit(Changed(None));
@@ -411,11 +497,43 @@ impl Workspace {
         }
         cx.notify();
     }
-    pub fn reveal_group(&mut self, key: Branch, page: usize, cx: &mut Context<Self>) {
+    pub fn reveal_group(&mut self, key: Branch, cx: &mut Context<Self>) {
         if self.catalog.groups.contains_key(&key) {
             self.catalog.cache.touch(Detail::Group(key));
         } else if !self.catalog.loading_group(key) {
+            let page = self.catalog.pages.get(&key).copied().unwrap_or_default();
             self.load_group(key, page, cx);
+        }
+    }
+
+    /// Restore expanded branches in one pass. Reading everything that was ever
+    /// expanded would immediately evict the recently used entries again.
+    pub fn restore_details(
+        &mut self,
+        tables: Vec<usize>,
+        groups: Vec<Branch>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut start = false;
+        for i in tables {
+            if !self.tables[i].loaded
+                && !self.catalog.errors.contains_key(&i)
+                && !self.catalog.evicted.contains(&Detail::Table(i))
+            {
+                start |= self.catalog.enqueue(Request::Table(i));
+            }
+        }
+        for key in groups {
+            if !self.catalog.groups.contains_key(&key)
+                && !self.catalog.loading_group(key)
+                && !self.catalog.evicted.contains(&Detail::Group(key))
+            {
+                let page = self.catalog.pages.get(&key).copied().unwrap_or_default();
+                start |= self.catalog.enqueue(Request::Group(key, page));
+            }
+        }
+        if start {
+            self.next_metadata(cx);
         }
     }
     // Serialize catalog reads per connection. Repainting never starts a query.
@@ -439,9 +557,18 @@ impl Workspace {
             ),
         };
         let search_page = self.catalog.lookup.as_ref().map_or(0, |q| q.page);
+        let previous = self.language.clone();
         let task = cx.background_executor().spawn(async move {
             match request {
-                Request::Refresh => source.catalog_cancel(&cancel).map(Reply::Refresh),
+                Request::Refresh => source.catalog_cancel(&cancel).and_then(|catalog| {
+                    cancel.check()?;
+                    let positions = Remap::positions(&previous, &catalog.tables);
+                    cancel.check()?;
+                    Ok(Reply::Refresh(
+                        Box::new(Prepared::new(&source, catalog)),
+                        positions,
+                    ))
+                }),
                 Request::Search => source
                     .search_catalog(&name, search_page, &cancel)
                     .map(Reply::Search),
@@ -472,14 +599,14 @@ impl Workspace {
                     return;
                 }
                 match (request, result) {
-                    (Request::Refresh, Ok(Reply::Refresh(catalog))) => {
+                    (Request::Refresh, Ok(Reply::Refresh(catalog, positions))) => {
                         // Access can change even when a dropped table prevents
                         // replacing the catalog of objects used by open tabs.
-                        if s.catalog.monitoring != catalog.monitoring {
-                            s.catalog.monitoring = catalog.monitoring.clone();
+                        if s.catalog.monitoring != catalog.state.monitoring {
+                            s.catalog.monitoring = catalog.state.monitoring.clone();
                             s.reset_monitor_access(cx);
                         }
-                        match s.replace_catalog(catalog) {
+                        match s.replace_catalog(*catalog, positions, cx) {
                             Err(e) => s.catalog.refresh_error = Some(e),
                             Ok(remap) => {
                                 s.resume_diagram(cx);
@@ -586,6 +713,38 @@ mod tests {
         assert_eq!(state.pending().count(), 1);
         assert!(!state.loading_group(key));
         assert!(!state.loading_table(7));
+    }
+
+    #[test]
+    fn only_latest_search_and_refresh_survive_rapid_input() {
+        let mut state = State::default();
+        assert!(state.enqueue(Request::Search));
+        let cancel = super::db::Cancel::default();
+        state.running = Some(cancel.clone());
+        assert!(!state.enqueue(Request::Table(42)));
+        for _ in 0..100 {
+            state.cancel_where(|job| job == Request::Search);
+            assert!(!state.enqueue(Request::Search));
+        }
+        assert!(cancel.requested());
+        assert_eq!(
+            state.pending().copied().collect::<Vec<_>>(),
+            [Request::Search, Request::Table(42)]
+        );
+        assert!(!state.enqueue(Request::Refresh));
+        assert_eq!(
+            state.pending().copied().collect::<Vec<_>>(),
+            [Request::Refresh]
+        );
+        state.queue.pop_front();
+        let refresh = super::db::Cancel::default();
+        state.running = Some(refresh.clone());
+        assert!(!state.enqueue(Request::Refresh));
+        assert!(refresh.requested());
+        assert_eq!(
+            state.pending().copied().collect::<Vec<_>>(),
+            [Request::Refresh]
+        );
     }
 
     #[test]

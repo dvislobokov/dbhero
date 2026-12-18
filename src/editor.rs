@@ -167,6 +167,12 @@ pub struct Index {
     cache: Mutex<Cache>,
 }
 impl Index {
+    pub(crate) fn relation_names(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.tables
+            .iter()
+            .map(|((schema, name), _)| (schema.as_str(), name.as_str()))
+    }
+
     pub fn new(source: &Source, tables: &[Table], catalog: &catalog::State) -> Arc<Self> {
         Arc::new(Self {
             source: source.clone(),

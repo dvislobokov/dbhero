@@ -293,3 +293,132 @@ impl Shell {
         }
     }
 }
+
+#[cfg(all(test, feature = "ui-tests"))]
+mod tests {
+    use super::{Duration, Hit, Page, Shell, Workspace, catalog, db};
+    use crate::{Content, Root};
+    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+
+    fn shell(
+        cx: &mut TestAppContext,
+    ) -> (Entity<Shell>, Entity<Workspace>, &mut VisualTestContext) {
+        cx.update(crate::init_components);
+        let mut fixture = None;
+        let (_, cx) = cx.add_window_view(|w, cx| {
+            let source = db::Source::demo();
+            let catalog = catalog::Prepared::new(&source, source.catalog().unwrap());
+            let view =
+                cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
+            let shell = cx.new(|cx| {
+                let mut s = Shell::empty(Default::default(), false, w, cx);
+                s.add("Demo".into(), view.clone(), w, cx);
+                s
+            });
+            fixture = Some((shell.clone(), view));
+            Root::new(shell, w, cx)
+        });
+        let (shell, view) = fixture.unwrap();
+        cx.run_until_parked();
+        (shell, view, cx)
+    }
+    fn type_prefix(shell: &Entity<Shell>, text: &str, cx: &mut VisualTestContext) {
+        cx.update(|w, cx| {
+            shell.read(cx).tree.find.clone().update(cx, |field, cx| {
+                field.focus(w, cx);
+                field.set_value(text.to_owned(), w, cx);
+            });
+        });
+        cx.run_until_parked();
+    }
+    fn settle(cx: &mut VisualTestContext) {
+        cx.background_executor
+            .advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn fast_typing_and_enter_open_an_unexpanded_column(cx: &mut TestAppContext) {
+        let (shell, view, cx) = shell(cx);
+        type_prefix(&shell, "cit", cx);
+        cx.background_executor
+            .advance_clock(Duration::from_millis(100));
+        type_prefix(&shell, "customer_i", cx);
+        cx.background_executor
+            .advance_clock(Duration::from_millis(150));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.catalog.lookup.is_none()));
+        settle(cx);
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.catalog.hit(0).unwrap().name, "customer_id");
+            assert_eq!(v.catalog.hit(0).unwrap().table(), Some("audit"));
+            assert_eq!(v.catalog.hit(1).unwrap().table(), Some("orders"));
+            assert!(v.catalog.hit(2).is_none());
+        });
+        shell.read_with(cx, |s, _| {
+            assert_eq!(s.tree.rows.len, 4);
+            assert_eq!(s.tree.rows.at(2), (0, Hit(0)));
+            assert_eq!(s.tree.rows.at(3), (0, Hit(1)));
+        });
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        view.read_with(cx, |v, _| {
+            let Content::Table {
+                index,
+                page: Page::Structure,
+                ..
+            } = v.doc().content
+            else {
+                panic!("expected a table structure")
+            };
+            assert_eq!(v.tables[index].name, "audit");
+            assert!(v.tables[index].loaded);
+            assert_eq!(v.doc().member_focus, Some((db::COL, "customer_id".into())));
+        });
+        type_prefix(&shell, "", cx);
+        settle(cx);
+        assert!(view.read_with(cx, |v, _| v.catalog.lookup.is_none()));
+        assert!(shell.read_with(cx, |s, _| {
+            s.sessions[0]
+                .branches
+                .groups
+                .iter()
+                .any(|(_, g)| *g == db::COL)
+        }));
+    }
+
+    #[gpui::test]
+    fn refresh_after_external_ddl_remaps_existing_and_new_objects(cx: &mut TestAppContext) {
+        let (shell, view, cx) = shell(cx);
+        let source = view.read_with(cx, |v, _| v.source.clone());
+        db::console::Session::default()
+            .execute(
+                &source,
+                &"CREATE TABLE aaa_new(unloaded_key INTEGER);".into(),
+                &db::Cancel::default(),
+            )
+            .unwrap();
+        type_prefix(&shell, "unloaded", cx);
+        settle(cx);
+        assert!(view.read_with(cx, |v, _| {
+            v.catalog.hit(0).unwrap().table_index(&v.tables).is_none()
+        }));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        shell.read_with(cx, |s, cx| {
+            let v = view.read(cx);
+            assert_eq!(v.catalog.revision, 1);
+            let index = v.doc().table_index().unwrap();
+            assert_eq!(v.tables[index].name, "aaa_new");
+            let customers = v.tables.iter().position(|t| t.name == "customers").unwrap();
+            assert!(
+                s.sessions[0]
+                    .branches
+                    .groups
+                    .contains(&(customers, db::COL))
+            );
+            assert!(v.tables[customers].loaded);
+            assert!(s.tree.pending.is_none());
+        });
+    }
+}

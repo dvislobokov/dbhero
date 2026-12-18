@@ -302,6 +302,50 @@ mod tests {
     }
 
     #[test]
+    fn search_pages_in_a_ten_thousand_table_catalog() -> Result<()> {
+        use std::{fmt::Write, time::Instant};
+        let source = Source::demo();
+        let db = source.sqlite_for_write()?;
+        let mut ddl = String::from("BEGIN;");
+        for i in 0..10_000 {
+            write!(
+                ddl,
+                "CREATE TABLE batch_{i:05}(key_{i:05} INTEGER, value TEXT);"
+            )?;
+        }
+        ddl.push_str("COMMIT;");
+        db.execute_batch(&ddl)?;
+        let start = Instant::now();
+        let catalog = source.catalog()?;
+        let tree = start.elapsed();
+        assert_eq!(catalog.tables.len(), 10_005);
+        assert!(
+            catalog
+                .tables
+                .iter()
+                .all(|t| !t.loaded && t.groups.is_empty())
+        );
+        let cancel = Cancel::default();
+        let start = Instant::now();
+        let first = source.search_catalog("key_", 0, &cancel)?;
+        let first_time = start.elapsed();
+        let start = Instant::now();
+        let last = source.search_catalog("key_", 9999 / PAGE_SIZE, &cancel)?;
+        let last_time = start.elapsed();
+        eprintln!(
+            "SQLite 10000 tables, catalog {tree:?}, first search page {first_time:?}, last page {last_time:?}"
+        );
+        assert_eq!(first.hits[0].name, "key_00000");
+        assert_eq!(first.hits.len(), PAGE_SIZE);
+        assert!(first.more && !last.more);
+        let hit = last.hits.last().unwrap();
+        assert_eq!(hit.name, "key_09999");
+        let index = hit.table_index(&catalog.tables).unwrap();
+        assert_eq!(catalog.tables[index].name, "batch_09999");
+        Ok(())
+    }
+
+    #[test]
     fn prefix_pages_are_stable_bounded_and_cancelable() -> Result<()> {
         let source = Source::demo();
         let db = source.sqlite_for_write()?;
