@@ -219,7 +219,7 @@ pub(super) fn namespace(
     Ok(ns)
 }
 
-fn register<'a>(
+pub(super) fn register<'a>(
     source: &Source,
     client: &Client,
     cancel: &'a Cancel,
@@ -388,8 +388,9 @@ fn relation(schema: &str, name: String, kind: &str) -> Table {
     }
 }
 
-pub(super) fn catalog(src: &Source) -> Result<Catalog> {
+pub(super) fn catalog(src: &Source, cancel: &Cancel) -> Result<Catalog> {
     let mut client = connect(src)?;
+    let _guard = register(src, &client, cancel)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
     let mut out = Catalog {
         namespace: namespace(&mut tx, None)?,
@@ -422,6 +423,7 @@ pub(super) fn catalog(src: &Source) -> Result<Catalog> {
             Err(e) => return Err(e.into()),
         }
     }
+    cancel.check()?;
     for row in tx.query(
         "SELECT n.nspname, c.relname, c.relkind::text
          FROM pg_catalog.pg_namespace n LEFT JOIN pg_catalog.pg_class c
@@ -445,8 +447,9 @@ pub(super) fn catalog(src: &Source) -> Result<Catalog> {
     Ok(out)
 }
 
-pub(super) fn describe(src: &Source, schema: &str, name: &str) -> Result<Table> {
+pub(super) fn describe(src: &Source, schema: &str, name: &str, cancel: &Cancel) -> Result<Table> {
     let mut client = connect(src)?;
+    let _guard = register(src, &client, cancel)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
     tx.batch_execute("SET LOCAL search_path TO pg_catalog")?;
     let row = tx.query_one(
@@ -462,6 +465,7 @@ pub(super) fn describe(src: &Source, schema: &str, name: &str) -> Result<Table> 
             .query_one("SELECT pg_get_viewdef($1::oid,true)", &[&id])?
             .try_get(0)?;
     }
+    cancel.check()?;
     // Read metadata for this relation only, including references from other schemas.
     for r in tx.query(
         "SELECT a.attname,format_type(a.atttypid,a.atttypmod) ||

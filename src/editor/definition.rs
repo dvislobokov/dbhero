@@ -293,12 +293,22 @@ impl Workspace {
         else {
             return;
         };
-        self.dismiss_completion(cx);
         let parent = match key.0 {
             catalog::Scope::Schema(_) => object.schema.clone(),
             catalog::Scope::Database => self.source.label(),
             catalog::Scope::Server => self.source.endpoint(),
         };
+        self.show_object_definition(object, parent, w, cx);
+    }
+
+    pub(crate) fn show_object_definition(
+        &mut self,
+        object: db::catalog::Object,
+        parent: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_completion(cx);
         let title = format!("{} · {}", parent, object.kind.label());
         let summary = format!("{}\n{}", object.name, object.detail);
         let source = self.source.clone();

@@ -1,0 +1,239 @@
+use super::*;
+use gpui_component::tooltip::Tooltip;
+
+#[derive(Clone, Copy)]
+pub(super) struct Preview {
+    // Keep the previous results alive until the new command succeeds.
+    first: usize,
+    previous: usize,
+}
+
+impl Output {
+    pub(super) fn previewing(&self, index: usize) -> bool {
+        self.preview_sets.is_some_and(|p| index >= p.first)
+    }
+
+    pub(crate) fn first_page(
+        &mut self,
+        ordinal: usize,
+        grid: Grid,
+        start: Instant,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let first = self.preview_sets.is_none();
+        if first {
+            self.preview_sets = Some(Preview {
+                first: self.sets.len(),
+                previous: self.active_set,
+            });
+        }
+        let mut set = Set::new(grid, start);
+        set.ordinal = ordinal;
+        Arc::make_mut(&mut set.layout).configure(Preferences::current(cx).grid);
+        self.sets.push(set);
+        if first {
+            self.show_set(self.sets.len() - 1, w, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn discard_preview(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        if let Some(preview) = self.preview_sets.take() {
+            self.sets.truncate(preview.first);
+            if self.sets.is_empty() {
+                self.grid = Arc::default();
+                self.layout = Arc::default();
+                self.visible_rows.take();
+                self.selected = None;
+                self.anchor = None;
+                self.inspect = false;
+                self.preview.take();
+                self.sort = None;
+            } else {
+                self.show_set(preview.previous, w, cx);
+            }
+        }
+    }
+}
+
+/// Keep pinned snapshots across successful runs. Match each provisional page
+/// to the same statement/result number, even if a later statement failed.
+pub(super) fn replace(
+    old: &mut Vec<Set>,
+    mut incoming: Vec<Set>,
+    active: usize,
+    preview: Option<Preview>,
+) -> (usize, bool) {
+    for (i, set) in incoming.iter_mut().enumerate() {
+        set.ordinal = i;
+    }
+    let mut focus = None;
+    if let Some(p) = preview {
+        if active < p.first && old[active].pinned {
+            focus = Some(old[..active].iter().filter(|s| s.pinned).count());
+        }
+        let pins = old[..p.first].iter().filter(|s| s.pinned).count();
+        for (i, provisional) in old.drain(p.first..).enumerate() {
+            if let Some(final_set) = incoming.get_mut(provisional.ordinal)
+                && final_set
+                    .grid
+                    .rows
+                    .first()
+                    .zip(provisional.grid.rows.first())
+                    .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+            {
+                final_set.layout = provisional.layout;
+                if active == p.first + i {
+                    focus = Some(pins + provisional.ordinal);
+                }
+            }
+        }
+    }
+    old.retain(|s| s.pinned);
+    let next = focus.unwrap_or(old.len());
+    old.append(&mut incoming);
+    (next, focus.is_some())
+}
+
+impl Workspace {
+    pub(super) fn pin_result_button(&self, index: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let doc = self.doc();
+        let set = &doc.output.sets[index];
+        let pinned = set.pinned;
+        let enabled = !doc.busy() && set.grid.request.snapshot.is_some();
+        let p = self.palette();
+        let grid = Arc::downgrade(&set.grid);
+        p.button(("pin-result", index), "", "")
+            .px_1()
+            .child(glyph("pin").text_color(if pinned { p.blue } else { p.muted }))
+            .when(pinned, |d| d.bg(p.selected))
+            .tooltip(move |w, cx| {
+                Tooltip::new(if pinned {
+                    tr::unpin_result()
+                } else {
+                    tr::pin_result()
+                })
+                .build(w, cx)
+            })
+            .when(!enabled, |d| d.opacity(0.35))
+            .when(enabled, |d| {
+                d.on_click(cx.listener(move |s, _, _, cx| {
+                    let doc = s.doc_mut();
+                    if !doc.busy()
+                        && let Some(set) = doc.output.sets.get_mut(index)
+                        && grid.upgrade().is_some_and(|g| Arc::ptr_eq(&g, &set.grid))
+                    {
+                        set.pinned = !set.pinned;
+                        cx.notify();
+                    }
+                }))
+            })
+    }
+
+    pub(super) fn result_tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let p = self.palette();
+        let out = &self.doc().output;
+        row()
+            .id("batch-results")
+            .overflow_x_scroll()
+            .flex_none()
+            .h(px(32.))
+            .gap_1()
+            .px_2()
+            .bg(p.panel)
+            .children(out.sets.iter().enumerate().filter_map(|(i, set)| {
+                if out.preview_sets.is_some() && !set.pinned && !out.previewing(i) {
+                    return None;
+                }
+                let label = if set.pinned {
+                    format!("{} · {}", set.ordinal + 1, set.timestamp)
+                } else {
+                    format!("{} · {}", set.ordinal + 1, set.grid.rows.len())
+                };
+                let original = Arc::downgrade(&set.grid);
+                Some(
+                    row()
+                        .flex_none()
+                        .child(
+                            p.button(("set", i), "grid", label)
+                                .when(i == out.active_set, |d| d.bg(p.selected).text_color(p.blue))
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    let doc = v.doc();
+                                    if (!doc.busy() || doc.output.preview_sets.is_some())
+                                        && let Some(set) = doc.output.sets.get(i)
+                                        && original
+                                            .upgrade()
+                                            .is_some_and(|g| Arc::ptr_eq(&g, &set.grid))
+                                    {
+                                        v.doc_mut().output.show_set(i, w, cx);
+                                    }
+                                })),
+                        )
+                        .when(self.doc().is_sql(), |d| {
+                            d.child(self.pin_result_button(i, cx))
+                        }),
+                )
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Grid, Instant, Preview, Set, db, replace};
+    fn set(n: &str) -> Set {
+        let mut grid = Grid::default();
+        grid.columns = vec!["x".into()];
+        grid.rows
+            .push(Arc::new(vec![db::Cell::new(n, db::Kind::Text)]));
+        Set::new(grid, Instant::now())
+    }
+
+    #[test]
+    fn only_pins_survive_and_unpinning_releases_the_snapshot() {
+        let mut tabs = vec![set("old"), set("pin")];
+        tabs[1].pinned = true;
+        let reference = Arc::downgrade(&tabs[1].grid);
+        assert_eq!(replace(&mut tabs, vec![set("next")], 1, None), (1, false));
+        assert_eq!(tabs.len(), 2);
+        assert!(Arc::ptr_eq(&tabs[0].grid, &reference.upgrade().unwrap()));
+        assert_eq!(tabs[1].grid.rows[0][0], "next");
+        tabs[0].pinned = false;
+        assert_eq!(replace(&mut tabs, vec![set("last")], 0, None), (0, false));
+        assert!(reference.upgrade().is_none());
+    }
+
+    #[test]
+    fn large_second_result_keeps_focus_and_column_layout() {
+        let mut page = set("page");
+        page.ordinal = 1;
+        let layout = page.layout.clone();
+        let complete = Set::new((*page.grid).clone(), Instant::now());
+        let mut tabs = vec![set("old"), set("pin"), page];
+        tabs[1].pinned = true;
+        let preview = Some(Preview {
+            first: 2,
+            previous: 0,
+        });
+        assert_eq!(
+            replace(&mut tabs, vec![set("first"), complete], 2, preview),
+            (2, true)
+        );
+        assert!(Arc::ptr_eq(&layout, &tabs[2].layout));
+        assert!(tabs[0].pinned);
+    }
+
+    #[test]
+    fn failed_statement_cannot_replace_earlier_results_with_a_partial_page() {
+        let mut tabs = vec![set("old"), set("incomplete")];
+        tabs[1].ordinal = 1;
+        let preview = Some(Preview {
+            first: 1,
+            previous: 0,
+        });
+        assert_eq!(replace(&mut tabs, vec![set("ok")], 1, preview), (0, false));
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].grid.rows[0][0], "ok");
+    }
+}

@@ -385,9 +385,10 @@ impl Shell {
             });
         }
         if translate {
-            self.tree.find.update(cx, |field, cx| {
-                field.set_placeholder(tr::search_objects(), w, cx)
-            });
+            let placeholder = self.tree.placeholder();
+            self.tree
+                .find
+                .update(cx, |field, cx| field.set_placeholder(placeholder, w, cx));
             self.reindex(cx);
         }
         self.dismiss_settings(w, cx);

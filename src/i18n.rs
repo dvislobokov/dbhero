@@ -146,7 +146,15 @@ messages! {
     disconnect_question(name) => "Disconnect from “{name}”?", "Отключиться от «{name}»?";
     cancel => "Cancel", "Отмена";
     close => "Close", "Закрыть";
-    search_objects => "Search objects", "Поиск объектов";
+    search_invalid => "Enter up to 1,024 bytes of the name.", "Введите до 1024 байт имени.";
+    catalog_prefix => "Search database by prefix", "Поиск в базе по началу имени";
+    catalog_local => "Filter loaded objects", "Фильтр загруженных объектов";
+    catalog_prefix_hint => "Search tables, columns and routines by prefix. Click to filter loaded objects.", "Поиск таблиц, столбцов и подпрограмм по началу имени. Нажмите для фильтра по загруженным объектам.";
+    catalog_local_hint => "Filter loaded objects by substring. Click to search the database.", "Фильтр по подстроке среди загруженных объектов. Нажмите для поиска в базе.";
+    catalog_searching => "Searching…", "Поиск…";
+    catalog_no_matches => "No matches", "Совпадений нет";
+    catalog_open_match => "Open object", "Открыть объект";
+    match_missing(name) => "Could not find {name} in the refreshed catalog.", "В обновлённом каталоге нет объекта {name}.";
     objects => "Objects", "Объекты";
     connection => "Connection", "Подключение";
     collapse_all => "Collapse all connections", "Свернуть все подключения";
@@ -509,6 +517,9 @@ messages! {
     sql_location(line,column,error) => "Line {line}, column {column} · {error}", "Строка {line}, столбец {column} · {error}";
     script_hint => "Run script or selection · Ctrl+Shift+Enter", "Выполнить скрипт или выделение · Ctrl+Shift+Enter";
     previous_result => "Previous result", "Предыдущий результат";
+    loading_more_rows => "Loading remaining rows…", "Загружаются остальные строки…";
+    pin_result => "Pin result in this console", "Закрепить результат в этой консоли";
+    unpin_result => "Unpin result", "Открепить результат";
     page_range(page,start,end) => "Page {page} · {start}–{end}", "Стр. {page} · {start}–{end}";
     page_rows(n) => "{n} rows", "{n} строк";
     page_first => "First page", "Первая страница";

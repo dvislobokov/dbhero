@@ -5,6 +5,7 @@ use crate::{Document, Source, admin::Request, db::access::Target};
 #[derive(Clone, Copy)]
 enum Action {
     Activate,
+    OpenHit,
     CreateTable,
     ModifyTable,
     CreateSchema,
@@ -132,16 +133,37 @@ impl Shell {
             if v.catalog.revision != revision {
                 return menu;
             }
+            // Resolve table matches lazily, only when opening a context menu.
+            let node = if let Hit(i) = node
+                && let Some(hit) = v.catalog.hit(i)
+                && matches!(hit.kind, db::search::Kind::Table | db::search::Kind::View)
+                && let Some(table) = hit.table_index(&v.tables)
+            {
+                Table(table)
+            } else {
+                node
+            };
             let item = |title: &'static str, action: Action| {
                 let shell = shell.clone();
                 let id = view.entity_id();
+                let expected = if let Hit(i) = node {
+                    v.catalog.hit(i).cloned()
+                } else {
+                    None
+                };
                 PopupMenuItem::new(title).on_click(move |_, w, cx| {
                     let _ = shell.update(cx, |s, cx| {
                         let Some(i) = s.sessions.iter().position(|v| v.view.entity_id() == id)
                         else {
                             return;
                         };
-                        if s.sessions[i].view.read(cx).catalog.revision == revision {
+                        let catalog = &s.sessions[i].view.read(cx).catalog;
+                        if let Hit(index) = node
+                            && catalog.hit(index) != expected.as_ref()
+                        {
+                            return;
+                        }
+                        if catalog.revision == revision {
                             s.object_action(i, node, action, w, cx);
                         }
                     });
@@ -373,7 +395,26 @@ impl Shell {
                         menu = menu.item(copy(tr::copy_error(), e.clone()));
                     }
                 }
-                Pager(_) => {}
+                Hit(i) => {
+                    if let Some(hit) = v.catalog.hit(i) {
+                        menu = menu.item(item(tr::catalog_open_match(), OpenHit));
+                        if hit.object().is_some() && dialect == crate::editor::Dialect::Ms {
+                            menu = menu
+                                .item(item(tr::script_console(), Script(false)))
+                                .item(item(tr::copy_ddl(), Script(true)));
+                        }
+                        menu = menu.item(copy(tr::copy_name(), hit.name.clone()));
+                        if let Some(table) = hit.table() {
+                            let mut target = v.source.table_name(&hit.schema, table);
+                            if matches!(hit.kind, db::search::Kind::Column(_)) {
+                                target.push('.');
+                                target.push_str(&v.source.ident(&hit.name));
+                            }
+                            menu = menu.item(copy(tr::copy_qualified(), target));
+                        }
+                    }
+                }
+                Pager(_) | SearchStatus => {}
             }
             if matches!(node, Root | Database | VirtualViews | Sessions)
                 && v.catalog.monitoring.available()
@@ -418,6 +459,11 @@ impl Shell {
         }
         match action {
             Toggle => self.toggle(s, node, w, cx),
+            OpenHit => {
+                if let Hit(index) = node {
+                    self.open_hit(s, index, w, cx);
+                }
+            }
             Activate => self.select(s, w, cx),
             Diagram => {
                 if let Some(scope) = diagram_scope(node, self.sessions[s].view.read(cx)) {
@@ -484,6 +530,18 @@ impl Shell {
                             w,
                             cx,
                         );
+                    }
+                    Hit(index) => {
+                        if let Some(object) = v.catalog.hit(index).and_then(|hit| hit.object()) {
+                            let title = format!("{}.{}", object.schema, object.name);
+                            v.object_script(
+                                title,
+                                copy,
+                                move |source| object.definition(source),
+                                w,
+                                cx,
+                            );
+                        }
                     }
                     Entry(key, n) => {
                         let Some(schema) = key.0.name(&v.catalog) else {

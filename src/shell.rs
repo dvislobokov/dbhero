@@ -95,6 +95,7 @@ impl Shell {
         if !self.tree.find.read(cx).value().is_empty() {
             self.tree.query.clear();
             self.tree.find.update(cx, |v, cx| v.set_value("", w, cx));
+            self.search_changed(cx);
         }
         self.reindex(cx);
         self.tree
@@ -111,10 +112,15 @@ impl Shell {
     ) -> usize {
         let subscription =
             cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| s.manage(w, cx));
-        let changed = cx.subscribe(&view, |s, view, _: &catalog::Changed, cx| {
-            if let Some(session) = s.sessions.iter_mut().find(|it| it.view == view) {
-                if session.branches.sync(view.read(cx)) {
+        let changed = cx.subscribe_in(&view, w, |s, view, event: &catalog::Changed, w, cx| {
+            if let Some(session) = s.sessions.iter_mut().find(|it| it.view == *view) {
+                if let Some(map) = &event.0 {
+                    session.branches.sync(map, &view.read(cx).catalog);
                     session.prime_counts(cx);
+                    view.update(cx, |v, cx| session.branches.restore(v, Some(map), cx));
+                }
+                if event.0.is_some() || view.read(cx).catalog.refresh_error.is_some() {
+                    s.resume_hit(view, w, cx);
                 }
                 s.reindex(cx);
             }
@@ -130,6 +136,7 @@ impl Shell {
         });
         let index = self.sessions.len() - 1;
         self.sessions[index].prime_counts(cx);
+        self.search_attached(index, cx);
         index
     }
     fn select(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {

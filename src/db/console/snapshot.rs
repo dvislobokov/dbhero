@@ -147,6 +147,7 @@ impl Capture {
 
 pub(in crate::db) struct Results {
     pub namespace: Namespace,
+    pub(super) pages: Option<FirstPages>,
     limit: usize,
     sets: Vec<Grid>,
     current: Option<Capture>,
@@ -157,6 +158,7 @@ impl Results {
     pub(in crate::db) fn new(limit: usize, namespace: Namespace) -> Self {
         Self {
             namespace,
+            pages: None,
             limit,
             sets: vec![],
             current: None,
@@ -215,6 +217,18 @@ impl RowSink for Results {
         }
     }
     fn row(&mut self, row: Vec<Cell>) -> Result<()> {
-        self.current.as_mut().context(tr::invalid_page())?.push(row)
+        let capture = self.current.as_mut().context(tr::invalid_page())?;
+        capture.push(row)?;
+        if capture.len == self.limit
+            && let Some(pages) = &self.pages
+            && pages.base + self.sets.len() < 64
+        {
+            // Share the row Arcs. Only the final snapshot is pageable/exportable.
+            let mut page = capture.grid.clone();
+            page.request.limit = self.limit;
+            page.request.expected = Some(self.namespace.clone());
+            let _ = pages.sender.send((pages.base + self.sets.len(), page));
+        }
+        Ok(())
     }
 }

@@ -108,6 +108,9 @@ fn integrated_shared_memory() -> Result<()> {
         statement_timeout: 8000,
     };
     let source = options.prepare(Engine::Ms, "", "")?;
+    // Exercise repeated @P1 parameters in the catalog query over ODBC too.
+    let search = source.search_catalog("dbhero_missing_table_7741", 0, &Cancel::default())?;
+    assert!(search.hits.is_empty());
     let grid = source.query(
         "SELECT CONVERT(nvarchar(40),CONNECTIONPROPERTY('net_transport')),ORIGINAL_LOGIN(),DB_NAME(),
                 CONVERT(nvarchar(40),CONNECTIONPROPERTY('auth_scheme')),

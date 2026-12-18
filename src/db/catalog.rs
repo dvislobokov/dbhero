@@ -119,7 +119,18 @@ impl Category {
     }
 }
 impl Source {
+    #[cfg(test)]
     pub fn objects(&self, schema: &str, kind: Category, page: usize) -> Result<Entries> {
+        self.objects_cancel(schema, kind, page, &Cancel::default())
+    }
+    pub fn objects_cancel(
+        &self,
+        schema: &str,
+        kind: Category,
+        page: usize,
+        cancel: &Cancel,
+    ) -> Result<Entries> {
+        cancel.check()?;
         crate::logging::operation(
             self,
             "objects",
@@ -127,11 +138,11 @@ impl Source {
                 let offset = page.checked_mul(PAGE_SIZE).context(tr::invalid_page())? as i64;
                 let mut routine_ids = Vec::new();
                 let mut items = if let Self::Server(p) = self {
-                    p.objects(schema, kind, offset)?
+                    p.objects(schema, kind, offset, cancel)?
                 } else if self.pg() {
-                    postgres_items(self, schema, kind, offset, &mut routine_ids)?
+                    postgres_items(self, schema, kind, offset, &mut routine_ids, cancel)?
                 } else {
-                    sqlite_items(self, kind, offset)?
+                    sqlite_items(self, kind, offset, cancel)?
                 };
                 let more = items.len() > PAGE_SIZE;
                 items.truncate(PAGE_SIZE);
@@ -154,9 +165,11 @@ fn postgres_items(
     kind: Category,
     offset: i64,
     routine_ids: &mut Vec<u32>,
+    cancel: &Cancel,
 ) -> Result<Vec<(String, String)>> {
     let query = postgres_query(kind)?;
     let mut client = pg::connect(source)?;
+    let _guard = pg::register(source, &client, cancel)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
     tx.batch_execute("SET LOCAL search_path TO pg_catalog")?;
     let limit = (PAGE_SIZE + 1) as i64;
@@ -193,7 +206,17 @@ fn pg_namespace(tx: &mut postgres::Transaction<'_>, schema: &str) -> Result<u32>
 // projection (including routine signatures) for a count over an unordered query.
 pub type Counts = std::collections::HashMap<Category, usize>;
 impl Source {
+    #[cfg(test)]
     pub fn pg_counts(&self, schema: Option<&str>, kinds: &[Category]) -> Result<Counts> {
+        self.pg_counts_cancel(schema, kinds, &Cancel::default())
+    }
+    pub fn pg_counts_cancel(
+        &self,
+        schema: Option<&str>,
+        kinds: &[Category],
+        cancel: &Cancel,
+    ) -> Result<Counts> {
+        cancel.check()?;
         crate::logging::operation(
             self,
             "catalog_counts",
@@ -210,6 +233,7 @@ impl Source {
                     .collect::<Result<Vec<_>>>()?;
                 let sql = format!("SELECT {}", queries.join(","));
                 let mut client = pg::connect(self)?;
+                let _guard = pg::register(self, &client, cancel)?;
                 let mut tx = client.build_transaction().read_only(true).start()?;
                 tx.batch_execute("SET LOCAL search_path TO pg_catalog")?;
                 let row = if let Some(schema) = schema {
@@ -269,7 +293,12 @@ fn postgres_query(kind: Category) -> Result<String> {
     })
 }
 
-fn sqlite_items(source: &Source, kind: Category, offset: i64) -> Result<Vec<(String, String)>> {
+fn sqlite_items(
+    source: &Source,
+    kind: Category,
+    offset: i64,
+    cancel: &Cancel,
+) -> Result<Vec<(String, String)>> {
     let sql=match kind {
         Functions|Aggregates|WindowFunctions=>{
             let code=match kind{Functions=>"s",Aggregates=>"a",_=>"w"};
@@ -283,6 +312,7 @@ fn sqlite_items(source: &Source, kind: Category, offset: i64) -> Result<Vec<(Str
         _=>bail!(tr::sqlite_category())
     };
     let db = source.sqlite()?;
+    let _guard = cancel.sqlite(&db)?;
     let mut statement = db.prepare(&format!("{sql} LIMIT ?1 OFFSET ?2"))?;
     Ok(statement
         .query_map([PAGE_SIZE as i64 + 1, offset], |r| {
@@ -293,15 +323,20 @@ fn sqlite_items(source: &Source, kind: Category, offset: i64) -> Result<Vec<(Str
 
 // Preserve the PostgreSQL OID separately. A routine signature is for display,
 // and may contain quoted identifiers, parentheses and commas.
+#[derive(Clone, Debug)]
 pub struct Object {
     pub schema: String,
     pub kind: Category,
     pub name: String,
     pub detail: String,
-    routine_id: Option<u32>,
+    pub(super) routine_id: Option<u32>,
 }
 
 impl Entries {
+    pub(crate) fn routine_bytes(&self) -> usize {
+        self.routine_ids.capacity() * size_of::<u32>()
+    }
+
     pub fn object(&self, index: usize, schema: &str, kind: Category) -> Option<Object> {
         let (name, detail) = self.items.get(index)?;
         Some(Object {

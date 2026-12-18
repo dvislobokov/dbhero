@@ -119,7 +119,13 @@ impl Session {
         });
     }
 
-    pub fn metadata(&mut self, sql: &str, values: &[&str]) -> Result<Vec<Vec<String>>> {
+    pub(super) fn metadata_cancel(
+        &mut self,
+        sql: &str,
+        values: &[&str],
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<String>>> {
+        cancel.check()?;
         self.rt.block_on(async {
             let params: Vec<&dyn ToSql> = values.iter().map(|s| s as &dyn ToSql).collect();
             let query = async {
@@ -144,10 +150,19 @@ impl Session {
                     })
                     .collect::<Result<Vec<_>>>()
             };
-            match self.timeout {
-                Some(limit) => timeout(limit, query).await.context(tr::query_timeout())?,
-                None => query.await,
+            let timeout_limit = self.timeout;
+            tokio::select! {
+                result = async {
+                    match timeout_limit {
+                        Some(limit) => timeout(limit, query).await.context(tr::query_timeout())?,
+                        None => query.await,
+                    }
+                } => return result,
+                _ = cancel.cancelled() => {}
             }
+            // Catalog requests own a short-lived connection; never reuse it on cancellation.
+            let _ = timeout(Duration::from_secs(2), self.client.cancel_query()).await;
+            bail!(tr::query_cancelled())
         })
     }
 }

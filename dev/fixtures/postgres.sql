@@ -11,6 +11,9 @@ CREATE TABLE archive.orders(id int PRIMARY KEY, note text);
 CREATE TABLE "Double "" Quote".orders(id int PRIMARY KEY);
 CREATE TYPE archive.status AS ENUM ('ready','done');
 CREATE FUNCTION archive.qa_inc(integer) RETURNS integer LANGUAGE sql AS 'SELECT $1+1';
+CREATE FUNCTION archive.qa_over(integer) RETURNS text LANGUAGE sql AS 'SELECT ''from_int''';
+CREATE FUNCTION archive.qa_over(text) RETURNS text LANGUAGE sql AS 'SELECT ''from_text''';
+CREATE PROCEDURE archive.qa_list() LANGUAGE sql AS 'SELECT id FROM public.customers';
 CREATE TABLE public.parents(x int, y text, PRIMARY KEY(x,y));
 CREATE TABLE public.children(x int, y text, FOREIGN KEY (x,y) REFERENCES public.parents(x,y));
 INSERT INTO public.parents VALUES(1,'x'),(2,'x');
@@ -22,6 +25,8 @@ INSERT INTO "Double "" Quote".orders VALUES(88001);
 CREATE VIEW public.customer_names AS SELECT id,label FROM public.customers;
 GRANT USAGE ON SCHEMA public, archive, empty_ns, "Double "" Quote" TO dbhero;
 GRANT SELECT ON ALL TABLES IN SCHEMA public, archive, "Double "" Quote" TO dbhero;
+CREATE TABLE archive.qa_restricted(id int);
+REVOKE ALL ON archive.qa_restricted FROM PUBLIC, dbhero;
 
 CREATE TABLE public.qa_edits(id int, tag text, label text NOT NULL, note text DEFAULT 'new', raw bytea, next_id int GENERATED ALWAYS AS (id+1) STORED, PRIMARY KEY(id,tag));
 INSERT INTO public.qa_edits(id,tag,label,raw) VALUES (1,'a','first',decode('00ff','hex')),(1,'b','second',NULL),(2,'b','third',NULL);

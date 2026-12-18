@@ -300,10 +300,27 @@ impl Workspace {
             Content::Sql(c) if !paging => Some(c.session.clone()),
             _ => None,
         };
-        let task = cx
-            .background_executor()
-            .spawn(async move { execute_batch(&source, session.as_ref(), statements, &cancel) });
+        let (pages, mut first_pages) = tokio::sync::mpsc::unbounded_channel();
+        let task = cx.background_executor().spawn(async move {
+            execute_batch(&source, session.as_ref(), statements, &cancel, Some(pages))
+        });
         cx.spawn_in(w, async move |this, cx| {
+            while let Some((index, grid)) = first_pages.recv().await {
+                if first_pages.is_closed() {
+                    break;
+                }
+                let _ = cx.update(|w, cx| {
+                    this.update(cx, |v, cx| {
+                        if let Some(doc) = v.docs.iter_mut().find(|d| d.id == id)
+                            && let Some(job) = &doc.job
+                            && Some(job.start) == started
+                            && !job.cancel.requested()
+                        {
+                            doc.output.first_page(index, grid, job.start, w, cx);
+                        }
+                    })
+                });
+            }
             let (sets, mut error) = task.await;
             if let Some(problem) = &mut error {
                 problem.previous = sets.is_empty();
@@ -319,7 +336,9 @@ impl Workspace {
                             sets.first().and_then(results::Set::namespace),
                             error.is_some(),
                         );
-                        if !sets.is_empty() {
+                        if sets.is_empty() {
+                            doc.output.discard_preview(w, cx);
+                        } else {
                             doc.output.publish(sets, paging, w, cx);
                         }
                         if let Some(problem) = &error
@@ -342,6 +361,7 @@ pub(crate) fn execute_batch(
     session: Option<&db::console::Session>,
     statements: Vec<Statement>,
     cancel: &Cancel,
+    pages: Option<tokio::sync::mpsc::UnboundedSender<(usize, db::Grid)>>,
 ) -> (Vec<results::Set>, Option<Problem>) {
     let script = statements.len() > 1;
     let manual_plan = session.and_then(|s| s.status()).and_then(|s| s.showplan);
@@ -351,7 +371,11 @@ pub(crate) fn execute_batch(
         let start = Instant::now();
         let request = std::mem::take(&mut statement.request);
         let result = if let Some(session) = session {
-            session.execute(source, &request, cancel)
+            let preview = pages.as_ref().map(|sender| db::console::FirstPages {
+                base: sets.len(),
+                sender: sender.clone(),
+            });
+            session.execute_streaming(source, &request, cancel, preview)
         } else {
             source.page(request, cancel).map(|grid| vec![grid])
         };

@@ -128,13 +128,22 @@ impl Session {
     }
 
     pub(super) fn metadata(&mut self, sql: &str, values: &[&str]) -> Result<Vec<Vec<String>>> {
+        self.metadata_cancel(sql, values, &Cancel::default())
+    }
+
+    pub(super) fn metadata_cancel(
+        &mut self,
+        sql: &str,
+        values: &[&str],
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<String>>> {
         let params: Vec<Param> = values
             .iter()
             .map(|s| Box::new((*s).into_parameter()) as Param)
             .collect();
         let mut grid = Grid::default();
         let sql = parameterized(sql, values.iter().map(|_| "nvarchar(4000)"));
-        self.run(&sql, &params, &Cancel::default(), &mut grid, self.timeout)?;
+        self.run(&sql, &params, cancel, &mut grid, self.timeout)?;
         Ok(grid
             .rows
             .into_iter()

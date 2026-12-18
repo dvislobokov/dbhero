@@ -55,11 +55,100 @@ pub(super) fn postgres() -> Result<Source> {
     .prepare()
 }
 
+fn search_prefix(source: &Source, schema: &str, tables: &[Table]) -> Result<()> {
+    use search::Kind;
+    let cancel = Cancel::default();
+    let find = |prefix| source.search_catalog(prefix, 0, &cancel);
+    let customers = find("CusToM")?;
+    for (name, kind) in [
+        ("customers", Kind::Table),
+        ("customer_names", Kind::View),
+        ("customer_id", Kind::Column("orders".into())),
+    ] {
+        let hit = customers
+            .hits
+            .iter()
+            .find(|h| h.name == name && h.kind == kind && h.schema == schema)
+            .unwrap_or_else(|| panic!("missing {schema}.{name} in {:?}", customers.hits));
+        let index = hit.table_index(tables).unwrap();
+        assert_eq!(tables[index].schema, schema);
+        assert_eq!(tables[index].name, hit.table().unwrap());
+    }
+    let routines = find("qa_")?;
+    for (prefix, kind) in [
+        ("qa_inc", catalog::Category::Functions),
+        ("qa_list", catalog::Category::Procedures),
+    ] {
+        assert!(
+            routines
+                .hits
+                .iter()
+                .any(|h| h.name.starts_with(prefix) && h.kind == Kind::Routine(kind)),
+            "missing {prefix} in {:?}",
+            routines.hits
+        );
+    }
+    if source.pg() {
+        assert!(routines.hits.iter().all(|h| h.name != "qa_restricted"));
+        let overloaded = routines
+            .hits
+            .iter()
+            .filter(|h| h.name.starts_with("qa_over("))
+            .collect::<Vec<_>>();
+        assert_eq!(overloaded.len(), 2);
+        for hit in overloaded {
+            let body = hit.object().unwrap().definition(source)?;
+            assert!(
+                body.contains(if hit.name.contains("integer") {
+                    "from_int"
+                } else {
+                    "from_text"
+                }),
+                "{body}"
+            );
+        }
+        let first = source.search_catalog("pg_", 0, &cancel)?;
+        let second = source.search_catalog("pg_", 1, &cancel)?;
+        assert!(first.more && first.hits.len() == catalog::PAGE_SIZE);
+        assert!(!second.hits.is_empty());
+        assert!(second.hits.iter().all(|h| !first.hits.contains(h)));
+    }
+    for literal in ["' OR 1=1 --", "cust%mer", "cust_mer", "cus[t]"] {
+        assert!(find(literal)?.hits.is_empty(), "{literal}");
+    }
+    Ok(())
+}
+
 fn run(source: Source, schema: &str, categories: &[catalog::Category]) -> Result<()> {
     if let Source::Server(p) = &source {
         assert!(!p.check()?.is_empty());
     }
     let catalog = source.catalog()?;
+    search_prefix(&source, schema, &catalog.tables)?;
+    let (sender, mut pages) = tokio::sync::mpsc::unbounded_channel();
+    let query = Read {
+        sql: format!(
+            "SELECT id FROM {} ORDER BY id",
+            source.table_name(schema, "customers")
+        ),
+        limit: 7,
+        ..Default::default()
+    };
+    let result = super::console::Session::default().execute_streaming(
+        &source,
+        &query,
+        &Cancel::default(),
+        Some(super::console::FirstPages { base: 0, sender }),
+    )?;
+    let (ordinal, first) = pages.try_recv()?;
+    assert_eq!(ordinal, 0);
+    assert_eq!(first.rows.len(), 7);
+    assert_eq!(first.rows[6][0], "7");
+    assert!(first.request.snapshot.is_none() && result[0].truncated && pages.try_recv().is_err());
+    assert!(std::sync::Arc::ptr_eq(&result[0].rows[0], &first.rows[0]));
+    let mut last = result[0].request.clone();
+    last.offset = 1204;
+    assert_eq!(source.page(last, &Cancel::default())?.rows[0][0], "1205");
     assert!(!catalog.siblings.contains(&source.label()));
     assert_eq!(source.in_database(&source.label())?.label(), source.label());
     assert_eq!(catalog.namespace.current.as_deref(), Some(schema));

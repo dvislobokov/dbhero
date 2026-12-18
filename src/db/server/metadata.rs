@@ -70,21 +70,63 @@ const MY_FK:&str = "SELECT CONSTRAINT_NAME,TABLE_SCHEMA,TABLE_NAME,COLUMN_NAME,
  WHERE REFERENCED_TABLE_NAME IS NOT NULL AND ((TABLE_SCHEMA=? AND TABLE_NAME=?) OR (REFERENCED_TABLE_SCHEMA=? AND REFERENCED_TABLE_NAME=?))
  ORDER BY TABLE_SCHEMA,TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION";
 
+struct Metadata<'a> {
+    profile: &'a Arc<Profile>,
+    session: Session,
+    cancel: &'a Cancel,
+}
+
+impl Metadata<'_> {
+    fn meta(&mut self, sql: &str, values: &[&str]) -> Result<Vec<Vec<String>>> {
+        self.cancel.check()?;
+        match &mut self.session {
+            Session::Ms(client) => client.metadata_cancel(sql, values, self.cancel),
+            Session::My(client) => {
+                let _guard = maria::register(self.profile, client, self.cancel)?;
+                maria::metadata(client, sql, values)
+            }
+        }
+    }
+}
+
 impl Profile {
+    pub(in crate::db) fn search_rows(
+        self: &Arc<Self>,
+        sql: &str,
+        pattern: &str,
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<String>>> {
+        let mut connection = self.metadata(cancel)?;
+        if self.ms() {
+            connection.meta(sql, &[pattern])
+        } else {
+            connection.meta(sql, &[pattern, pattern, pattern])
+        }
+    }
+
+    fn metadata<'a>(self: &'a Arc<Self>, cancel: &'a Cancel) -> Result<Metadata<'a>> {
+        cancel.check()?;
+        let session = self.connect()?;
+        cancel.check()?;
+        Ok(Metadata {
+            profile: self,
+            session,
+            cancel,
+        })
+    }
     fn ms(&self) -> bool {
         self.engine == Engine::Ms
     }
-    fn columns(&self, conn: &mut Session, schema: &str, name: &str) -> Result<Vec<Vec<String>>> {
-        let args = [schema, name];
+    fn column_sql(&self) -> String {
         if self.ms() {
-            conn.meta(&format!("{MS_COLUMN_TYPES}{MS_COLUMN_DETAILS}"), &args)
+            format!("{MS_COLUMN_TYPES}{MS_COLUMN_DETAILS}")
         } else {
-            conn.meta(MY_COLUMNS, &args)
+            MY_COLUMNS.to_owned()
         }
     }
-    pub fn catalog(&self) -> Result<Catalog> {
-        let mut conn = self.connect()?;
-        let namespace = conn.namespace()?;
+    pub fn catalog(self: &Arc<Self>, cancel: &Cancel) -> Result<Catalog> {
+        let mut conn = self.metadata(cancel)?;
+        let namespace = conn.session.namespace()?;
         let mut catalog = Catalog {
             namespace,
             ..Default::default()
@@ -153,8 +195,8 @@ impl Profile {
             })
             .collect()
     }
-    pub fn describe(&self, schema: &str, name: &str) -> Result<Table> {
-        let mut conn = self.connect()?;
+    pub fn describe(self: &Arc<Self>, schema: &str, name: &str, cancel: &Cancel) -> Result<Table> {
+        let mut conn = self.metadata(cancel)?;
         let ms = self.ms();
         let args = [schema, name];
         let meta=conn.meta(if ms{
@@ -197,7 +239,7 @@ impl Profile {
                 .or_insert_with(|| (row[1].clone(), vec![]));
             cols.push(format!("{} {}", row[2], row[3]).trim_end().to_owned());
         }
-        let columns = self.columns(&mut conn, schema, name)?;
+        let columns = conn.meta(&self.column_sql(), &args)?;
         for row in &columns {
             let mut ty = format!("{}{}", row[1], row[2]);
             if !row[3].is_empty() {
@@ -269,10 +311,11 @@ impl Profile {
     }
 
     pub fn objects(
-        &self,
+        self: &Arc<Self>,
         schema: &str,
         kind: Category,
         offset: i64,
+        cancel: &Cancel,
     ) -> Result<Vec<(String, String)>> {
         use Category::*;
         let sql = match (self.ms(), kind) {
@@ -312,7 +355,7 @@ impl Profile {
             format!("{sql} ORDER BY 1 LIMIT {limit} OFFSET {offset}")
         };
         Ok(self
-            .connect()?
+            .metadata(cancel)?
             .meta(&sql, &[schema])?
             .into_iter()
             .map(|r| (r[0].clone(), r[1].clone()))
@@ -405,7 +448,7 @@ impl Profile {
              AND TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') AND ENGINE='InnoDB'"
         };
         ensure!(conn.meta(allowed, &args)?.len() == 1, tr::editable_only());
-        let meta = self.columns(conn, &t.schema, &t.name)?;
+        let meta = conn.meta(&self.column_sql(), &args)?;
         let mut cols = vec![];
         for (i, col) in meta.iter().enumerate() {
             ensure!(

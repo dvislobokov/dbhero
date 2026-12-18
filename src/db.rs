@@ -19,6 +19,7 @@ pub mod create;
 pub mod edit;
 mod execution;
 pub mod pg;
+pub mod search;
 pub mod server;
 mod sql;
 pub use execution::{Cancel, Namespace, Read};
@@ -374,17 +375,22 @@ impl Source {
         Ok(db)
     }
     pub fn catalog(&self) -> Result<Catalog> {
+        self.catalog_cancel(&Cancel::default())
+    }
+    pub fn catalog_cancel(&self, cancel: &Cancel) -> Result<Catalog> {
+        cancel.check()?;
         crate::logging::operation(
             self,
             "catalog",
             || {
                 if self.pg() {
-                    return pg::catalog(self);
+                    return pg::catalog(self, cancel);
                 }
                 if let Self::Server(p) = self {
-                    return p.catalog();
+                    return p.catalog(cancel);
                 }
                 let db = self.sqlite()?;
+                let _guard = cancel.sqlite(&db)?;
                 let mut list=db.prepare("SELECT name,type='view' FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*' ORDER BY type,name")?;
                 let tables = list
                     .query_map([], |r| {
@@ -409,18 +415,23 @@ impl Source {
         )
     }
     pub fn describe(&self, schema: &str, name: &str) -> Result<Table> {
+        self.describe_cancel(schema, name, &Cancel::default())
+    }
+    pub fn describe_cancel(&self, schema: &str, name: &str, cancel: &Cancel) -> Result<Table> {
+        cancel.check()?;
         crate::logging::operation(
             self,
             "describe",
             || {
                 if self.pg() {
-                    return pg::describe(self, schema, name);
+                    return pg::describe(self, schema, name, cancel);
                 }
                 if let Self::Server(p) = self {
-                    return p.describe(schema, name);
+                    return p.describe(schema, name, cancel);
                 }
                 ensure!(schema == "main", tr::no_schema_change());
                 let db = self.sqlite()?;
+                let _guard = cancel.sqlite(&db)?;
                 let (ddl,view):(String,bool)=db.query_row("SELECT sql,type='view' FROM sqlite_schema WHERE name=?1 AND type IN ('table','view')",[name],|r|Ok((r.get(0)?,r.get(1)?)))?;
                 let mut t = Table {
                     schema: schema.into(),

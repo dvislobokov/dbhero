@@ -68,10 +68,19 @@ impl Session {
     }
 
     pub fn metadata(&mut self, sql: &str, values: &[&str]) -> Result<Vec<Vec<String>>> {
+        self.metadata_cancel(sql, values, &Cancel::default())
+    }
+
+    pub(super) fn metadata_cancel(
+        &mut self,
+        sql: &str,
+        values: &[&str],
+        cancel: &Cancel,
+    ) -> Result<Vec<Vec<String>>> {
         match self {
-            Self::Tcp(c) => c.metadata(sql, values),
+            Self::Tcp(c) => c.metadata_cancel(sql, values, cancel),
             #[cfg(windows)]
-            Self::Shared(c) => c.metadata(sql, values),
+            Self::Shared(c) => c.metadata_cancel(sql, values, cancel),
         }
     }
 

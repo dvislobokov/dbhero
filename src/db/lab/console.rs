@@ -62,8 +62,13 @@ fn mssql_console() -> Result<()> {
         .into_iter()
         .map(|range| crate::editor::Statement::plain(script[range].into()))
         .collect();
-    let (_, problem) =
-        crate::run::execute_batch(&source, Some(&session), statements, &Cancel::default());
+    let (_, problem) = crate::run::execute_batch(
+        &source,
+        Some(&session),
+        statements,
+        &Cancel::default(),
+        None,
+    );
     assert!(problem.is_some());
     assert!(session.status().unwrap().showplan.is_none());
     assert_eq!(scalar(&session, &source, "SELECT id FROM #qa")?, "6");

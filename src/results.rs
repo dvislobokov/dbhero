@@ -24,6 +24,7 @@ pub(crate) mod presentation;
 use presentation::EnterAction;
 mod selection;
 mod table;
+mod tabs;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::{
     button::{Button, ButtonVariants},
@@ -116,6 +117,8 @@ struct VisibleRows {
 }
 
 pub struct Set {
+    pinned: bool,
+    ordinal: usize,
     grid: Arc<Grid>,
     layout: Arc<Columns>,
     elapsed_ms: u128,
@@ -127,6 +130,8 @@ impl Set {
     }
     pub fn new(grid: Grid, start: Instant) -> Self {
         Self {
+            pinned: false,
+            ordinal: 0,
             layout: Arc::new(Columns::new(&grid)),
             grid: Arc::new(grid),
             elapsed_ms: start.elapsed().as_millis(),
@@ -149,6 +154,7 @@ pub(super) struct Output {
     predicate: Option<table::Filter>,
     sets: Vec<Set>,
     active_set: usize,
+    preview_sets: Option<tabs::Preview>,
     pub export_scope: Option<export_menu::Scope>,
     export_bounds: Rc<Cell<Bounds<Pixels>>>,
     all: bool,
@@ -200,6 +206,7 @@ impl Output {
             predicate: None,
             sets: vec![],
             active_set: 0,
+            preview_sets: None,
             export_scope: None,
             export_bounds: Default::default(),
             all: false,
@@ -242,10 +249,30 @@ impl Output {
             first.layout = self.layout.clone();
         }
         if paging && !self.sets.is_empty() {
-            self.sets[self.active_set] = sets.remove(0);
+            let current = &mut self.sets[self.active_set];
+            let mut page = sets.remove(0);
+            page.pinned = current.pinned;
+            page.ordinal = current.ordinal;
+            if current.grid.request.snapshot.is_some() {
+                page.timestamp.clone_from(&current.timestamp);
+                page.elapsed_ms = current.elapsed_ms;
+            }
+            *current = page;
         } else {
-            self.sets = sets;
-            self.active_set = 0;
+            let (index, same_page) = tabs::replace(
+                &mut self.sets,
+                sets,
+                self.active_set,
+                self.preview_sets.take(),
+            );
+            self.active_set = index;
+            if same_page {
+                // The row Arcs haven't changed. Keep scroll, selection, filter and widths.
+                self.grid = self.sets[index].grid.clone();
+                self.layout = self.sets[index].layout.clone();
+                cx.notify();
+                return;
+            }
         }
         self.started = true;
         self.show_set(self.active_set, w, cx);
@@ -487,6 +514,9 @@ impl Workspace {
                         cx.notify()
                     })),
             )
+            .when(self.doc().is_sql() && out.sets.len() == 1, |bar| {
+                bar.child(self.pin_result_button(0, cx))
+            })
             .child(self.export_button(cx))
         });
         let mut page = col()
@@ -494,29 +524,7 @@ impl Workspace {
             .child(tools)
             .children(self.table_filters(cx));
         if out.sets.len() > 1 {
-            page = page.child(
-                row()
-                    .id("batch-results")
-                    .overflow_x_scroll()
-                    .flex_none()
-                    .h(px(32.))
-                    .gap_1()
-                    .px_2()
-                    .bg(p.panel)
-                    .children(out.sets.iter().enumerate().map(|(i, set)| {
-                        p.button(
-                            ("set", i),
-                            "grid",
-                            format!("{} · {}", i + 1, set.grid.rows.len()),
-                        )
-                        .when(i == out.active_set, |d| d.bg(p.selected).text_color(p.blue))
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            if !v.doc().busy() {
-                                v.doc_mut().output.show_set(i, w, cx)
-                            }
-                        }))
-                    })),
-            );
+            page = page.child(self.result_tabs(cx));
         }
         let mut bottom_bar = None;
         if let Some(set) = out.sets.get(out.active_set) {
@@ -559,7 +567,11 @@ impl Workspace {
             {
                 line = line.child(div().truncate().child(tr::edit_cell_hint()));
             }
-            let bar = line.child(self.page_controls(cx));
+            let bar = if out.previewing(out.active_set) {
+                line.child(div().text_color(p.blue).child(tr::loading_more_rows()))
+            } else {
+                line.child(self.page_controls(cx))
+            };
             if prefs.pager_bottom {
                 bottom_bar = Some(bar);
             } else {
@@ -994,7 +1006,7 @@ impl Workspace {
     }
 
     fn start_export(&mut self, data: bool, format: Format, cx: &mut Context<Self>) {
-        if self.export.task.is_some() {
+        if self.export.task.is_some() || self.doc().busy() {
             return;
         }
         let out = &self.doc().output;

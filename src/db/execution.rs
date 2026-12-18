@@ -132,6 +132,12 @@ impl Drop for Registration<'_> {
     }
 }
 impl Cancel {
+    pub(super) fn sqlite(&self, db: &Connection) -> Result<Registration<'_>> {
+        let handle = db.get_interrupt_handle();
+        let cancel = self.clone();
+        db.progress_handler(2000, Some(move || cancel.requested()));
+        self.register(move || handle.interrupt())
+    }
     pub fn requested(&self) -> bool {
         self.token.is_cancelled()
     }

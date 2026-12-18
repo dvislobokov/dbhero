@@ -81,8 +81,16 @@ enum Response {
 struct Job {
     read: Read,
     analyze: Option<bool>,
+    pages: Option<FirstPages>,
     cancel: Cancel,
     reply: mpsc::Sender<Result<Response>>,
+}
+/// One immutable first page per result, indexed across the entire script.
+/// The console worker must never wait for the UI to consume a page.
+#[derive(Clone)]
+pub(crate) struct FirstPages {
+    pub base: usize,
+    pub sender: tokio::sync::mpsc::UnboundedSender<(usize, Grid)>,
 }
 
 #[derive(Clone, Default)]
@@ -101,6 +109,7 @@ impl Session {
         source: &Source,
         read: &Read,
         analyze: Option<bool>,
+        pages: Option<FirstPages>,
         cancel: &Cancel,
     ) -> Result<Response> {
         cancel.check()?;
@@ -123,6 +132,7 @@ impl Session {
         let job = Job {
             read: read.clone(),
             analyze,
+            pages,
             cancel: cancel.clone(),
             reply,
         };
@@ -136,7 +146,17 @@ impl Session {
     }
 
     pub fn execute(&self, source: &Source, read: &Read, cancel: &Cancel) -> Result<Vec<Grid>> {
-        let Response::Output(sets) = self.call(source, read, None, cancel)? else {
+        self.execute_streaming(source, read, cancel, None)
+    }
+
+    pub(crate) fn execute_streaming(
+        &self,
+        source: &Source,
+        read: &Read,
+        cancel: &Cancel,
+        pages: Option<FirstPages>,
+    ) -> Result<Vec<Grid>> {
+        let Response::Output(sets) = self.call(source, read, None, pages, cancel)? else {
             unreachable!()
         };
         Ok(sets)
@@ -148,7 +168,7 @@ impl Session {
         analyze: bool,
         cancel: &Cancel,
     ) -> Result<(Plan, Namespace)> {
-        let Response::Plan(plan, ns) = self.call(source, read, Some(analyze), cancel)? else {
+        let Response::Plan(plan, ns) = self.call(source, read, Some(analyze), None, cancel)? else {
             unreachable!()
         };
         Ok((plan, ns))
@@ -255,6 +275,7 @@ impl Live {
             return Ok(Response::Plan(plan, status.namespace.clone()));
         }
         let mut out = Results::new(read.limit, status.namespace.clone());
+        out.pages = job.pages.clone();
         match &mut self.driver {
             Driver::Sqlite(db) => {
                 let result = sqlite::run(db, read, cancel, &mut out);

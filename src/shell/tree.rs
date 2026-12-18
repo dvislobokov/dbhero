@@ -4,7 +4,7 @@ use super::{
 };
 use crate::i18n as tr;
 use crate::{Page, Workspace, browser, catalog, db, ui::*};
-use catalog::{Branch, Scope};
+use catalog::{Branch, Request, Scope};
 use db::catalog::{Category, PAGE_SIZE};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -18,6 +18,7 @@ use std::{
     ops::Range,
 };
 mod menu;
+mod search;
 
 fn flat_schema(v: &Workspace) -> bool {
     matches!(
@@ -35,7 +36,6 @@ fn scope_level(scope: Scope, v: &Workspace) -> usize {
 
 #[derive(Default)]
 pub(super) struct Branches {
-    revision: usize,
     root: bool,
     database: bool,
     database_objects: bool,
@@ -86,16 +86,87 @@ impl Branches {
         }
         scopes
     }
-    pub(super) fn sync(&mut self, view: &Workspace) -> bool {
-        if self.revision != view.catalog.revision {
-            self.revision = view.catalog.revision;
-            self.folded.clear();
-            self.tables.clear();
-            self.groups.clear();
-            self.extra.clear();
-            return true;
+    pub(super) fn sync(&mut self, map: &catalog::Remap, catalog: &catalog::State) {
+        let schemas: HashSet<_> = catalog.schemas.iter().map(|(s, _)| s.as_str()).collect();
+        self.schemas.retain(|s| schemas.contains(s.as_str()));
+        self.folded = self
+            .folded
+            .iter()
+            .filter_map(|i| map.folders.get(i).copied())
+            .collect();
+        self.tables = self
+            .tables
+            .iter()
+            .filter_map(|&i| map.tables.get(i).copied().flatten())
+            .collect();
+        self.groups = self
+            .groups
+            .iter()
+            .filter_map(|&(i, title)| Some(((*map.tables.get(i)?)?, title)))
+            .collect();
+        self.extra = self
+            .extra
+            .iter()
+            .filter_map(|&key| map.branch(key))
+            .collect();
+    }
+
+    fn visible(&self, request: Request, v: &Workspace) -> bool {
+        let scope_open = |scope| {
+            self.root
+                && match scope {
+                    Scope::Server => self.server_objects,
+                    Scope::Database => self.database && self.database_objects,
+                    Scope::Schema(i) => {
+                        self.database
+                            && (flat_schema(v)
+                                || v.catalog
+                                    .schemas
+                                    .get(i)
+                                    .is_some_and(|(s, _)| self.schemas.contains(s)))
+                    }
+                }
+        };
+        match request {
+            Request::Refresh | Request::Search => true,
+            Request::Count(scope) => scope_open(scope),
+            Request::Group(k, _) => scope_open(k.0) && self.extra.contains(&k),
+            Request::Table(i) => {
+                let schema = v.catalog.schemas.partition_point(|(_, r)| r.end <= i);
+                self.tables.contains(&i)
+                    && scope_open(Scope::Schema(schema))
+                    && v.catalog.folders.get(schema).is_some_and(|folders| {
+                        folders
+                            .iter()
+                            .any(|f| f.contains(&i) && !self.folded.contains(&f.start))
+                    })
+            }
         }
-        false
+    }
+
+    pub(super) fn restore(
+        &self,
+        v: &mut Workspace,
+        map: Option<&catalog::Remap>,
+        cx: &mut Context<Workspace>,
+    ) {
+        for &i in &self.tables {
+            if self.visible(Request::Table(i), v)
+                && !v.tables[i].loaded
+                && !v.catalog.errors.contains_key(&i)
+            {
+                v.load_table(i, cx);
+            }
+        }
+        for &key in &self.extra {
+            if self.visible(Request::Group(key, 0), v) {
+                let page = map
+                    .and_then(|m| m.pages.get(&key))
+                    .copied()
+                    .unwrap_or_default();
+                v.reveal_group(key, page, cx);
+            }
+        }
     }
 }
 
@@ -118,6 +189,8 @@ enum Node {
     Extra(Branch),
     Pager(Branch),
     Entry(Branch, usize),
+    SearchStatus,
+    Hit(usize),
 }
 impl Node {
     fn member(&self, table: &crate::db::Table) -> Option<(&'static str, String)> {
@@ -167,6 +240,7 @@ impl Rows {
                 Table(i) => Table(i + offset),
                 Member(i, g, n) => Member(i, g, n + offset),
                 Entry(k, n) => Entry(k, n + offset),
+                Hit(n) => Hit(n + offset),
                 node => node,
             },
         )
@@ -434,15 +508,19 @@ pub(super) struct Tree {
     pub(super) rows: Rows,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) query: String,
+    prefix_mode: bool,
+    delay: Option<Task<()>>,
+    pending: Option<(EntityId, db::search::Hit)>,
 }
 impl Tree {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let find = cx.new(|cx| InputState::new(w, cx).placeholder(tr::search_objects()));
-        cx.subscribe(&find, |s, find, event: &InputEvent, cx| {
+        let find = cx.new(|cx| InputState::new(w, cx).placeholder(tr::catalog_prefix()));
+        cx.subscribe_in(&find, w, |s, find, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::Change) {
                 s.tree.query = find.read(cx).value().trim().to_lowercase();
-                s.reindex(cx);
-                s.tree.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+                s.search_changed(cx);
+            } else if matches!(event, InputEvent::PressEnter { .. }) && s.tree.searching() {
+                s.open_first_hit(w, cx);
             }
         })
         .detach();
@@ -451,6 +529,21 @@ impl Tree {
             rows: Rows::default(),
             scroll: UniformListScrollHandle::new(),
             query: String::new(),
+            prefix_mode: true,
+            delay: None,
+            pending: None,
+        }
+    }
+
+    fn searching(&self) -> bool {
+        self.prefix_mode && !self.query.is_empty()
+    }
+
+    pub(super) fn placeholder(&self) -> &'static str {
+        if self.prefix_mode {
+            tr::catalog_prefix()
+        } else {
+            tr::catalog_local()
         }
     }
 }
@@ -460,7 +553,11 @@ impl Shell {
         let mut rows = Rows::default();
         for (i, s) in self.sessions.iter().enumerate() {
             if s.parent.is_none() {
-                rows.append(i, &self.sessions, &self.tree.query, cx);
+                if self.tree.searching() {
+                    rows.search(i, &self.sessions, cx);
+                } else {
+                    rows.append(i, &self.sessions, &self.tree.query, cx);
+                }
             }
         }
         self.tree.rows = rows;
@@ -527,6 +624,7 @@ impl Shell {
                                 .cleanable(true),
                         ),
                     )
+                    .child(self.search_mode_button(cx))
                     .child(
                         p.button("collapse-connections", "collapse", "")
                             .px_1()
@@ -534,10 +632,14 @@ impl Shell {
                             .on_click(cx.listener(|s, _, w, cx| {
                                 for session in &mut s.sessions {
                                     session.branches.root = false;
+                                    session
+                                        .view
+                                        .update(cx, |v, _| v.cancel_hidden(|_, _| false));
                                 }
                                 if !s.tree.find.read(cx).value().is_empty() {
                                     s.tree.query.clear();
                                     s.tree.find.update(cx, |v, cx| v.set_value("", w, cx));
+                                    s.search_changed(cx);
                                 }
                                 s.reindex(cx);
                                 s.tree.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
@@ -572,6 +674,8 @@ impl Shell {
         let mut info = String::new();
         let mut color = p.muted;
         let (level, open, icon, title) = match node {
+            SearchStatus => return self.search_status(s, h, cx),
+            Hit(i) => return self.search_hit_line(s, i, h, cx),
             Root => {
                 let name = v.source.label();
                 if v.catalog.refreshing() {
@@ -672,6 +776,8 @@ impl Shell {
                 let label = if let Some(e) = v.catalog.errors.get(&i) {
                     color = p.bad;
                     tr::retry_error(e)
+                } else if !v.catalog.loading_table(i) {
+                    tr::load_structure().into()
                 } else {
                     tr::loading_structure().into()
                 };
@@ -763,7 +869,9 @@ impl Shell {
             .on_click(cx.listener(move |shell, e: &ClickEvent, w, cx| {
                 shell.click(s, node, e.click_count() >= 2, w, cx)
             }));
-        if let Some(expanded) = open {
+        if self.tree.searching() {
+            line = line.child(div().w(px(12.)).flex_none());
+        } else if let Some(expanded) = open {
             line = line.child(
                 p.button("expand", if expanded { "down" } else { "right" }, "")
                     .w(px(18.))
@@ -868,7 +976,8 @@ impl Shell {
             Some(Err(e)) => line
                 .child(div().flex_1().truncate().text_color(p.bad).child(e.clone()))
                 .child(button("refresh", tr::retry(), 0)),
-            None => line.child(tr::loading()),
+            None if view.read(cx).catalog.loading_group(key) => line.child(tr::loading()),
+            None => line.child(button("refresh", tr::load_structure(), 0)),
         }
         .into_any_element()
     }
@@ -921,11 +1030,23 @@ impl Shell {
             }
             Extra(k) if !b.extra.remove(&k) => {
                 b.extra.insert(k);
-                if !v.catalog.groups.contains_key(&k) {
-                    v.load_group(k, 0, cx);
-                }
+                v.reveal_group(k, 0, cx);
             }
             _ => {}
+        });
+        session.view.update(cx, |v, cx| {
+            v.cancel_hidden(|request, view| b.visible(request, view));
+            if matches!(
+                node,
+                Root | Database | Schema(_) | Folder(..) | DatabaseObjects | ServerObjects
+            ) {
+                b.restore(v, None, cx);
+                for scope in b.expanded_scopes(v) {
+                    if b.visible(Request::Count(scope), v) {
+                        v.load_counts(scope, cx);
+                    }
+                }
+            }
         });
         self.reindex(cx);
     }
@@ -943,6 +1064,10 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tree.searching() && matches!(node, Root | Database) {
+            self.select(s, w, cx);
+            return;
+        }
         match node {
             Root => {
                 let owner = self.sessions[s].view.entity_id();
@@ -1005,7 +1130,7 @@ impl Shell {
                         .update(cx, |v, cx| v.show_catalog_entry(k, n, w, cx));
                 }
             }
-            Pager(_) => {}
+            Pager(_) | Hit(_) | SearchStatus => {}
         }
     }
 }
@@ -1013,6 +1138,51 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::{Branches, Node::*, Rows, db};
+    #[test]
+    fn refresh_follows_names_when_schema_and_folder_indices_change() {
+        use super::{
+            Category, Scope,
+            catalog::{Remap, State},
+        };
+        let table = |schema: &str, name: &str, relation| db::Table {
+            schema: schema.into(),
+            name: name.into(),
+            relation,
+            ..Default::default()
+        };
+        let old = vec![
+            table("a", "customers", "Tables"),
+            table("q", "gone", "Tables"),
+            table("q", "orders", "Tables"),
+            table("q", "recent", "Views"),
+        ];
+        let new = vec![
+            table("q", "first", "Tables"),
+            table("q", "orders", "Tables"),
+            table("q", "recent", "Views"),
+            table("z", "orders", "Tables"),
+        ];
+        let before = State::new(vec!["a".into(), "q".into()], &old, false);
+        let after = State::new(vec!["q".into(), "z".into()], &new, false);
+        let mut b = Branches::default();
+        b.expand_schema("a");
+        b.expand_schema("q");
+        b.tables.extend([0, 1, 2]);
+        b.groups.extend([(0, db::KEY), (2, db::COL)]);
+        b.folded.insert(3);
+        b.extra.insert((Scope::Schema(1), Category::Functions));
+        b.extra.insert((Scope::Schema(0), Category::Types));
+        b.sync(&Remap::new(&before, &old, &after, &new), &after);
+        assert!(b.root && b.database && b.schemas.contains("q"));
+        assert!(!b.schemas.contains("a"));
+        assert_eq!(b.tables.into_iter().collect::<Vec<_>>(), [1]);
+        assert_eq!(b.groups.into_iter().collect::<Vec<_>>(), [(1, db::COL)]);
+        assert_eq!(b.folded.into_iter().collect::<Vec<_>>(), [2]);
+        assert_eq!(
+            b.extra.into_iter().collect::<Vec<_>>(),
+            [(Scope::Schema(0), Category::Functions)]
+        );
+    }
     #[test]
     fn large_folder_uses_runs_and_preserves_session_boundaries() {
         let mut tables: Vec<_> = (0..100_000).map(|_| db::Table::default()).collect();
