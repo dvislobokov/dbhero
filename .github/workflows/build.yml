@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       test_drivers:
-        description: Run database tests and accept the SQL Server 2022 Developer license for this test environment
+        description: Run database tests and accept the SQL Server 2022 Developer and 2019 Express licenses for these test runners
         type: boolean
         default: false
 
@@ -83,6 +83,14 @@ jobs:
       # Keep symbols for the panic log test, reuse release dependencies for the app.
       - name: Run tests
         run: cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero ${{ runner.os == 'Windows' && '--features ui-tests' || '' }}
+
+      - name: Verify Windows authentication and Shared Memory on SQL Server 2019 Express
+        if: runner.os == 'Windows' && (inputs.test_drivers || (github.event_name == 'push' && github.ref_type == 'tag'))
+        timeout-minutes: 25
+        shell: pwsh
+        env:
+          DBHERO_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./dev/test-sqlserver2019.ps1
 
       - name: Test PostgreSQL, MariaDB, MySQL and SQL Server
         if: runner.os == 'Linux' && (inputs.test_drivers || (github.event_name == 'push' && github.ref_type == 'tag'))

@@ -108,9 +108,31 @@ fn integrated_shared_memory() -> Result<()> {
         statement_timeout: 8000,
     };
     let source = options.prepare(Engine::Ms, "", "")?;
-    let grid = source.query("SELECT CONVERT(nvarchar(40),CONNECTIONPROPERTY('net_transport')),ORIGINAL_LOGIN(),DB_NAME()")?;
+    let grid = source.query(
+        "SELECT CONVERT(nvarchar(40),CONNECTIONPROPERTY('net_transport')),ORIGINAL_LOGIN(),DB_NAME(),
+                CONVERT(nvarchar(40),CONNECTIONPROPERTY('auth_scheme')),
+                CONVERT(nvarchar(20),SERVERPROPERTY('ProductMajorVersion'))",
+    )?;
     assert!(grid.rows[0][0].text.eq_ignore_ascii_case("shared memory"));
     assert!(!grid.rows[0][1].text.is_empty());
     assert_eq!(grid.rows[0][2].text, source.label());
+    assert!(matches!(
+        grid.rows[0][3].text.as_str(),
+        "NTLM" | "KERBEROS" | "NEGOTIATE"
+    ));
+    if let Ok(account) = std::env::var("DBHERO_EXPECTED_WINDOWS_USER") {
+        assert!(grid.rows[0][1].text.eq_ignore_ascii_case(&account));
+        assert_eq!(grid.rows[0][4], "15");
+        eprintln!("Verified SQL Server 2019, current Windows account, Shared Memory");
+    }
+    let session = crate::db::console::Session::default();
+    let cancel = Cancel::default();
+    session.execute(
+        &source,
+        &"CREATE TABLE #qa_session(n int); INSERT INTO #qa_session VALUES(42);".into(),
+        &cancel,
+    )?;
+    let result = session.execute(&source, &"SELECT n FROM #qa_session".into(), &cancel)?;
+    assert_eq!(result[0].rows[0][0], "42");
     Ok(())
 }
