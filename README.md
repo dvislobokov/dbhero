@@ -7,7 +7,7 @@
   Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
 </p>
 <p align="center">
-  <a href="#download-db-hero"><strong>Download</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/dvislobokov/dbhero/releases"><strong>Download</strong></a> &nbsp;·&nbsp;
   <a href="#try-it-in-the-demo">Try the demo</a> &nbsp;·&nbsp;
   <a href="#structure-and-access">Structure and access</a> &nbsp;·&nbsp;
   <a href="#er-diagrams">ER diagrams</a> &nbsp;·&nbsp;
@@ -17,19 +17,26 @@
 
 ![DB Hero showing the SQLite catalog, a query and customer revenue by city](docs/screenshots/workspace.png)
 
-Keep several databases open in one window. Each console belongs to a single database. Switch connections and come back to the same SQL, schema and results.
+Keep several databases open in one window. Start a transaction in one console, check the data in another, then switch back to commit or roll back. Each console keeps its own database session.
 
 ## Download DB Hero
 
-**[Version 0.1.1](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.1)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/SHA256SUMS.txt)
+**[DB Hero 0.1.2](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.2)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
+
+### What's new in 0.1.2
+
+- **SQL consoles now run writes and scripts.** Temporary tables, session settings and transactions survive between runs. Use a read-only database account where writes must be blocked.
+- **[SQL Server](#sql-server)** adds estimated and actual execution plans, object scripts, and support for the login's default database. Windows users can also choose Windows authentication and local Shared Memory.
+- **Results** keep the rows from the original run. Paging and exporting a console result never run the SQL a second time.
+- **[Clipboard shortcuts](#keyboard-shortcuts)** work with English and Russian keyboard layouts.
 
 ## Try it in the demo
 
@@ -58,7 +65,7 @@ Select part of a query to run just that selection. With no selection, DB Hero ru
 - The default page contains up to 200 rows. Search filters the current page. In a table tab, sort a column or right-click a heading to filter the whole table on the server. In a SQL result, sorting works on the current page. Add an explicit `ORDER BY` with a unique tie breaker for reliable paging.
 - Drag across cells or extend a selection with Shift and the arrow keys. Ctrl+C copies the range as tab-separated text. Ctrl+Shift+C includes the headings.
 - Drag a column edge to resize it, or double-click to fit the values. Right-click a heading to pin or hide it. In a query result, double-click a value to inspect JSON, XML, binary data or long text. In a table, right-click a row to follow a foreign key.
-- Open **Export**, choose the visible rows or the full result, then pick CSV, JSON or Excel. A page export uses the visible columns in display order. Full export streams the original query again with all columns and any server-side table filters. An explicit SQL `LIMIT` still applies. Rows can change between runs.
+- Open **Export**, choose the visible rows or the full result, then pick CSV, JSON or Excel. A page export uses the visible columns in display order. A full export from the SQL console uses the rows captured during the run. A full export from a table reads the database again with the current server-side filters.
 
 ### Edit rows
 
@@ -139,22 +146,32 @@ Choose **Plan → EXPLAIN** for an estimate. **EXPLAIN ANALYZE** asks for confir
 
 ## Connecting to a database
 
-The SQL console runs read queries. Separate editors can change rows, table definitions and access after confirmation. Use a read-only database account where writes must be prohibited. Each query opens a fresh connection, so temporary tables, session variables and transactions do not carry over between runs.
+Each SQL console opens a connection on its first run and keeps it until you disconnect or close the tab. Temporary tables, session settings and open transactions stay in that tab. A second console gets a separate connection.
+
+**Run executes SQL with your database permissions.** This includes writes, schema changes and stored procedures. The grid's read-only setting only affects edits made in the grid.
 
 | Driver | Connection | Catalog highlights |
 | --- | --- | --- |
 | PostgreSQL | Six SSL modes, custom CA, PEM or PKCS#12 client identity | Schemas, routines, types, sequences, extensions and plans |
 | SQLite | Local file or the built-in demo | Tables, views, indexes, triggers, functions and modules |
 | MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
-| SQL Server | SQL login over TCP, TLS, optional CA | Schemas, views, routines, types, synonyms and sequences |
+| SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
 
 Expand a connection to see its databases. Opening another database loads its catalog on demand. Expand a table for columns, keys, indexes, relationships and triggers. Type a table alias followed by a dot to see fields. Hover over a function to see its signature. When you type a call, the editor highlights the current argument. Press **Ctrl+Shift+Space** to see another overload. Double-click a routine in **Objects** to read its definition if your role can see it.
+
+### SQL Server
+
+Leave **Database** blank to use the login's default database. On Windows, choose **Windows** under **Authentication** to connect as the signed-in user. For a local instance without TCP/IP, choose **Shared memory** and enter `.` or `.\SQLEXPRESS`. This option requires Microsoft ODBC Driver 17 or 18 for SQL Server (x64).
+
+Right-click a table, view or routine in **Objects** and choose **Open script in new console** to inspect its definition. DB Hero leaves the script in the editor for review. Your account needs access to the definition.
+
+Choose **Plan → Estimated plan** to inspect a batch without executing it. **Actual plan** runs the batch after confirmation, including any writes. Both views let you inspect individual operations and copy the plan XML.
 
 ### Choose a schema
 
 In PostgreSQL, **Auto** shows the first schema on the server's search path. The menu shows the configured path and the order in which the server resolves names. Choose a schema for one console, or right-click a schema in **Objects** to create a console there. Browsing the tree leaves the current console unchanged.
 
-The grid records the database, schema and time of execution. If you switch from `public` to `archive`, paging and full export of the old result still use its original search path. DB Hero stops the replay if it can no longer reproduce that context.
+The grid records the database, schema and time of execution. Changing schemas leaves the previous result intact. Console results larger than one page spill to a temporary file. Paging and exporting read that snapshot without executing the SQL again.
 
 ## Keyboard shortcuts
 
@@ -164,6 +181,8 @@ The grid records the database, schema and time of execution. If you switch from 
 | Reopen the last closed tab | Ctrl+Shift+T |
 | Run selection or current statement | Ctrl+Enter |
 | Run selection or the whole script | Ctrl+Shift+Enter |
+| Copy, cut, paste and select all | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A |
+| Copy, cut and paste on Windows and Linux | Ctrl+Insert, Shift+Delete, Shift+Insert |
 | Move to the start or end of the document (hold Shift to select) | Ctrl+Home / Ctrl+End on Windows and Linux, Cmd+↑ / Cmd+↓ on macOS |
 | Stop the running query after closing any suggestions | Esc |
 | Suggest names and SQL clauses | Ctrl+Space |
@@ -173,7 +192,7 @@ The grid records the database, schema and time of execution. If you switch from 
 | Go to a table, column or routine | F12 or Ctrl+click |
 | Search recent runs in this console | Ctrl+Alt+H |
 
-On macOS use Command for the primary modifier. Each statement in a script runs in its own session. The first error stops the script. Earlier results stay available in numbered tabs. Click a diagnostic to jump to the reported position when the driver supplies one.
+On macOS use Command for the primary modifier. A script runs in the current console session. In SQL Server, put `GO` on its own line between batches. DB Hero stops submitting batches at the first error. Earlier results stay available in numbered tabs. Click a diagnostic to jump to the reported position when the driver supplies one.
 
 ## Settings
 
@@ -210,4 +229,4 @@ On Ubuntu 24.04, install the packages listed in the [build workflow](.github/wor
 cargo test --locked
 ```
 
-Tests that need a live database or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests. The optional **Run workflow** driver check starts four temporary databases on the Linux runner.
+Use `cargo test --locked --features ui-tests` to include GPUI tests for clipboard shortcuts and query execution. Tests that need a live database or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests. The optional **Run workflow** driver check starts four temporary databases on the Linux runner.
