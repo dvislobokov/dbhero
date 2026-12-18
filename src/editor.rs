@@ -408,7 +408,11 @@ impl Index {
                         continue;
                     }
                     let mut insert = d.ident(table, q.quoted);
-                    if qual.is_none() && matches!(d, Pg | Ms) {
+                    // A console can issue USE while the explorer remains
+                    // on its original database. Keep such completions explicit.
+                    let elsewhere =
+                        matches!(d, Cassandra | ClickHouse) && scope.is_some_and(|s| s != ns);
+                    if qual.is_none() && (matches!(d, Pg | Ms) || elsewhere) {
                         insert = format!("{}.{}", d.ident(ns, false), insert);
                     }
                     out.add(

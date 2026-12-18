@@ -219,6 +219,11 @@ fn cql_use_suggests_only_matching_keyspaces() {
     assert_eq!(values.len(), 1);
     assert_eq!(values[0].insert, "\"ShopLogs\"");
     assert_eq!(names(&i, Cassandra, "DESCRIBE KEYSPACE sy"), ["system"]);
+    let text = "SELECT * FROM cust";
+    let q = Query::parse(text, text.len(), Cassandra, false).unwrap();
+    let items = i.suggest_in(&q, Cassandra, Some("ShopLogs"));
+    let choice = items.iter().find(|c| c.name == "customers").unwrap();
+    assert_eq!(choice.insert, "main.customers");
 }
 
 #[test]

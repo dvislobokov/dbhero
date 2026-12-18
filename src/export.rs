@@ -166,7 +166,10 @@ impl<'a> Output<'a> {
                     out.write_all(b":")?;
                     match cell.kind {
                         Kind::Null => out.write_all(b"null")?,
-                        Kind::Bool => serde_json::to_writer(&mut *out, &(cell.text == "t"))?,
+                        Kind::Bool => match cell.boolean() {
+                            Some(value) => serde_json::to_writer(&mut *out, &value)?,
+                            None => serde_json::to_writer(&mut *out, &cell.text)?,
+                        },
                         Kind::Number if cell.parse::<serde_json::Number>().is_ok() => {
                             out.write_all(cell.as_bytes())?
                         }
@@ -193,7 +196,10 @@ impl<'a> Output<'a> {
                     let col = j as u16;
                     match cell.kind {
                         Kind::Null => sheet.write_blank(row, col, &Style::new())?,
-                        Kind::Bool => sheet.write_boolean(row, col, cell.text == "t")?,
+                        Kind::Bool => match cell.boolean() {
+                            Some(value) => sheet.write_boolean(row, col, value)?,
+                            None => sheet.write_string(row, col, &cell.text)?,
+                        },
                         Kind::Number
                             if cell.bytes().filter(u8::is_ascii_digit).count() <= 15
                                 && cell.parse::<f64>().is_ok_and(f64::is_finite) =>
@@ -340,6 +346,42 @@ mod tests {
         let records = reader.records().collect::<Result<Vec<_>, _>>()?;
         assert_eq!(records[0].iter().collect::<Vec<_>>(), ["6", "4"]);
         assert_eq!(records[1].iter().collect::<Vec<_>>(), ["3", "1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn exports_boolean_spelling_from_all_drivers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut grid = Grid::default();
+        grid.columns = vec!["flag".into()];
+        grid.rows = ["true", "false", "t", "f", "1", "0"]
+            .into_iter()
+            .map(|value| Arc::new(vec![Cell::new(value, Kind::Bool)]))
+            .collect();
+        let grid = Arc::new(grid);
+        for format in [Format::Json, Format::Xlsx] {
+            let path = dir.path().join(format!("flags.{}", format.extension()));
+            let rows = Rows::Visible(grid.clone(), (0..6).collect(), vec![0]);
+            save(&path, format, rows, &Progress::default())?;
+            if matches!(format, Format::Json) {
+                let values: Vec<serde_json::Value> = serde_json::from_reader(File::open(path)?)?;
+                for (i, v) in values.iter().enumerate() {
+                    assert_eq!(v["flag"], i % 2 == 0);
+                }
+            } else {
+                let mut zip = zip::ZipArchive::new(File::open(path)?)?;
+                let mut xml = String::new();
+                zip.by_name("xl/worksheets/sheet1.xml")?
+                    .read_to_string(&mut xml)?;
+                for i in 0..6 {
+                    assert!(xml.contains(&format!(
+                        "r=\"A{}\" t=\"b\"><v>{}</v>",
+                        i + 2,
+                        1 - i % 2
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 

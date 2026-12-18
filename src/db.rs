@@ -76,6 +76,16 @@ pub struct Cell {
     pub kind: Kind,
 }
 impl Cell {
+    // PostgreSQL uses t/f, JSON and native CQL use true/false.
+    // Unexpected representations must stay intact in a file export.
+    pub fn boolean(&self) -> Option<bool> {
+        match (self.kind, self.text.as_str()) {
+            (Kind::Bool, "t" | "1" | "true") => Some(true),
+            (Kind::Bool, "f" | "0" | "false") => Some(false),
+            _ => None,
+        }
+    }
+
     fn binary(bytes: &[u8]) -> Self {
         use std::fmt::Write;
         let mut hex = String::with_capacity(2 + bytes.len() * 2);

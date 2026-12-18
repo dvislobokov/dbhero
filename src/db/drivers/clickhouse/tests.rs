@@ -101,6 +101,22 @@ fn live_http_catalog_console_paging_and_export() -> Result<()> {
     let session = Session::default();
     let run = |sql: &str| execute(&session, &src, sql);
     assert_eq!(run("SELECT currentDatabase()")?.rows[0][0], "dbhero_test");
+    let flags = run("SELECT toBool(1) AS enabled, toBool(0) AS disabled")?;
+    assert_eq!(flags.rows[0][0].boolean(), Some(true));
+    assert_eq!(flags.rows[0][1].boolean(), Some(false));
+    let output = tempfile::tempdir()?;
+    let path = output.path().join("flags.json");
+    export::save(
+        &path,
+        Format::Json,
+        export::Rows::all(src.clone(), flags.request),
+        &Progress::default(),
+    )?;
+    let written: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    assert_eq!(
+        written,
+        serde_json::json!([{"enabled":true,"disabled":false}])
+    );
     let cancel = Cancel::default();
     let table = format!("events_{}", uuid::Uuid::new_v4().simple());
     let view = format!("view_{table}");

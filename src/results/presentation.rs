@@ -176,10 +176,10 @@ impl GridOptions {
             }
             Kind::Bool => {
                 let (yes, no) = self.booleans.labels();
-                match text {
-                    "t" | "true" | "1" => yes.into(),
-                    "f" | "false" | "0" => no.into(),
-                    _ => text.into(),
+                match cell.boolean() {
+                    Some(true) => yes.into(),
+                    Some(false) => no.into(),
+                    None => text.into(),
                 }
             }
             _ => text.into(),
