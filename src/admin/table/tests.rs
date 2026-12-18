@@ -38,9 +38,11 @@ fn new_indexes_follow_column_identity_through_renames_removals_and_undo() {
     t.selected = Part::Column(second);
     assert!(!t.can_drop());
     t.set_text(Field::Name, "total".into());
+    assert_eq!(t.indexes_for(second).next().unwrap().0, index);
     t.selected = Part::Column(first);
     t.remove();
     assert_eq!(t.index_fields[index], [first, 0]);
+    assert_eq!(t.indexes_for(first).next().unwrap().0, index);
     assert_eq!(t.draft.indexes[index].columns, ["total", "id"]);
     t.undo_remove();
     assert_eq!(t.index_fields[index], [second, 0]);
@@ -54,6 +56,18 @@ fn new_indexes_follow_column_identity_through_renames_removals_and_undo() {
     assert!(p.sql.contains(r#"("subtotal", "id")"#));
     assert_eq!(p.changes.len(), 3);
     assert!(!p.destructive);
+}
+
+#[test]
+fn original_index_link_survives_column_rename_without_rewriting_the_catalog() {
+    let mut t = customers(&Source::demo(), Some((COL, "city".into())));
+    let Part::Column(i) = t.selected else {
+        panic!()
+    };
+    t.set_text(Field::Name, "location".into());
+    let (_, index) = t.indexes_for(i).next().unwrap();
+    assert_eq!(index.name, "idx_customers_city");
+    assert_eq!(index.columns, ["city"]);
 }
 
 #[test]

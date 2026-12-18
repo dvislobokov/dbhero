@@ -163,6 +163,23 @@ impl TableEditor {
         }
     }
 
+    fn indexes_for(&self, column: usize) -> impl Iterator<Item = (usize, &alter::Index)> {
+        let original = self.draft.columns[column]
+            .original
+            .map(|n| &self.draft.original.columns[n].name);
+        self.draft
+            .indexes
+            .iter()
+            .enumerate()
+            .filter(move |(n, idx)| {
+                if idx.original.is_some() {
+                    original.is_some_and(|name| idx.columns.contains(name))
+                } else {
+                    self.index_fields[*n].contains(&column)
+                }
+            })
+    }
+
     pub(super) fn set_text(&mut self, field: Field, value: String) {
         match (self.selected, field) {
             (Part::Table, Field::Name) => self.draft.name = value,

@@ -216,8 +216,36 @@ impl TableEditor {
                 form = form.child(note(p, tr::alter_locked()))
             }
         }
-        if self.index_fields.iter().any(|cols| cols.contains(&i)) {
-            form = form.child(note(p, ddl::in_use()))
+        let mut indexes = self.indexes_for(i).peekable();
+        if indexes.peek().is_some() {
+            form = form.child(heading(p, ddl::indexes()));
+            for (n, index) in indexes {
+                let name = if index.name.is_empty() {
+                    ddl::draft().to_owned()
+                } else {
+                    index.name.clone()
+                };
+                let hint = index_label(index);
+                form = form.child(
+                    row()
+                        .id(("column-index", n))
+                        .h(px(30.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .px_2()
+                        .cursor_pointer()
+                        .text_color(p.blue)
+                        .hover(move |r| r.bg(p.hover))
+                        .child(glyph("index").text_color(p.blue))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .when(index.unique, |r| r.child(note(p, "UNIQUE")))
+                        .child(glyph("right").text_color(p.muted))
+                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            v.edit_table(false, w, cx, |t| t.selected = Part::Index(n));
+                        })),
+                );
+            }
         }
         col().flex_1().child(form)
     }

@@ -263,7 +263,7 @@ impl Dialog {
                             .child(issue.clone())
                             .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
                     );
-                } else if self.can_review() {
+                } else if self.can_review() && self.error.is_none() {
                     info = info.child(
                         row()
                             .gap_1()
@@ -272,6 +272,11 @@ impl Dialog {
                             .child(ddl::ready()),
                     );
                 }
+                let review_label = if self.error.is_some() && self.editor.is_some() {
+                    tr::retry()
+                } else {
+                    ddl::review()
+                };
                 bar = bar
                     .child(info)
                     .child(
@@ -279,7 +284,7 @@ impl Dialog {
                             .on_click(cx.listener(|v, _, w, cx| v.dismiss(w, cx))),
                     )
                     .child(
-                        p.primary_button("admin-review", ddl::review())
+                        p.primary_button("admin-review", review_label)
                             .when(!self.can_review(), |b| b.opacity(0.45).cursor_default())
                             .when(self.can_review(), |b| {
                                 b.on_click(cx.listener(|v, _, w, cx| v.review(w, cx)))
