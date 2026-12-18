@@ -249,7 +249,14 @@ impl Tab {
                 original,
                 cursor,
             } => {
-                let mut doc = Document::console(id, self.name.clone(), text.clone(), w, cx);
+                let mut doc = Document::console(
+                    id,
+                    self.name.clone(),
+                    text.clone(),
+                    workspace.source.dialect(),
+                    w,
+                    cx,
+                );
                 let c = doc.sql_mut()?;
                 c.schema.clone_from(schema);
                 c.path = path.clone();

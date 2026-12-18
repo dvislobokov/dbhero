@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 
 pub(super) mod cassandra;
 mod clickhouse;
+pub(super) mod mongo;
 
 // Keep driver I/O alive between UI actions. Background metadata requests
 // share pools. Each console still creates a separate logical session.
@@ -35,12 +36,14 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
 pub enum Engine {
     ClickHouse,
     Cassandra,
+    Mongo,
 }
 impl Engine {
     pub fn from_id(id: usize) -> Option<Self> {
         match id {
             8 => Some(Self::ClickHouse),
             9 => Some(Self::Cassandra),
+            5 => Some(Self::Mongo),
             _ => None,
         }
     }
@@ -48,12 +51,14 @@ impl Engine {
         match self {
             Self::ClickHouse => 8,
             Self::Cassandra => 9,
+            Self::Mongo => 5,
         }
     }
     pub fn dialect(self) -> Dialect {
         match self {
             Self::ClickHouse => Dialect::ClickHouse,
             Self::Cassandra => Dialect::Cassandra,
+            Self::Mongo => Dialect::Mongo,
         }
     }
     pub fn port(self, tls: bool) -> u16 {
@@ -61,22 +66,44 @@ impl Engine {
             Self::ClickHouse if tls => 8443,
             Self::ClickHouse => 8123,
             Self::Cassandra => 9042,
+            Self::Mongo => 27017,
         }
     }
     pub fn database(self) -> &'static str {
         match self {
             Self::ClickHouse => "default",
             Self::Cassandra => "system",
+            Self::Mongo => "test",
         }
     }
     pub fn default_user(self) -> &'static str {
         match self {
             Self::ClickHouse => "default",
-            Self::Cassandra => "",
+            Self::Cassandra | Self::Mongo => "",
         }
     }
     pub fn prepare(self, options: &Options, user: &str, password: &str) -> Result<Source> {
+        self.prepare_with_auth(options, user, password, "admin")
+    }
+    pub fn prepare_with_auth(
+        self,
+        options: &Options,
+        user: &str,
+        password: &str,
+        auth_source: &str,
+    ) -> Result<Source> {
         tls::init();
+        let auth_source = if auth_source.is_empty() {
+            "admin"
+        } else {
+            auth_source
+        };
+        if self == Self::Mongo {
+            ensure!(
+                !auth_source.contains('\0') && (!user.is_empty() || password.is_empty()),
+                tr::mongo_credentials()
+            );
+        }
         if self == Self::Cassandra {
             ensure!(
                 !user.is_empty() || password.is_empty(),
@@ -123,6 +150,8 @@ impl Engine {
         Ok(Source::Driver(Arc::new(Profile {
             engine: self,
             cql: Default::default(),
+            mongo: Default::default(),
+            auth_source: auth_source.into(),
             options,
             user: Zeroizing::new(user.into()),
             password: Zeroizing::new(password.into()),
@@ -133,6 +162,8 @@ impl Engine {
 pub struct Profile {
     pub engine: Engine,
     cql: cassandra::Pool,
+    mongo: mongo::Pool,
+    pub auth_source: String,
     pub options: Options,
     user: Zeroizing<String>,
     password: Zeroizing<String>,
@@ -141,7 +172,8 @@ impl Profile {
     pub(super) fn in_database(&self, database: &str) -> Result<Source> {
         let mut options = self.options.clone();
         options.database = database.into();
-        self.engine.prepare(&options, &self.user, &self.password)
+        self.engine
+            .prepare_with_auth(&options, &self.user, &self.password, &self.auth_source)
     }
     pub fn endpoint(&self) -> String {
         let Options { host, port, .. } = &self.options;
@@ -153,6 +185,10 @@ impl Profile {
     }
     pub fn hash_source(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
+        if self.engine == Engine::Mongo {
+            hash.update((self.auth_source.len() as u64).to_le_bytes());
+            hash.update(&self.auth_source);
+        }
         for value in [
             self.engine.dialect().label(),
             &self.endpoint(),
@@ -170,6 +206,7 @@ impl Profile {
         match self.engine {
             Engine::ClickHouse => Ok(Box::new(clickhouse::Client::new(self.clone())?)),
             Engine::Cassandra => Ok(Box::new(cassandra::Client::new(self.clone()))),
+            Engine::Mongo => Ok(Box::new(mongo::Client::new(self.clone()))),
         }
     }
 }

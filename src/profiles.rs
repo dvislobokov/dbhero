@@ -18,6 +18,10 @@ use zeroize::Zeroizing;
 pub enum Settings {
     Clickhouse(ServerOptions),
     Cassandra(ServerOptions),
+    Mongodb {
+        options: ServerOptions,
+        auth_source: String,
+    },
     Mysql(ServerOptions),
     Mariadb(ServerOptions),
     Mssql(ServerOptions),
@@ -148,6 +152,7 @@ impl Profile {
             Settings::Mariadb(_) => 6,
             Settings::Clickhouse(_) => crate::db::drivers::Engine::ClickHouse.id(),
             Settings::Cassandra(_) => crate::db::drivers::Engine::Cassandra.id(),
+            Settings::Mongodb { .. } => crate::db::drivers::Engine::Mongo.id(),
         }
     }
     fn needs_credentials(&self) -> bool {
@@ -255,6 +260,15 @@ impl Profile {
         use postgres::config::ChannelBinding;
         match &self.settings {
             Settings::Sqlite { file } => Ok(Source::File(file.clone())),
+            Settings::Mongodb {
+                options,
+                auth_source,
+            } => crate::db::drivers::Engine::Mongo.prepare_with_auth(
+                options,
+                &secrets.user,
+                &secrets.password,
+                auth_source,
+            ),
             Settings::Cassandra(o) => {
                 crate::db::drivers::Engine::Cassandra.prepare(o, &secrets.user, &secrets.password)
             }
@@ -370,6 +384,13 @@ mod tests {
             (Settings::Mariadb(o.clone()), 6),
             (Settings::Clickhouse(o.clone()), 8),
             (Settings::Cassandra(o.clone()), 9),
+            (
+                Settings::Mongodb {
+                    options: o.clone(),
+                    auth_source: "admin".into(),
+                },
+                5,
+            ),
         ] {
             let profile = Profile::new("One".into(), settings);
             let json = serde_json::to_string(&profile)?;

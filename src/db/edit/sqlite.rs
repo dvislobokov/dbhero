@@ -43,7 +43,7 @@ fn values(sql: &Sql) -> Result<Vec<Value>> {
         .map(|cell| {
             Ok(match cell.kind {
                 Kind::Null => Value::Null,
-                Kind::Text => Value::Text(cell.text.clone()),
+                Kind::Text | Kind::Document => Value::Text(cell.text.clone()),
                 Kind::Bool => Value::Integer(i64::from(cell.text == "t")),
                 Kind::Number => match cell.parse::<i64>() {
                     Ok(n) => Value::Integer(n),

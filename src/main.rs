@@ -105,13 +105,15 @@ impl Workspace {
             preferred
                 .map(|i| source.select(&tables[i]))
                 .unwrap_or_else(|| match source.dialect() {
+                    editor::Dialect::Mongo => "db.getCollectionNames();".into(),
                     editor::Dialect::Cassandra => {
                         "SELECT release_version, cluster_name FROM system.local;".to_owned()
                     }
                     _ => "SELECT 1;".to_owned(),
                 })
         };
-        let mut first = Document::console(0, tr::console_name(1), sql, window, cx);
+        let mut first =
+            Document::console(0, tr::console_name(1), sql, source.dialect(), window, cx);
         if demo {
             let start = Instant::now();
             // A sample is a pinnable snapshot, but should not start a live
@@ -201,15 +203,17 @@ impl Workspace {
                         self.source.pg() || self.source.dialect() == editor::Dialect::Ms,
                         |bar| bar.child(self.explain_button(cx)),
                     )
-                    .child(
-                        p.button("format", "format", "")
-                            .px_1()
-                            .tooltip(|w, cx| {
-                                gpui_component::tooltip::Tooltip::new(tr::format_hint())
-                                    .build(w, cx)
-                            })
-                            .on_click(cx.listener(|s, _, w, cx| s.format_sql(w, cx))),
-                    )
+                    .when(self.source.dialect() != editor::Dialect::Mongo, |bar| {
+                        bar.child(
+                            p.button("format", "format", "")
+                                .px_1()
+                                .tooltip(|w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(tr::format_hint())
+                                        .build(w, cx)
+                                })
+                                .on_click(cx.listener(|s, _, w, cx| s.format_sql(w, cx))),
+                        )
+                    })
                     .child(
                         p.button("complete", "code", "")
                             .px_1()

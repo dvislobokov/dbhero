@@ -109,6 +109,9 @@ impl Draft {
 }
 
 pub(super) fn placeholders(sql: &str, d: Dialect) -> Vec<(Range<usize>, String)> {
+    if d == Dialect::Mongo {
+        return Vec::new();
+    }
     let tokens = tokenize(sql, 0, d, true).unwrap_or_default();
     tokens
         .windows(2)

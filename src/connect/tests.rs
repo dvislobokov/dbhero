@@ -37,6 +37,24 @@ fn draft(view: &Entity<Manager>, cx: &mut VisualTestContext) -> Source {
 }
 
 #[gpui::test]
+fn mongo_uses_direct_endpoint_and_auth_source(cx: &mut TestAppContext) {
+    let (manager, cx) = setup(cx);
+    click("driver-5", cx);
+    let src = draft(&manager, cx);
+    assert_eq!(src.dialect(), crate::editor::Dialect::Mongo);
+    assert_eq!(src.endpoint(), "localhost:27017");
+    assert_eq!(src.label(), "test");
+    assert!(
+        matches!(src,Source::Driver(p) if p.auth_source=="admin" && p.options.tls==Tls::VerifyFull)
+    );
+    click("connection-tab-1", cx);
+    click("connection-tls-disable", cx);
+    assert!(
+        matches!(draft(&manager,cx),Source::Driver(p) if p.options.tls==Tls::Disable && p.options.port==27017)
+    );
+}
+
+#[gpui::test]
 fn cassandra_keyspace_and_tls(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-9", cx);

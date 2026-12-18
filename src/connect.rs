@@ -30,6 +30,7 @@ enum Field {
     Statement,
     Keepalive,
     Name,
+    AuthSource,
 }
 use Field::*;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,7 @@ impl Form {
             ),
             (Keepalive, tr::seconds(), defaults.keepalive.to_string()),
             (Name, tr::use_db_name(), String::new()),
+            (AuthSource, "admin", "admin".into()),
         ] {
             debug_assert_eq!(fields.len(), key as usize);
             let input = cx.new(|cx| {
@@ -246,6 +248,10 @@ impl Form {
                     (Some(Engine::Mysql), _) => Settings::Mysql(options),
                     (_, Some(Driver::ClickHouse)) => Settings::Clickhouse(options),
                     (_, Some(Driver::Cassandra)) => Settings::Cassandra(options),
+                    (_, Some(Driver::Mongo)) => Settings::Mongodb {
+                        options,
+                        auth_source: text(AuthSource),
+                    },
                     _ => anyhow::bail!(tr::driver_unavailable()),
                 }
             }
@@ -270,7 +276,11 @@ impl Form {
             | Settings::Mssql(o)
             | Settings::Mariadb(o)
             | Settings::Clickhouse(o)
-            | Settings::Cassandra(o) => {
+            | Settings::Cassandra(o)
+            | Settings::Mongodb { options: o, .. } => {
+                if let Settings::Mongodb { auth_source, .. } = &profile.settings {
+                    set(AuthSource, auth_source.clone());
+                }
                 f.windows_auth = o.windows_auth;
                 f.shared_memory = o.shared_memory;
                 set(Host, o.host.clone());
@@ -683,7 +693,7 @@ impl Render for Manager {
         side = side.child(bold(tr::new_connection()).p_2());
         for i in [0, 1, 2, 3, 6, 4, 8, 9, 5, 7] {
             let name = &names()[i];
-            if i == 5 {
+            if i == 7 {
                 side = side.child(
                     div()
                         .px_2()
@@ -905,6 +915,9 @@ impl Render for Manager {
                             tr::database()
                         },
                     ));
+                    if f.driver == Driver::Mongo.id() {
+                        panel = panel.child(field(AuthSource, tr::mongo_auth_source()));
+                    }
                     if mssql && (cfg!(windows) || f.windows_auth) {
                         let mut methods = row().child(div().w(px(150.)).child(tr::ms_auth()));
                         for (windows, label) in [(false, "SQL Server"), (true, "Windows")] {
@@ -943,6 +956,8 @@ impl Render for Manager {
                                 tr::clickhouse_connection()
                             } else if f.driver == Driver::Cassandra.id() {
                                 tr::cassandra_connection()
+                            } else if f.driver == Driver::Mongo.id() {
+                                tr::mongo_connection()
                             } else {
                                 tr::server_access_hint()
                             }));

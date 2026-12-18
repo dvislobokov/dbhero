@@ -68,6 +68,8 @@ pub enum Kind {
     Bool,
     Text,
     Binary,
+    /// A complete MongoDB document as Extended JSON.
+    Document,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -344,9 +346,22 @@ impl Source {
         self.dialect().ident(name, true)
     }
     pub fn table_name(&self, schema: &str, name: &str) -> String {
+        if self.dialect() == crate::editor::Dialect::Mongo {
+            return format!(
+                "db.getSiblingDB({}).getCollection({})",
+                serde_json::Value::from(schema),
+                serde_json::Value::from(name)
+            );
+        }
         format!("{}.{}", self.ident(schema), self.ident(name))
     }
     pub fn select(&self, table: &Table) -> String {
+        if self.dialect() == crate::editor::Dialect::Mongo {
+            return format!(
+                "{}.find({{}}).limit({LIMIT});",
+                self.table_name(&table.schema, &table.name)
+            );
+        }
         if matches!(
             self.dialect(),
             crate::editor::Dialect::ClickHouse | crate::editor::Dialect::Cassandra
@@ -698,6 +713,7 @@ pub fn label(key: &str) -> &str {
         "Triggers" => tr::triggers(),
         "Views" => tr::views(),
         "Tables" => tr::tables(),
+        "Collections" => tr::mongo_collections(),
         "Materialized views" => tr::materialized_views(),
         "Foreign tables" => tr::foreign_tables(),
         "Partitioned tables" => tr::partitioned_tables(),

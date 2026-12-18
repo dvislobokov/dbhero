@@ -4,6 +4,29 @@ use gpui_component::IconName;
 type MenuAction = Box<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 use gpui_component::input::InputEvent;
 
+// Only offer update/delete templates for scalar ids and ObjectIds. Embedded
+// documents may depend on BSON field order, which a JSON round trip can lose.
+fn mongo_id(cell: &db::Cell) -> Option<String> {
+    if cell.kind != db::Kind::Document || cell.len() > 512 * 1024 {
+        return None;
+    }
+    let doc: serde_json::Value = serde_json::from_str(cell).ok()?;
+    let id = doc.get("_id")?;
+    if id.is_string()
+        || id.is_boolean()
+        || id.is_i64()
+        || id.as_object().is_some_and(|o| {
+            o.len() == 1
+                && o.get("$oid")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+    {
+        return Some(id.to_string());
+    }
+    None
+}
+
 pub(super) struct Filter {
     column: String,
     op: Operator,
@@ -82,6 +105,11 @@ impl Workspace {
             return;
         }
         let grid = &self.doc().output.grid;
+        if self.source.dialect() == crate::editor::Dialect::Mongo
+            && order.is_some_and(|(i, _)| i + 1 == grid.columns.len())
+        {
+            return;
+        }
         if let (Some(index), Some(mut browse)) =
             (self.doc().table_index(), grid.request.browse.clone())
         {
@@ -159,6 +187,38 @@ impl Workspace {
                     });
                 })
         };
+        if self.source.dialect() == crate::editor::Dialect::Mongo {
+            let t = &self.tables[index];
+            if !t.view {
+                let full = self.source.table_name(&t.schema, &t.name);
+                let insert = format!("{full}.insertOne({{\n  \n}});");
+                menu = menu.item(action(
+                    tr::mongo_insert_console().into(),
+                    Box::new(move |s, w, cx| s.add_console(insert.clone(), None, w, cx)),
+                ));
+                if let Target::Cell(row, _) = target
+                    && let Some(id) = grid.rows[row].last().and_then(mongo_id)
+                {
+                    let update = format!(
+                        "{full}.updateOne({{_id: {{$eq: {id}}}}}, {{\n  $set: {{\n    // {}\n  }}\n}});",
+                        tr::mongo_set_fields()
+                    );
+                    let delete = format!("{full}.deleteOne({{_id: {{$eq: {id}}}}});");
+                    menu = menu
+                        .item(action(
+                            tr::mongo_update_console().into(),
+                            Box::new(move |s, w, cx| s.add_console(update.clone(), None, w, cx)),
+                        ))
+                        .item(action(
+                            tr::mongo_delete_console().into(),
+                            Box::new(move |s, w, cx| s.add_console(delete.clone(), None, w, cx)),
+                        ));
+                }
+            }
+            if column + 1 == grid.columns.len() {
+                return menu;
+            }
+        }
         if self.editable_table(cx)
             && let Target::Cell(row, col) = target
         {
@@ -375,5 +435,22 @@ impl Workspace {
             panel = panel.child(motion::reveal("table-filter", filter, cx));
         }
         Some(panel)
+    }
+}
+
+#[cfg(test)]
+mod mongo_tests {
+    use super::{db, mongo_id};
+    #[test]
+    fn mongo_write_template_quotes_ids_and_excludes_objects() {
+        let id = |s: &str| mongo_id(&db::Cell::new(s, db::Kind::Document));
+        assert_eq!(id(r#"{"_id":"a\";x"}"#).as_deref(), Some(r#""a\";x""#));
+        assert_eq!(id(r#"{"_id":123}"#).as_deref(), Some("123"));
+        assert_eq!(
+            id(r#"{"_id":{"$oid":"1234567890abcdefabcdef01"}}"#).as_deref(),
+            Some(r#"{"$oid":"1234567890abcdefabcdef01"}"#)
+        );
+        assert!(id(r#"{"_id":{"$ne":null}}"#).is_none());
+        assert!(id(r#"{"k":42}"#).is_none());
     }
 }

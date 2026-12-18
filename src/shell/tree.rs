@@ -27,6 +27,7 @@ fn flat_schema(v: &Workspace) -> bool {
             | crate::editor::Dialect::Maria
             | crate::editor::Dialect::ClickHouse
             | crate::editor::Dialect::Cassandra
+            | crate::editor::Dialect::Mongo
     )
 }
 fn scope_level(scope: Scope, v: &Workspace) -> usize {
@@ -401,6 +402,7 @@ impl Rows {
             Dialect::Ms => db::catalog::MS,
             Dialect::ClickHouse => db::catalog::CLICKHOUSE,
             Dialect::Cassandra => db::catalog::CASSANDRA,
+            Dialect::Mongo => &[],
             _ => db::catalog::SQLITE,
         };
         let flat = flat_schema(v);

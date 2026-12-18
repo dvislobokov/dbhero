@@ -45,13 +45,14 @@ impl Document {
         id: usize,
         name: String,
         sql: String,
+        dialect: crate::editor::Dialect,
         w: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Self {
         let view = cx.weak_entity();
         let editor = cx.new(|cx| {
             let mut input = InputState::new(w, cx)
-                .code_editor("sql")
+                .code_editor(dialect.highlight_language())
                 .smooth_caret()
                 .line_number(true)
                 .rows(6)
@@ -306,7 +307,8 @@ impl Workspace {
                 break name;
             }
         };
-        let mut doc = Document::console(self.allocate_id(), name, sql, w, cx);
+        let mut doc =
+            Document::console(self.allocate_id(), name, sql, self.source.dialect(), w, cx);
         if self.source.pg() {
             doc.sql_mut().unwrap().schema = schema;
         }
@@ -553,7 +555,8 @@ impl Workspace {
                 let sql = c.editor.read(cx).value().to_string();
                 let schema = c.schema.clone();
                 let name = tr::copy_title(&self.docs[i].name);
-                let mut doc = Document::console(self.allocate_id(), name, sql, w, cx);
+                let mut doc =
+                    Document::console(self.allocate_id(), name, sql, self.source.dialect(), w, cx);
                 if let Some(c) = doc.sql_mut() {
                     c.schema = schema;
                     c.saved.clear();

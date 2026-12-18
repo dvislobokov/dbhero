@@ -182,7 +182,9 @@ impl<'a> Output<'a> {
                 for cell in cells {
                     match cell.kind {
                         Kind::Null => out.write_field("")?,
-                        Kind::Text | Kind::Binary => out.write_field(csv_text(cell).as_bytes())?,
+                        Kind::Text | Kind::Binary | Kind::Document => {
+                            out.write_field(csv_text(cell).as_bytes())?
+                        }
                         _ => out.write_field(&cell.text)?,
                     }
                 }
@@ -269,6 +271,20 @@ impl RowSink for Output<'_> {
         Ok(())
     }
     fn row(&mut self, cells: Vec<Cell>) -> Result<()> {
+        // Full JSON exports preserve heterogeneous documents. Exporting a
+        // visible selection still honors the selected grid columns.
+        if let Writer::Json(out) = &mut self.writer
+            && let Some(cell) = cells.last().filter(|c| c.kind == Kind::Document)
+        {
+            self.progress.check()?;
+            if self.progress.written.load(Relaxed) > 0 {
+                out.write_all(b",")?;
+            }
+            out.write_all(b"\n  ")?;
+            out.write_all(cell.as_bytes())?;
+            self.progress.written.fetch_add(1, Relaxed);
+            return Ok(());
+        }
         self.write_row(cells.iter())
     }
 }

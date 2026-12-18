@@ -216,7 +216,7 @@ impl Workspace {
                                 return;
                             }
                             let name=path.file_name().unwrap_or_default().to_string_lossy().to_string();
-                            let mut doc=Document::console(s.allocate_id(),name,text,w,cx);
+                            let mut doc=Document::console(s.allocate_id(),name,text,s.source.dialect(),w,cx);
                             if let Some(c)=doc.sql_mut(){c.path=Some(path);}
                             s.add_doc(doc,w,cx)
                         }
@@ -329,7 +329,14 @@ impl Workspace {
                     Document::monitor(self.allocate_id(), w, cx)
                 }
                 SavedContent::Sql { name, text, schema } => {
-                    let mut doc = Document::console(self.allocate_id(), name, text, w, cx);
+                    let mut doc = Document::console(
+                        self.allocate_id(),
+                        name,
+                        text,
+                        self.source.dialect(),
+                        w,
+                        cx,
+                    );
                     if let Some(c) = doc.sql_mut() {
                         c.schema = schema;
                     }

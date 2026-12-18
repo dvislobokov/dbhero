@@ -210,6 +210,37 @@ fn sqlite_catalog_and_aliases() {
     );
 }
 #[test]
+fn mongodb_suggests_collections_fields_and_supported_methods() {
+    let mut i = index(Source::demo());
+    let state = Arc::get_mut(&mut i).unwrap();
+    state.native = Mongo;
+    state
+        .tables
+        .push((("main".into(), "shop.data".into()), "Collections"));
+    assert_eq!(names(&i, Mongo, "db.cust"), ["customers"]);
+    assert_eq!(
+        items(&i, Mongo, "db.shop")[0].insert,
+        "getCollection(\"shop.data\")"
+    );
+    assert_eq!(names(&i, Mongo, "db.customers.find({ema"), ["email"]);
+    assert_eq!(
+        names(&i, Mongo, "db.getCollection(\"customers\").find({ema"),
+        ["email"]
+    );
+    assert!(names(&i, Mongo, "db.customers.find().forE").is_empty());
+    assert_eq!(
+        names(&i, Mongo, "db.getCollection('shop.data').ins"),
+        ["insertOne", "insertMany"]
+    );
+    assert_eq!(names(&i, Mongo, "session.start"), ["startTransaction"]);
+    assert!(draft::placeholders("db.t.find({active:true,x:null})", Mongo).is_empty());
+    assert_eq!(
+        script("db.t.find({note:'a;b'}); //more\n db.t.find();", Mongo).len(),
+        2
+    );
+}
+
+#[test]
 fn cql_use_suggests_only_matching_keyspaces() {
     let mut i = index(Source::demo());
     let state = Arc::get_mut(&mut i).unwrap();

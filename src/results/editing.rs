@@ -132,6 +132,9 @@ impl Workspace {
         };
         let t = &self.tables[index];
         let out = &doc.output;
+        if self.source.dialect() == crate::editor::Dialect::Mongo {
+            return Some(tr::mongo_read_only());
+        }
         if out.edits.stale {
             return Some(tr::edit_stale());
         }

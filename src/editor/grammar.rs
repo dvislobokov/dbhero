@@ -1,5 +1,6 @@
-use super::{Dialect::*, K, Mode, Query, Suggestions};
+use super::{Dialect::*, Index, K, Mode, Query, Suggestions, db};
 use crate::i18n as tr;
+use std::time::Instant;
 
 impl Suggestions {
     fn words(&mut self, words: &str) {
@@ -486,36 +487,135 @@ impl Suggestions {
                 "$match $project $group $sort $limit $skip $lookup $unwind $addFields $set $count $facet $sum $avg $min $max $push $in $nin $gt $gte $lt $lte $ne $eq $and $or $not $exists $regex $expr $type $elemMatch",
                 tr::operator_hint(),
             )
-        } else if key == "." && q.key(1) == "DB" {
+        } else if key == "." && q.key(1) == "SESSION" {
             (
-                "getCollection getCollectionNames getCollectionInfos runCommand stats version getName getSiblingDB",
+                "startTransaction commitTransaction abortTransaction",
+                "MongoDB",
+            )
+        } else if key == "." && (q.key(1) == "DB" || q.key(4) == "GETSIBLINGDB") {
+            (
+                "getCollection getCollectionNames getCollectionInfos runCommand stats version getName getSiblingDB createCollection dropDatabase",
                 tr::database_hint(),
             )
-        } else if key == "." && q.key(1) == ")" {
+        } else if key == "." && q.key(1) == ")" && q.key(4) != "GETCOLLECTION" {
             (
-                "sort limit skip project hint explain toArray forEach count next hasNext pretty",
+                "sort limit skip project hint explain toArray batchSize pretty",
                 tr::cursor_hint(),
             )
         } else if key == "." {
             (
-                "find findOne aggregate countDocuments estimatedDocumentCount distinct getIndexes explain watch insertOne insertMany updateOne updateMany replaceOne deleteOne deleteMany createIndex",
+                "find findOne aggregate countDocuments estimatedDocumentCount distinct getIndexes insertOne insertMany updateOne updateMany replaceOne deleteOne deleteMany createIndex dropIndex drop",
                 tr::collection_hint(),
             )
         } else {
             (
-                "db ObjectId ISODate NumberDecimal NumberLong BinData",
+                "db session use ObjectId ISODate NumberDecimal NumberLong NumberInt UUID BinData",
                 "mongosh",
             )
         };
         for name in names.split_whitespace() {
             let suffix = if name.starts_with('$') {
                 ": "
-            } else if name == "db" || q.has_paren {
+            } else if matches!(name, "db" | "session" | "use") || q.has_paren {
                 ""
             } else {
                 "("
             };
             self.add(name, format!("{name}{suffix}"), K::METHOD, detail, None);
+        }
+    }
+}
+
+impl Index {
+    // The catalog already knows collection names. Fetch a bounded field
+    // sample only in a document context on the completion worker.
+    pub(super) fn mongo_names(&self, q: &Query, scope: Option<&str>, out: &mut Suggestions) {
+        let quoted = |key: &str| serde_json::Value::from(key).to_string();
+        let bare = |s: &str| {
+            s.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+        };
+        let mut tokens = q.before.as_slice();
+        let mut db = scope.or_else(|| self.default_path.first().map(String::as_str));
+        let literal = |s: &str| {
+            serde_json::from_str::<String>(s)
+                .ok()
+                .or_else(|| s.strip_prefix('\'')?.strip_suffix('\'').map(str::to_owned))
+        };
+        let explicit;
+        if tokens.len() >= 6 && tokens[2].key == "GETSIBLINGDB" {
+            explicit = literal(&tokens[4].name);
+            db = explicit.as_deref();
+            tokens = &tokens[6..];
+        } else if tokens.first().is_some_and(|t| t.key == "DB") {
+            tokens = &tokens[1..];
+        } else {
+            return;
+        }
+        if let [dot] = tokens
+            && dot.key == "."
+        {
+            for ((schema, name), kind) in &self.tables {
+                if db.is_some_and(|d| d != schema) || !out.accepts(name) {
+                    continue;
+                }
+                let insert = if bare(name) {
+                    name.clone()
+                } else {
+                    format!("getCollection({})", quoted(name))
+                };
+                out.add(
+                    name,
+                    insert,
+                    K::CLASS,
+                    &format!("{schema} · {}", db::label(kind)),
+                    None,
+                );
+                if out.full() {
+                    break;
+                }
+            }
+            return;
+        }
+        if !matches!(q.key(0), "{" | ",") || q.prefix.starts_with('$') {
+            return;
+        }
+        let collection = match tokens {
+            [_, name, _, s, ..] if name.key == "GETCOLLECTION" => literal(&s.name),
+            [dot, name, ..] if dot.key == "." => Some(name.name.clone()),
+            [open, s, ..] if open.key == "[" => literal(&s.name),
+            _ => None,
+        };
+        let Some((id, _)) = self.tables.iter().find(|((schema, name), _)| {
+            db.is_none_or(|d| d == schema) && collection.as_ref() == Some(name)
+        }) else {
+            return;
+        };
+        let Ok(mut cache) = self.cache.lock() else {
+            return;
+        };
+        if !cache.columns.contains_key(id) && cache.ready() {
+            if cache.columns.len() >= 128 {
+                cache.columns.clear();
+            }
+            match self.source.editor_columns(std::slice::from_ref(id)) {
+                Ok(mut cols) => {
+                    cache
+                        .columns
+                        .insert(id.clone(), cols.pop().unwrap_or_default());
+                }
+                Err(_) => cache.retry = Some(Instant::now()),
+            }
+        }
+        if let Some(fields) = cache.columns.get(id) {
+            for (name, ty) in fields {
+                let key = if bare(name) {
+                    name.clone()
+                } else {
+                    quoted(name)
+                };
+                out.add(name, format!("{key}: "), K::FIELD, ty, None);
+            }
         }
     }
 }

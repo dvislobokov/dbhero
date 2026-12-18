@@ -184,6 +184,7 @@ impl Predicate {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Browse {
+    pub(crate) document_fields: Vec<String>,
     pub(crate) cql: Option<drivers::cassandra::Cursors>,
     pub order: Option<(String, bool)>,
     pub filters: Vec<Predicate>,
@@ -193,6 +194,9 @@ pub struct Browse {
 
 impl Browse {
     pub fn request(mut self, source: &Source, t: &Table, limit: usize) -> Result<Read> {
+        if source.dialect() == Dialect::Mongo {
+            return drivers::mongo::request(self, source, t, limit);
+        }
         let cql = source.dialect() == Dialect::Cassandra;
         self.cql = cql.then(Default::default);
         let mut sql = format!("SELECT * FROM {}", source.table_name(&t.schema, &t.name));

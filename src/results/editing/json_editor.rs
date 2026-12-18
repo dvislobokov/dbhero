@@ -81,6 +81,9 @@ impl Workspace {
         let Some(cell) = out.grid.rows.get(i).and_then(|row| row.get(j)) else {
             return false;
         };
+        if cell.kind == db::Kind::Document {
+            return true;
+        }
         // A PostgreSQL array can also look like JSON (for example "{}").
         // In a table the declared type takes precedence over its spelling.
         match self.json_field(j) {
@@ -94,6 +97,9 @@ impl Workspace {
             return false;
         }
         let value = &self.doc().output.grid.rows[i][j];
+        if value.kind == db::Kind::Document {
+            return true;
+        }
         if self
             .json_field(j)
             .is_some_and(|f| f.editor.json_root().is_some())

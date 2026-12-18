@@ -262,6 +262,7 @@ impl Workspace {
                                 v.allocate_id(),
                                 format!("DDL · {title}"),
                                 sql,
+                                v.source.dialect(),
                                 w,
                                 cx,
                             );

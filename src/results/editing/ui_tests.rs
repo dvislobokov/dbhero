@@ -66,6 +66,28 @@ fn set_input(input: &Entity<InputState>, value: &str, cx: &mut VisualTestContext
 }
 
 #[gpui::test]
+fn complete_mongo_document_opens_the_json_viewer(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, "customers");
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            let grid = std::sync::Arc::make_mut(&mut v.doc_mut().output.grid);
+            std::sync::Arc::make_mut(&mut grid.rows[0])[2] =
+                db::Cell::new(r#"{"_id":17,"doc":{"flag":true}}"#, db::Kind::Document);
+            let idx = v.doc().table_index().unwrap();
+            v.tables[idx].transactional = false;
+            assert!(v.prefer_json(0, 2));
+            v.open_json(0, 2, w, cx);
+            assert!(v.doc().output.edits.json.is_some());
+            assert!(v.doc().output.edits.buffer.is_none());
+        })
+    });
+    settle(cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    view.read_with(cx, |v, _| assert!(!v.doc().output.pending_edits()));
+}
+
+#[gpui::test]
 fn plus_in_empty_keyless_table_stages_and_retries_after_a_database_error(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("keyless.sqlite");

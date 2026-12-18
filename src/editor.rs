@@ -43,9 +43,16 @@ pub enum Dialect {
 }
 use Dialect::*;
 impl Dialect {
+    pub fn highlight_language(self) -> &'static str {
+        match self {
+            Self::Mongo => "javascript",
+            _ => "sql",
+        }
+    }
     pub fn console_label(self) -> &'static str {
         match self {
             Self::Cassandra => "CQL",
+            Self::Mongo => "MQL",
             _ => "SQL",
         }
     }
@@ -53,6 +60,7 @@ impl Dialect {
     pub fn script_extension(self) -> &'static str {
         match self {
             Self::Cassandra => "cql",
+            Self::Mongo => "js",
             _ => "sql",
         }
     }
@@ -73,6 +81,9 @@ impl Dialect {
         }
     }
     pub(crate) fn ident(self, name: &str, force: bool) -> String {
+        if self == Mongo {
+            return serde_json::Value::from(name).to_string();
+        }
         let bare = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
         if !force
@@ -205,7 +216,7 @@ impl Index {
                     catalog
                         .siblings
                         .iter()
-                        .filter(|_| matches!(source.dialect(), Cassandra | ClickHouse))
+                        .filter(|_| matches!(source.dialect(), Cassandra | ClickHouse | Mongo))
                         .cloned(),
                 )
                 .collect(),
@@ -332,7 +343,16 @@ impl Index {
     fn suggest_in(&self, q: &Query, d: Dialect, scope: Option<&str>) -> Vec<Choice> {
         let mut out = Suggestions::new(q, d);
         if d == Mongo {
+            if q.key(0) == "USE" {
+                for name in &self.schemas {
+                    out.name(name, K::MODULE, tr::database());
+                }
+                return out.items;
+            }
             out.mongo(q);
+            if self.native == Mongo {
+                self.mongo_names(q, scope, &mut out);
+            }
             return out.items;
         }
         let live = d == self.native;

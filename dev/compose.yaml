@@ -62,6 +62,7 @@ services:
     volumes:
       - mongo:/data/db
       - ./mongo.js:/docker-entrypoint-initdb.d/mongo.js:ro,Z
+      - ./mongo-sample.js:/docker-entrypoint-initdb.d/shop.js:ro,Z
   redis:
     image: redis:7-alpine
     environment:

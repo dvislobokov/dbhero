@@ -192,6 +192,7 @@ impl Shell {
                                 v.allocate_id(),
                                 name.clone(),
                                 text.clone(),
+                                v.source.dialect(),
                                 w,
                                 cx,
                             );
@@ -317,7 +318,9 @@ impl Shell {
                         target = format!("{full}.{}", v.source.ident(member));
                         if group.title == db::COL {
                             let ident = v.source.ident(member);
-                            select = if dialect == crate::editor::Dialect::Cassandra {
+                            select = if dialect == crate::editor::Dialect::Mongo {
+                                format!("{full}.find({{}}, {{{ident}: 1}}).limit({});", db::LIMIT)
+                            } else if dialect == crate::editor::Dialect::Cassandra {
                                 format!("SELECT {ident} FROM {full}\nLIMIT {};", db::LIMIT)
                             } else {
                                 format!("SELECT {ident} FROM {full};")
@@ -327,11 +330,19 @@ impl Shell {
                             {
                                 menu = menu.item(item(tr::insert_identifier(), Insert));
                             }
-                            menu = menu.item(sql(
-                                tr::where_console(),
-                                t.name.clone(),
-                                format!("SELECT * FROM {full}\nWHERE {ident} = :value;"),
-                            ));
+                            if dialect == crate::editor::Dialect::Mongo {
+                                menu = menu.item(sql(
+                                    tr::mongo_filter_console(),
+                                    t.name.clone(),
+                                    format!("{full}.find({{{ident}: null}}).limit({});", db::LIMIT),
+                                ));
+                            } else {
+                                menu = menu.item(sql(
+                                    tr::where_console(),
+                                    t.name.clone(),
+                                    format!("SELECT * FROM {full}\nWHERE {ident} = :value;"),
+                                ));
+                            }
                         }
                         menu = menu.item(copy(tr::copy_description(), detail.clone()));
                     }
@@ -359,13 +370,36 @@ impl Shell {
                             .item(item(tr::open_ddl(), Ddl))
                             .item(copy(tr::copy_ddl(), t.ddl.clone()));
                     }
+                    let mongo = dialect == crate::editor::Dialect::Mongo;
+                    if mongo && !t.view {
+                        menu = menu.item(sql(
+                            tr::mongo_insert_console(),
+                            t.name.clone(),
+                            format!("{full}.insertOne({{\n  \n}});"),
+                        ));
+                    }
                     menu = menu
-                        .item(sql(tr::select_console(), t.name.clone(), select.clone()))
+                        .item(sql(
+                            if mongo {
+                                tr::mongo_find_console()
+                            } else {
+                                tr::select_console()
+                            },
+                            t.name.clone(),
+                            select.clone(),
+                        ))
                         .item(item(tr::refresh_structure(), RefreshTable))
                         .separator()
                         .item(copy(tr::copy_name(), name))
                         .item(copy(tr::copy_qualified(), target))
-                        .item(copy(tr::copy_select(), select));
+                        .item(copy(
+                            if mongo {
+                                tr::mongo_copy_find()
+                            } else {
+                                tr::copy_select()
+                            },
+                            select,
+                        ));
                 }
                 Folder(_, _) => {
                     menu = menu.item(item(tr::refresh_catalog(), Reload));
