@@ -928,7 +928,10 @@ impl Workspace {
                         &out.rows_scroll,
                     )),
             )
-            .children(self.inspector(&ids, cx));
+            .children(
+                self.inspector(&ids, cx)
+                    .map(|view| motion::reveal("record-inspector", view, cx)),
+            );
         page.child(body).children(bottom_bar)
     }
 }

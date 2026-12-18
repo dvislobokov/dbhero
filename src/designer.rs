@@ -65,6 +65,9 @@ pub(crate) struct Designer {
     column_drafts: Vec<draft::ColumnDraft>,
     options: Option<Options>,
     loading_error: Option<String>,
+    loading: Option<Task<()>>,
+    confirmation: motion::Layer<Self>,
+    previous_focus: Option<FocusHandle>,
     stage: Stage,
     selected: Item,
     folded: HashSet<Group>,
@@ -92,7 +95,14 @@ impl Designer {
         cx: &mut Context<Self>,
     ) -> Self {
         let source = workspace.read(cx).source.clone();
-        let dialect = source.dialect();
+        let design = Design {
+            dialect: source.dialect(),
+            schema,
+            ..Default::default()
+        };
+        // Initialize the highlighter before the entrance starts. Only later
+        // edits need the debounce used by update_preview.
+        let Preview { text, validation } = Preview::for_draft(&design, &[]);
         let focus = cx.focus_handle();
         w.focus(&focus);
         let mut dialog = Self {
@@ -100,21 +110,20 @@ impl Designer {
             source,
             palette: Palette::new(light),
             focus,
-            design: Design {
-                dialect,
-                schema,
-                ..Default::default()
-            },
+            design,
             column_drafts: Vec::new(),
             options: None,
             loading_error: None,
+            loading: None,
+            confirmation: Default::default(),
+            previous_focus: None,
             stage: Stage::Editing,
             selected: Item::default(),
             folded: HashSet::new(),
             form: Form::default(),
             generation: 0,
             references: HashMap::new(),
-            validation: None,
+            validation,
             error: None,
             pending_highlight: None,
             preview: cx.new(|cx| {
@@ -123,8 +132,9 @@ impl Designer {
                     .line_number(true)
                     .soft_wrap(true)
                     .rows(5)
+                    .default_value(text.clone())
             }),
-            sql: String::new(),
+            sql: text,
             expanded: true,
             copied: false,
             dirty: false,
@@ -142,6 +152,12 @@ impl Designer {
         self.dirty && self.stage != Stage::Unconfirmed
     }
 
+    // A late metadata result must not focus a field in a closing dialog.
+    pub fn retire(&mut self) {
+        self.loading = None;
+        self.pending_highlight = None;
+    }
+
     fn load(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.loading_error = None;
         let source = self.source.clone();
@@ -149,7 +165,7 @@ impl Designer {
         let task = cx
             .background_executor()
             .spawn(async move { Options::load(&source, &schema).map_err(|e| format!("{e:#}")) });
-        cx.spawn_in(w, async move |this, cx| {
+        self.loading = Some(cx.spawn_in(w, async move |this, cx| {
             let result = task.await;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |v, cx| {
@@ -157,15 +173,13 @@ impl Designer {
                         Ok(options) => {
                             v.options = Some(options);
                             v.rebuild(true, w, cx);
-                            v.update_preview(w, cx);
                         }
                         Err(e) => v.loading_error = Some(e),
                     }
                     cx.notify();
                 })
             });
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -350,6 +364,15 @@ impl Designer {
     }
 
     fn back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.stage == Stage::Discard {
+            let p = self.palette;
+            self.confirmation
+                .close(cx, move |cx| Self::discard_panel(p, cx));
+            self.stage = Stage::Editing;
+            w.focus(self.previous_focus.take().as_ref().unwrap_or(&self.focus));
+            cx.notify();
+            return;
+        }
         self.stage = Stage::Editing;
         self.error = None;
         self.rebuild(true, w, cx);
@@ -402,6 +425,7 @@ impl Designer {
             Stage::Applying => {}
             Stage::Discard | Stage::Review => self.back(w, cx),
             Stage::Editing if self.dirty => {
+                self.previous_focus = w.focused(cx);
                 self.stage = Stage::Discard;
                 w.focus(&self.focus);
                 cx.notify();
@@ -412,6 +436,12 @@ impl Designer {
     }
 
     fn tab(&mut self, backwards: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.stage == Stage::Discard {
+            w.focus(&self.focus);
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         // GPUI tab groups order children but do not wrap at a modal boundary.
         // Handle the action before Root can move focus to the SQL console.
         if backwards {

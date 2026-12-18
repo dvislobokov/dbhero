@@ -346,30 +346,30 @@ impl Workspace {
                     }
                     menu
                 });
-            panel = panel.child(
-                p.strip()
-                    .gap_1()
-                    .px_2()
-                    .child(glyph("filter"))
-                    .child(div().max_w(px(155.)).truncate().child(f.column.clone()))
-                    .child(operators)
-                    .child(
-                        div()
-                            .flex_1()
-                            .when(!op.unary(), |d| d.child(Input::new(&f.value).small())),
-                    )
-                    .child(
-                        p.button("apply-filter", "check", tr::apply_filter())
-                            .text_color(p.blue)
-                            .on_click(cx.listener(|s, _, w, cx| s.accept_filter(w, cx))),
-                    )
-                    .child(p.button("cancel-filter", "close", "").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.doc_mut().output.predicate = None;
-                            cx.notify();
-                        },
-                    ))),
-            );
+            let filter = p
+                .strip()
+                .gap_1()
+                .px_2()
+                .child(glyph("filter"))
+                .child(div().max_w(px(155.)).truncate().child(f.column.clone()))
+                .child(operators)
+                .child(
+                    div()
+                        .flex_1()
+                        .when(!op.unary(), |d| d.child(Input::new(&f.value).small())),
+                )
+                .child(
+                    p.button("apply-filter", "check", tr::apply_filter())
+                        .text_color(p.blue)
+                        .on_click(cx.listener(|s, _, w, cx| s.accept_filter(w, cx))),
+                )
+                .child(p.button("cancel-filter", "close", "").on_click(cx.listener(
+                    |s, _, _, cx| {
+                        s.doc_mut().output.predicate = None;
+                        cx.notify();
+                    },
+                )));
+            panel = panel.child(motion::reveal("table-filter", filter, cx));
         }
         Some(panel)
     }

@@ -2,6 +2,8 @@ use gpui::{prelude::*, *};
 use gpui_component_assets::Assets;
 use std::borrow::Cow;
 
+pub(crate) mod motion;
+
 // Resolve the family once on theme changes. GPUI retries missing names on every text run.
 pub fn system_font(cx: &App) -> SharedString {
     let preferred = if cfg!(windows) {
@@ -276,6 +278,14 @@ pub fn panel_tint(color: Rgba, cx: &App) -> Background {
 pub fn editor_tint(color: Rgba, cx: &App) -> Background {
     editor_surface(color, crate::Preferences::current(cx))
 }
+// Menus float directly over code and grid cells, without a modal dimmer.
+pub fn popup_tint(color: Rgba, cx: &App) -> Rgba {
+    let alpha = crate::Preferences::current(cx).panel_alpha();
+    Rgba {
+        a: 1. - (1. - alpha) * 0.22,
+        ..color
+    }
+}
 pub fn toolbar_tint(color: Rgba, cx: &App) -> Background {
     let prefs = crate::Preferences::current(cx);
     if prefs.light && prefs.translucent {
@@ -323,7 +333,7 @@ fn backdrop(prefs: crate::Preferences) -> WindowBackgroundAppearance {
     }
 }
 pub fn apply_backdrop(prefs: crate::Preferences, w: &mut Window, cx: &mut App) {
-    cx.set_global(gpui_component::animation::Motion(prefs.motion));
+    motion::set_enabled(prefs.motion, cx);
     w.set_background_appearance(backdrop(prefs));
 }
 

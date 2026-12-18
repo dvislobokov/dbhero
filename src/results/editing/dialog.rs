@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum Panel<'a> {
+    Form(&'a Form),
+    Review(&'a Preview),
+    Discard,
+}
+
 impl Workspace {
     fn value_mode(&mut self, i: usize, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.doc_mut().output.edits;
@@ -37,21 +44,20 @@ impl Workspace {
         cx.notify();
     }
 
-    fn edit_form(&self, form: &Form, b: &Buffer, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let p = self.palette();
-        let insert = form.row.is_none_or(|i| b.is_insert(i));
+    fn edit_form(form: &Form, p: Palette, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let insert = form.row.is_none_or(|i| i >= form.original.rows.len());
         let mut list = col()
             .id("edit-fields")
             .overflow_y_scroll()
             .track_scroll(&form.scroll)
-            .bg(p.bg)
+            .bg(panel_tint(p.bg, cx))
             .min_h_0()
             .px_3()
             .py_1()
             .gap_1();
         for (i, e) in form.fields.iter().enumerate() {
-            let f = &b.target.fields[i];
-            let key = b.target.keys.contains(&i);
+            let f = &form.target.fields[i];
+            let key = form.target.keys.contains(&i);
             let name = col()
                 .w(px(150.))
                 .flex_shrink()
@@ -127,11 +133,11 @@ impl Workspace {
             } else {
                 let label = form
                     .row
-                    .and_then(|i| b.original.rows.get(i))
+                    .and_then(|i| form.original.rows.get(i))
                     .map(|r| {
                         Preferences::current(cx)
                             .grid
-                            .display(&r[i], b.original.temporal(i))
+                            .display(&r[i], form.original.temporal(i))
                     })
                     .unwrap_or_else(|| tr::edit_automatic().into());
                 line = line
@@ -146,64 +152,103 @@ impl Workspace {
     pub fn edit_dialog(&self, cx: &Context<Self>) -> Option<Div> {
         let out = &self.doc().output;
         let b = out.edits.buffer.as_ref()?;
-        let modal = out.edits.modal.as_ref()?;
-        let p = self.palette();
-        let (title, action) = match modal {
-            Modal::Form(form) => {
-                let title = if let Some(row) = form.row.filter(|&row| !b.is_insert(row)) {
-                    tr::edit_row_title(b.original.request.offset + row + 1)
-                } else {
-                    tr::edit_add_title().to_owned()
-                };
-                (title, tr::edit_stage())
-            }
-            Modal::Review { .. } => (tr::edit_confirm().to_owned(), tr::edit_apply()),
-            Modal::Discard => (tr::edit_discard_question().to_owned(), tr::edit_reset()),
+        let panel = match out.edits.modal.as_ref()? {
+            Modal::Form(form) => Panel::Form(form),
+            Modal::Review { preview, .. } => Panel::Review(preview),
+            Modal::Discard => Panel::Discard,
         };
         let name = format!("{}.{}", b.target.schema, b.target.name);
+        Some(Self::edit_panel(panel, name, self.palette(), cx))
+    }
+
+    // Take the action once. The closing layer never owns an executable plan.
+    pub(super) fn close_edit_panel(&mut self, cx: &App) -> Option<Box<Plan>> {
+        let p = self.palette();
+        let edits = &mut self.doc_mut().output.edits;
+        let modal = edits.modal.take()?;
+        let b = edits.buffer.as_ref()?;
+        let name = format!("{}.{}", b.target.schema, b.target.name);
+        match modal {
+            Modal::Form(form) => self.dialogs.close(cx, move |cx| {
+                Self::edit_panel(Panel::Form(&form), name.clone(), p, cx)
+            }),
+            Modal::Review { plan, preview } => {
+                self.dialogs.close(cx, move |cx| {
+                    Self::edit_panel(Panel::Review(&preview), name.clone(), p, cx)
+                });
+                return Some(plan);
+            }
+            Modal::Discard => self.dialogs.close(cx, move |cx| {
+                Self::edit_panel(Panel::Discard, name.clone(), p, cx)
+            }),
+        }
+        None
+    }
+
+    fn edit_panel(modal: Panel<'_>, name: String, p: Palette, cx: &Context<Self>) -> Div {
+        let (title, action) = match modal {
+            Panel::Form(form) => {
+                let title =
+                    if let Some(row) = form.row.filter(|&row| row < form.original.rows.len()) {
+                        tr::edit_row_title(form.original.request.offset + row + 1)
+                    } else {
+                        tr::edit_add_title().to_owned()
+                    };
+                (title, tr::edit_stage())
+            }
+            Panel::Review(_) => (tr::edit_confirm().to_owned(), tr::edit_apply()),
+            Panel::Discard => (tr::edit_discard_question().to_owned(), tr::edit_reset()),
+        };
         let mut box_ui = col()
             .w(px(704.))
             .max_w_full()
             .max_h_full()
             .rounded_lg()
-            .bg(p.panel)
             .border_1()
             .border_color(p.line)
             .overflow_hidden()
             .child(
                 row()
                     .p_3()
+                    .bg(toolbar_tint(p.panel, cx))
                     .flex_none()
                     .child(bold(title))
                     .child(div().flex_1())
                     .child(div().truncate().text_color(p.muted).child(name)),
             );
         match modal {
-            Modal::Form(form) => {
-                box_ui = box_ui
-                    .child(self.edit_form(form, b, cx))
-                    .when_some(form.error.clone(), |d, error| {
-                        d.child(div().text_color(p.bad).px_3().py_2().child(error))
-                    });
+            Panel::Form(form) => {
+                box_ui = box_ui.child(Self::edit_form(form, p, cx)).when_some(
+                    form.error.clone(),
+                    |d, error| {
+                        d.child(
+                            div()
+                                .bg(panel_tint(p.panel, cx))
+                                .text_color(p.bad)
+                                .px_3()
+                                .py_2()
+                                .child(error),
+                        )
+                    },
+                );
             }
-            Modal::Review { text, .. } => {
-                let count = |a| b.changes.iter().filter(|c| c.action == a).count();
-                let summary = tr::edit_summary(
-                    count(Action::Insert),
-                    count(Action::Update),
-                    count(Action::Delete),
-                );
-                let endpoint = format!(
-                    "{}   ·   {}   ·   {}",
-                    b.target.dialect.label(),
-                    self.source.endpoint(),
-                    self.source.label()
-                );
+            Panel::Review(preview) => {
+                let [inserts, updates, deletes] = preview.counts;
+                let summary = tr::edit_summary(inserts, updates, deletes);
+                let text = &preview.text;
                 let sql = text.clone();
                 box_ui = box_ui
-                    .child(div().px_3().pb_2().text_color(p.blue).child(endpoint))
+                    .child(
+                        div()
+                            .bg(panel_tint(p.panel, cx))
+                            .px_3()
+                            .pb_2()
+                            .text_color(p.blue)
+                            .child(preview.endpoint.clone()),
+                    )
                     .child(
                         row()
+                            .bg(panel_tint(p.panel, cx))
                             .flex_none()
                             .px_3()
                             .pb_2()
@@ -225,12 +270,13 @@ impl Workspace {
                             .max_h(px(340.))
                             .px_3()
                             .py_2()
-                            .bg(p.bg)
+                            .bg(editor_tint(p.bg, cx))
                             .font_family(code_font())
                             .child(text.clone()),
                     )
                     .child(
                         div()
+                            .bg(panel_tint(p.panel, cx))
                             .px_3()
                             .pt_2()
                             .text_xs()
@@ -239,23 +285,21 @@ impl Workspace {
                     )
                     .child(
                         div()
+                            .bg(panel_tint(p.panel, cx))
                             .px_3()
                             .pt_2()
-                            .text_color(if count(Action::Delete) > 0 {
-                                p.bad
-                            } else {
-                                p.text
-                            })
+                            .text_color(if deletes > 0 { p.bad } else { p.text })
                             .child(tr::edit_warning()),
                     );
             }
-            Modal::Discard => {}
+            Panel::Discard => {}
         }
         let foot = row()
+            .bg(toolbar_tint(p.panel, cx))
             .p_3()
             .gap_2()
             .flex_none()
-            .when(matches!(modal, Modal::Form(_)), |r| {
+            .when(matches!(modal, Panel::Form(_)), |r| {
                 r.child(
                     div()
                         .flex_1()
@@ -271,7 +315,7 @@ impl Workspace {
             )
             .child(
                 p.primary_button("edit-confirm", action)
-                    .when(matches!(modal, Modal::Discard), |d| d.bg(rgb(0xb33838)))
+                    .when(matches!(modal, Panel::Discard), |d| d.bg(rgb(0xb33838)))
                     .on_click(
                         cx.listener(|s, _, w, cx| match &s.doc().output.edits.modal {
                             Some(Modal::Form(_)) => s.stage_row(w, cx),
@@ -281,17 +325,6 @@ impl Workspace {
                         }),
                     ),
             );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .p_4()
-                .occlude()
-                .bg(rgba(0x00000077))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(box_ui.child(foot)),
-        )
+        motion::dialog(box_ui.child(foot)).p_4()
     }
 }

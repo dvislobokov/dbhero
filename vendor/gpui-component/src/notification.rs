@@ -6,17 +6,18 @@ use std::{
 };
 
 use gpui::{
-    div, prelude::FluentBuilder, px, Animation, AnimationExt, AnyElement, App, AppContext,
-    ClickEvent, Context, DismissEvent, ElementId, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Subscription, Window,
+    Animation, AnimationExt, AnyElement, App, AppContext, ClickEvent, Context, DismissEvent,
+    ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Subscription,
+    Window, div, prelude::FluentBuilder, px,
 };
 use smol::Timer;
 
 use crate::{
-    animation::cubic_bezier,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt,
+    animation::Motion,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt,
+    h_flex, v_flex,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -234,11 +235,14 @@ impl Notification {
             return;
         }
         self.closing = true;
+        if cx.try_global::<Motion>().is_some_and(|motion| !motion.0) {
+            cx.emit(DismissEvent);
+            return;
+        }
         cx.notify();
 
-        // Dismiss the notification after 0.15s to show the animation.
         cx.spawn(async move |view, cx| {
-            Timer::after(Duration::from_secs_f32(0.15)).await;
+            Timer::after(EXIT_DURATION).await;
             cx.update(|cx| {
                 if let Some(view) = view.upgrade() {
                     view.update(cx, |view, cx| {
@@ -267,10 +271,18 @@ impl Styled for Notification {
         &mut self.style
     }
 }
+const EXIT_DURATION: Duration = Duration::from_millis(130);
+
 impl Render for Notification {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self.content_builder.clone().map(|builder| builder(self, window, cx));
-        let action = self.action_builder.clone().map(|builder| builder(self, window, cx).small().mr_3p5());
+        let content = self
+            .content_builder
+            .clone()
+            .map(|builder| builder(self, window, cx));
+        let action = self
+            .action_builder
+            .clone()
+            .map(|builder| builder(self, window, cx).small().mr_3p5());
 
         let closing = self.closing;
         let icon = match self.type_ {
@@ -279,7 +291,7 @@ impl Render for Notification {
         };
         let has_icon = icon.is_some();
 
-        h_flex()
+        let panel = h_flex()
             .id("notification")
             .group("")
             .occlude()
@@ -308,13 +320,9 @@ impl Render for Notification {
                     .when_some(self.message.clone(), |this, message| {
                         this.child(div().text_sm().child(message))
                     })
-                    .when_some(content, |this, content| {
-                        this.child(content)
-                    }),
+                    .when_some(content, |this, content| this.child(content)),
             )
-            .when_some(action, |this, action| {
-                this.child(action)
-            })
+            .when_some(action, |this, action| this.child(action))
             .when_some(self.on_click.clone(), |this, on_click| {
                 this.on_click(cx.listener(move |view, event, window, cx| {
                     view.dismiss(window, cx);
@@ -335,28 +343,30 @@ impl Render for Notification {
                             .xsmall()
                             .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
                     ),
-            )
+            );
+        if cx.try_global::<Motion>().is_some_and(|motion| !motion.0) {
+            return panel.into_any_element();
+        }
+        let duration = if closing {
+            EXIT_DURATION
+        } else {
+            Duration::from_millis(180)
+        };
+        panel
             .with_animation(
                 ElementId::NamedInteger("slide-down".into(), closing as u64),
-                Animation::new(Duration::from_secs_f64(0.25))
-                    .with_easing(cubic_bezier(0.4, 0., 0.2, 1.)),
+                Animation::new(duration),
                 move |this, delta| {
                     if closing {
-                        let x_offset = px(0.) + delta * px(45.);
-                        let opacity = 1. - delta;
-                        this.left(px(0.) + x_offset)
-                            .shadow_none()
-                            .opacity(opacity)
-                            .when(opacity < 0.85, |this| this.shadow_none())
+                        let t = delta * delta * (3. - 2. * delta);
+                        this.top(px(-8. * t)).opacity(1. - t)
                     } else {
-                        let y_offset = px(-45.) + delta * px(45.);
-                        let opacity = delta;
-                        this.top(px(0.) + y_offset)
-                            .opacity(opacity)
-                            .when(opacity < 0.85, |this| this.shadow_none())
+                        let remaining = (1. - delta).powi(3);
+                        this.top(px(-10. * remaining)).opacity(1. - remaining)
                     }
                 },
             )
+            .into_any_element()
     }
 }
 
@@ -397,6 +407,7 @@ impl NotificationList {
             cx.subscribe(&notification, move |view, _, _: &DismissEvent, cx| {
                 view.notifications.retain(|note| id != note.read(cx).id);
                 view._subscriptions.remove(&id);
+                cx.notify();
             }),
         );
 

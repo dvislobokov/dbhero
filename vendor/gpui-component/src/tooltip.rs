@@ -1,9 +1,9 @@
 use gpui::{
-    div, prelude::FluentBuilder, px, Action, AnyElement, AnyView, App, AppContext, Context,
-    IntoElement, ParentElement, Render, SharedString, StyleRefinement, Styled, Window,
+    Action, AnyElement, AnyView, App, AppContext, Context, IntoElement, ParentElement, Render,
+    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::{h_flex, kbd::Kbd, text::Text, ActiveTheme, StyledExt};
+use crate::{ActiveTheme, StyledExt, h_flex, kbd::Kbd, text::Text};
 
 enum TooltipContext {
     Text(Text),
@@ -86,7 +86,7 @@ impl Render for Tooltip {
             }
         };
 
-        div().child(
+        let panel = div().child(
             // Wrap in a child, to ensure the left margin is applied to the tooltip
             h_flex()
                 .font_family(cx.theme().font_family.clone())
@@ -119,6 +119,7 @@ impl Render for Tooltip {
                             .child(kbd.appearance(false)),
                     )
                 }),
-        )
+        );
+        crate::animation::appear(panel, cx)
     }
 }

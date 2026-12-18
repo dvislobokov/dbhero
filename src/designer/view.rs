@@ -35,6 +35,7 @@ impl Designer {
         let context = format!("{} · {context}", self.design.dialect.label());
         let hint = context.clone();
         p.strip()
+            .bg(toolbar_tint(p.bar, cx))
             .h(px(48.))
             .gap_3()
             .child(logo(self.source.driver(), 21.))
@@ -198,7 +199,7 @@ impl Designer {
         div()
             .relative()
             .h_full()
-            .bg(p.panel)
+            .bg(panel_tint(p.panel, cx))
             .w(relative(0.28))
             .min_w(px(241.))
             .max_w(px(335.))
@@ -269,6 +270,7 @@ impl Designer {
         div().flex().flex_1().min_h_0().child(self.tree(cx)).child(
             col()
                 .flex_1()
+                .bg(panel_tint(self.palette.bg, cx))
                 .child(self.toolbar(cx))
                 .child(self.properties(cx)),
         )
@@ -276,9 +278,10 @@ impl Designer {
 
     fn sql_panel(&self, cx: &Context<Self>) -> Div {
         let p = self.palette;
-        let editing = self.stage == Stage::Editing;
+        let editing = matches!(self.stage, Stage::Editing | Stage::Discard);
         let mut bar = p
             .strip()
+            .bg(toolbar_tint(p.bar, cx))
             .h(px(34.))
             .gap_2()
             .px_2()
@@ -330,7 +333,6 @@ impl Designer {
             );
         }
         col()
-            .bg(p.bg)
             .min_h_0()
             .child(bar)
             .when(editing, |d| {
@@ -340,21 +342,27 @@ impl Designer {
             .when(!editing, |d| d.flex_1())
             .when(self.expanded || !editing, |d| {
                 d.child(
-                    div().flex_1().min_h_0().overflow_hidden().child(
-                        Input::new(&self.preview)
-                            .disabled(true)
-                            .h_full()
-                            .w_full()
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .bg(editor_tint(p.bg, cx))
+                        .overflow_hidden()
+                        .child(
+                            Input::new(&self.preview)
+                                .disabled(true)
+                                .h_full()
+                                .w_full()
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false),
+                        ),
                 )
             })
     }
 
-    fn notice(&self, text: &str, color: Rgba) -> Div {
+    fn notice(&self, text: &str, color: Rgba, cx: &App) -> Div {
         row()
+            .bg(panel_tint(self.palette.bg, cx))
             .px_4()
             .py_2()
             .flex_none()
@@ -380,11 +388,10 @@ impl Designer {
             .gap_2()
             .border_t_1()
             .border_color(p.line)
-            .bg(p.bar);
+            .bg(toolbar_tint(p.bar, cx));
         let mut info = div().min_w_0().flex_1();
-        if self.stage == Stage::Editing
-            && let Some(issue) = status
-        {
+        let editing = matches!(self.stage, Stage::Editing | Stage::Discard);
+        if editing && let Some(issue) = status {
             let hint = issue.to_owned();
             let color = if self.dirty { p.bad } else { p.muted };
             info = info.child(
@@ -395,7 +402,7 @@ impl Designer {
                     .child(issue.to_owned())
                     .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
             );
-        } else if self.stage == Stage::Editing && self.can_review() {
+        } else if editing && self.can_review() {
             info = info.child(
                 row()
                     .gap_1()
@@ -408,7 +415,7 @@ impl Designer {
         }
         bar = bar.child(info);
         match self.stage {
-            Stage::Editing => bar
+            Stage::Editing | Stage::Discard => bar
                 .child(
                     p.button("ddl-cancel", "", msg::cancel())
                         .on_click(cx.listener(|v, _, w, cx| v.dismiss(w, cx))),
@@ -440,16 +447,6 @@ impl Designer {
                 )
             }
             Stage::Applying => bar.child(glyph("time")).child(msg::applying()),
-            Stage::Discard => bar
-                .child(
-                    p.button("ddl-retain", "", msg::keep())
-                        .on_click(cx.listener(|v, _, w, cx| v.back(w, cx))),
-                )
-                .child(
-                    p.button("ddl-delete-draft", "trash", msg::discard())
-                        .text_color(p.bad)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed::Cancelled))),
-                ),
             Stage::Unconfirmed => bar.child(
                 p.button("ddl-dismiss", "", msg::close())
                     .on_click(cx.listener(|v, _, w, cx| v.dismiss(w, cx))),
@@ -457,9 +454,41 @@ impl Designer {
         }
     }
 
+    pub(super) fn discard_panel(p: Palette, cx: &Context<Self>) -> Div {
+        motion::dialog(
+            col()
+                .w(px(520.))
+                .max_w_full()
+                .max_h_full()
+                .bg(panel_tint(p.panel, cx))
+                .border_1()
+                .border_color(p.line)
+                .rounded(px(8.))
+                .shadow_lg()
+                .p_5()
+                .gap_3()
+                .child(bold(msg::discard_title()).text_size(px(16.)))
+                .child(div().text_color(p.muted).child(msg::unsaved()))
+                .child(
+                    row()
+                        .mt_2()
+                        .justify_end()
+                        .child(
+                            p.button("ddl-retain", "", msg::keep())
+                                .on_click(cx.listener(|v, _, w, cx| v.back(w, cx))),
+                        )
+                        .child(
+                            p.button("ddl-delete-draft", "trash", msg::discard())
+                                .text_color(p.bad)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Closed::Cancelled))),
+                        ),
+                ),
+        )
+    }
+
     fn content(&self, cx: &Context<Self>) -> Div {
         let p = self.palette;
-        let mut body = col().flex_1().bg(p.bg).overflow_hidden();
+        let mut body = col().flex_1().overflow_hidden();
         if self.options.is_none() {
             let mut loading = col().flex_1().justify_center().items_center().p_5().gap_3();
             if let Some(error) = &self.loading_error {
@@ -472,23 +501,21 @@ impl Designer {
             } else {
                 loading = loading.child(glyph("time")).child(msg::loading());
             }
-            return body.child(loading);
+            return body.bg(panel_tint(p.bg, cx)).child(loading);
         }
-        if self.stage != Stage::Discard {
-            if self.options.as_ref().is_some_and(|o| !o.can_create) {
-                let reason = match self.design.dialect {
-                    Dialect::Sqlite => msg::sqlite_read_only(),
-                    Dialect::Ms => msg::ms_no_create(),
-                    _ => msg::no_create(),
-                };
-                body = body.child(self.notice(reason, p.bad));
-            }
-            if matches!(self.source, Source::Demo(_)) {
-                body = body.child(self.notice(msg::sqlite_memory(), p.blue));
-            }
+        if self.options.as_ref().is_some_and(|o| !o.can_create) {
+            let reason = match self.design.dialect {
+                Dialect::Sqlite => msg::sqlite_read_only(),
+                Dialect::Ms => msg::ms_no_create(),
+                _ => msg::no_create(),
+            };
+            body = body.child(self.notice(reason, p.bad, cx));
+        }
+        if matches!(self.source, Source::Demo(_)) {
+            body = body.child(self.notice(msg::sqlite_memory(), p.blue, cx));
         }
         match self.stage {
-            Stage::Editing => body = body.child(self.editor(cx)),
+            Stage::Editing | Stage::Discard => body = body.child(self.editor(cx)),
             Stage::Review | Stage::Applying | Stage::Unconfirmed => {
                 let counts = draft::groups(self.design.dialect)
                     .filter(|g| g.count(&self.design) > 0)
@@ -496,6 +523,7 @@ impl Designer {
                     .collect::<Vec<_>>()
                     .join("     ·     ");
                 let mut summary = col()
+                    .bg(panel_tint(p.bg, cx))
                     .px_4()
                     .py_3()
                     .flex_none()
@@ -528,9 +556,9 @@ impl Designer {
                     summary =
                         summary.child(div().text_color(p.muted).child(msg::expression_warning()));
                 }
-                body = body.child(summary);
+                body = body.child(motion::reveal("ddl-review-summary", summary, cx));
                 if self.stage == Stage::Unconfirmed {
-                    body = body.child(self.notice(msg::unconfirmed(), p.bad));
+                    body = body.child(self.notice(msg::unconfirmed(), p.bad, cx));
                 }
                 if let Some(error) = &self.error {
                     body = body.child(
@@ -538,17 +566,9 @@ impl Designer {
                             .id("ddl-error")
                             .max_h(px(110.))
                             .overflow_y_scroll()
-                            .child(self.notice(error, p.bad)),
+                            .child(self.notice(error, p.bad, cx)),
                     );
                 }
-            }
-            Stage::Discard => {
-                return body
-                    .justify_center()
-                    .items_center()
-                    .gap_2()
-                    .child(bold(msg::discard_title()).text_size(px(16.)))
-                    .child(div().text_color(p.muted).child(msg::unsaved()));
             }
         }
         body.child(self.sql_panel(cx))
@@ -556,21 +576,24 @@ impl Designer {
 }
 
 impl Render for Designer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        let discard = (self.stage == Stage::Discard).then(|| Self::discard_panel(p, cx));
+        let body = col()
+            .size_full()
+            .child(self.header(cx))
+            .child(self.content(cx))
+            .child(self.footer(cx));
         col()
+            .relative()
             .size_full()
             .max_w(px(1340.))
             .max_h(px(950.))
-            .when(self.stage == Stage::Discard, |d| {
-                d.max_w(px(580.)).max_h(px(240.))
-            })
             .border_1()
             .border_color(p.line)
             .rounded(px(8.))
             .overflow_hidden()
             .shadow_lg()
-            .bg(p.panel)
             .text_color(p.text)
             .id("create-table-dialog")
             .track_focus(&self.focus)
@@ -579,8 +602,6 @@ impl Render for Designer {
             .on_action(cx.listener(|v, _: &NextProperty, w, cx| v.tab(false, w, cx)))
             .on_action(cx.listener(|v, _: &PreviousProperty, w, cx| v.tab(true, w, cx)))
             .on_key_down(cx.listener(Self::key))
-            .child(self.header(cx))
-            .child(self.content(cx))
-            .child(self.footer(cx))
+            .child(self.confirmation.stack(body, discard, w, cx))
     }
 }

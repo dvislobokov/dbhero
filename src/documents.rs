@@ -241,6 +241,7 @@ impl Workspace {
         self.rename = None;
         self.parameters = None;
         self.definition = None;
+        self.dialogs = Default::default();
         if let Some(index) = self.docs[i].table_index() {
             self.load_table(index, cx);
         }

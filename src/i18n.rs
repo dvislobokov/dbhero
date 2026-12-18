@@ -4,12 +4,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     #[default]
-    Ru,
     En,
+    Ru,
 }
 
 impl Language {
-    pub const ALL: [Self; 2] = [Self::Ru, Self::En];
+    pub const ALL: [Self; 2] = [Self::En, Self::Ru];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -751,4 +751,5 @@ messages! {
     style_medium => "Moderate", "Умеренная";
     style_high => "Strong", "Заметная";
     style_motion => "Interface animations", "Анимации интерфейса";
+    style_motion_note => "Smooth transitions for dialogs, menus, panels, and notifications.", "Плавные переходы для окон, меню, панелей и уведомлений.";
 }

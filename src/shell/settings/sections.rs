@@ -225,6 +225,7 @@ impl Field {
         use Field::*;
         Some(match self {
             Theme => tr::grid_theme_note(),
+            Motion => tr::style_motion_note(),
             History => tr::runs_note(),
             PageSize => tr::page_new_query(),
             Preview => tr::grid_preview_note(),
@@ -242,7 +243,9 @@ impl Field {
         match self {
             Locale => "language english русский английский язык",
             Theme => "theme dark light тёмная темная светлая тема",
-            Motion => "animations motion effects анимации движение эффекты",
+            Motion => {
+                "animations motion effects transitions dialogs menus анимации движение эффекты переходы окна меню плавность"
+            }
             Panels => "панели прозрачность transparent translucent panels",
             SqlBackground => "редактор прозрачность sql editor transparency background",
             Blur => "размытие размывать фон blur acrylic backdrop",

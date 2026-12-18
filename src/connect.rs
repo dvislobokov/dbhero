@@ -325,6 +325,7 @@ pub(super) struct Manager {
 impl Manager {
     pub(super) fn new(light: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut form = Form::new(w, cx);
+        form.field(Name).update(cx, |input, cx| input.focus(w, cx));
         let profiles = profiles::list().unwrap_or_else(|e| {
             form.message = e.to_string();
             form.error = true;
@@ -598,7 +599,7 @@ impl Render for Manager {
         let mut side = col()
             .w(px(224.))
             .h_full()
-            .bg(p.panel)
+            .bg(panel_tint(p.panel, cx))
             .border_r_1()
             .border_color(p.line)
             .p_3()
@@ -679,25 +680,31 @@ impl Render for Manager {
                 side.child(item.text_color(p.muted))
             }
         }
-        let mut body = col().flex_1().h_full().p_6().gap_3().child(
-            row()
-                .gap_3()
-                .mb_0()
-                .child(logo(f.driver, 36.))
-                .child(bold(names()[f.driver]).text_lg())
-                .child(div().flex_1())
-                .when(self.editing.is_some(), |d| {
-                    d.child(
-                        p.button("delete-profile", "", tr::delete_profile())
-                            .text_color(p.bad)
-                            .on_click(cx.listener(|s, _, w, cx| s.delete(w, cx))),
-                    )
-                })
-                .child(
-                    p.button("dismiss", "close", "")
-                        .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
-                ),
-        );
+        let mut body = col()
+            .flex_1()
+            .h_full()
+            .bg(panel_tint(p.bg, cx))
+            .p_6()
+            .gap_3()
+            .child(
+                row()
+                    .gap_3()
+                    .mb_0()
+                    .child(logo(f.driver, 36.))
+                    .child(bold(names()[f.driver]).text_lg())
+                    .child(div().flex_1())
+                    .when(self.editing.is_some(), |d| {
+                        d.child(
+                            p.button("delete-profile", "", tr::delete_profile())
+                                .text_color(p.bad)
+                                .on_click(cx.listener(|s, _, w, cx| s.delete(w, cx))),
+                        )
+                    })
+                    .child(
+                        p.button("dismiss", "close", "")
+                            .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
+                    ),
+            );
         let field = |key: Field, label: &'static str| {
             row()
                 .flex_none()
@@ -979,7 +986,6 @@ impl Render for Manager {
             .size_full()
             .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(13.))
-            .bg(p.bg)
             .text_color(p.text)
             .child(div().flex().flex_1().min_h_0().child(side).child(body))
     }

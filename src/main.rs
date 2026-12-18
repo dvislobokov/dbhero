@@ -62,6 +62,7 @@ struct Workspace {
     export: results::ExportStatus,
     parameters: Option<parameters::Dialog>,
     definition: Option<editor::Definition>,
+    dialogs: motion::Layer<Self>,
 }
 fn input(
     placeholder: &str,
@@ -152,6 +153,7 @@ impl Workspace {
             export: Default::default(),
             parameters: None,
             definition: None,
+            dialogs: Default::default(),
         };
         cx.subscribe_in(&cx.entity(), window, |s, _, _: &catalog::Changed, w, cx| {
             s.resume_tables(w, cx)
@@ -257,7 +259,11 @@ impl Workspace {
                 d.child(self.editor_input(&console.editor, cx))
             })
             .when(console.show_history, |d| {
-                d.child(self.history_view(console, cx).bg(p.bg))
+                d.child(motion::reveal(
+                    "query-history",
+                    self.history_view(console, cx).bg(p.bg),
+                    cx,
+                ))
             });
         col().flex_1().child(
             v_resizable(("query-split", self.doc().id))
@@ -294,14 +300,13 @@ impl Render for Workspace {
                     .child(page),
             )
         };
-        col()
+        let panel = self
+            .edit_dialog(cx)
+            .or_else(|| self.definition_view(cx))
+            .or_else(|| self.parameter_dialog(cx));
+        let body = col()
             .relative()
             .size_full()
-            .font_family(gpui_component::Theme::global(cx).font_family.clone())
-            .text_size(px(13.))
-            .text_color(p.text)
-            .track_focus(&self.tree_focus)
-            .capture_key_down(cx.listener(Self::shortcut))
             .child(content)
             .children(self.completion_menu(w, cx))
             .child(
@@ -343,10 +348,14 @@ impl Render for Workspace {
                             .on_click(cx.listener(Self::open_connections)),
                     ),
             )
-            .children(self.export_menu(cx))
-            .children(self.parameter_dialog(cx))
-            .children(self.definition_view(cx))
-            .children(self.edit_dialog(cx))
+            .children(self.export_menu(cx));
+        self.dialogs
+            .stack(body, panel, w, cx)
+            .text_color(p.text)
+            .font_family(gpui_component::Theme::global(cx).font_family.clone())
+            .text_size(px(13.))
+            .track_focus(&self.tree_focus)
+            .capture_key_down(cx.listener(Self::shortcut))
     }
 }
 fn set_theme(light: bool, font_size: u8, cx: &mut App) {
@@ -361,6 +370,7 @@ fn set_theme(light: bool, font_size: u8, cx: &mut App) {
     );
     let p = Palette::new(light);
     let family = ui::system_font(cx);
+    let popover = ui::popup_tint(p.panel, cx);
     let t = Theme::global_mut(cx);
     t.font_family = family;
     t.colors.background = p.bg.into();
@@ -371,7 +381,7 @@ fn set_theme(light: bool, font_size: u8, cx: &mut App) {
     t.colors.ring = p.blue.into();
     t.colors.accent = p.selected.into();
     t.colors.accent_foreground = p.text.into();
-    t.colors.popover = p.panel.into();
+    t.colors.popover = popover.into();
     t.colors.popover_foreground = p.text.into();
     t.colors.muted_foreground = p.muted.into();
     t.colors.primary = rgb(0x236ac8).into();

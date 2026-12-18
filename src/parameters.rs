@@ -77,7 +77,9 @@ impl Workspace {
         cx.notify();
     }
     pub fn dismiss_parameters(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.parameters = None;
+        if let Some(dialog) = self.parameters.take() {
+            self.close_parameter_panel(dialog.fields, dialog.error, cx);
+        }
         if let Some(c) = self.doc_mut().sql_mut() {
             c.editor.update(cx, |v, cx| v.focus(w, cx));
         }
@@ -102,6 +104,7 @@ impl Workspace {
             };
             values.insert(field.name.clone(), sql);
         }
+        self.close_parameter_panel(dialog.fields, dialog.error, cx);
         let batch = dialog.batch;
         let statements = batch.draft.bind(
             batch.schema.clone(),
@@ -113,14 +116,37 @@ impl Workspace {
     }
     pub fn parameter_dialog(&self, cx: &mut Context<Self>) -> Option<Div> {
         let dialog = self.parameters.as_ref()?;
+        Some(Self::parameter_panel(
+            &dialog.fields,
+            &dialog.error,
+            self.source.label(),
+            self.palette(),
+            cx,
+        ))
+    }
+
+    fn close_parameter_panel(&mut self, fields: Vec<Field>, error: Option<String>, cx: &App) {
         let p = self.palette();
+        let label = self.source.label();
+        self.dialogs.close(cx, move |cx| {
+            Self::parameter_panel(&fields, &error, label.clone(), p, cx)
+        });
+    }
+
+    fn parameter_panel(
+        fields: &[Field],
+        error: &Option<String>,
+        label: String,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
         let mut list = col()
             .min_h_0()
             .id("parameter-fields")
             .overflow_y_scroll()
             .gap_3()
             .px_4();
-        for (i, f) in dialog.fields.iter().enumerate() {
+        for (i, f) in fields.iter().enumerate() {
             let mut line = row().gap_1().child(
                 div()
                     .w(px(120.))
@@ -166,16 +192,16 @@ impl Workspace {
             .border_1()
             .border_color(p.line)
             .rounded_lg()
-            .bg(p.panel)
+            .bg(panel_tint(p.panel, cx))
             .child(
                 row()
                     .p_4()
                     .child(bold(tr::query_params()))
                     .child(div().flex_1())
-                    .child(div().text_color(p.muted).child(self.source.label())),
+                    .child(div().text_color(p.muted).child(label)),
             )
             .child(list)
-            .when_some(dialog.error.clone(), |d, e| {
+            .when_some(error.clone(), |d, e| {
                 d.child(div().text_color(p.bad).px_4().child(e))
             })
             .child(
@@ -191,18 +217,7 @@ impl Workspace {
                             .on_click(cx.listener(|s, _, w, cx| s.accept_parameters(w, cx))),
                     ),
             );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .p_4()
-                .occlude()
-                .bg(rgba(0x00000077))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(panel),
-        )
+        motion::dialog(panel).p_4()
     }
 }
 

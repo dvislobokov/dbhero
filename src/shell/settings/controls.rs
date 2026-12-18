@@ -69,6 +69,9 @@ impl Field {
             .on_click(cx.listener(move |s, value: &bool, _, cx| {
                 if let Some(dialog) = &mut s.settings {
                     set(&mut dialog.draft, *value);
+                    if self == Self::Motion {
+                        motion::set_enabled(dialog.draft.motion, cx);
+                    }
                     if self == Self::ReadOnly
                         && !*value
                         && dialog.error.as_deref() == Some(tr::grid_unsaved())

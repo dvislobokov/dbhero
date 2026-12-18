@@ -282,7 +282,11 @@ impl Workspace {
     }
 
     pub fn dismiss_definition(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.definition = None;
+        if let Some(state) = self.definition.take() {
+            let p = self.palette();
+            self.dialogs
+                .close(cx, move |cx| Self::definition_panel(&state, p, cx));
+        }
         if let Some(console) = self.doc_mut().sql_mut() {
             console.editor.update(cx, |v, cx| v.focus(w, cx));
         }
@@ -290,7 +294,9 @@ impl Workspace {
     }
     pub fn definition_view(&self, cx: &mut Context<Self>) -> Option<Div> {
         let state = self.definition.as_ref()?;
-        let p = self.palette();
+        Some(Self::definition_panel(state, self.palette(), cx))
+    }
+    fn definition_panel(state: &Definition, p: Palette, cx: &mut Context<Self>) -> Div {
         let lines = state.lines.clone();
         let text = state.text.clone();
         let list = uniform_list(
@@ -317,11 +323,11 @@ impl Workspace {
             .size_full()
             .rounded_lg()
             .overflow_hidden()
-            .bg(p.bg)
             .border_1()
             .border_color(p.line)
             .child(
                 p.strip()
+                    .bg(toolbar_tint(p.bar, cx))
                     .child(glyph("function").text_color(p.blue))
                     .child(bold(state.title.clone()).min_w_0().truncate())
                     .child(div().flex_1())
@@ -339,19 +345,12 @@ impl Workspace {
                 col()
                     .flex_1()
                     .id("definition-body")
+                    .bg(editor_tint(p.bg, cx))
                     .overflow_x_scroll()
                     .p_3()
                     .child(list),
             );
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .p_8()
-                .occlude()
-                .bg(rgba(0x00000066))
-                .child(panel),
-        )
+        motion::dialog(panel).p_8()
     }
 }
 

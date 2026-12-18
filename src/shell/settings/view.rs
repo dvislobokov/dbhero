@@ -54,7 +54,7 @@ impl Dialog {
             .flex_none()
             .w(px(250.))
             .h_full()
-            .bg(p.panel)
+            .bg(panel_tint(p.panel, cx))
             .border_r_1()
             .border_color(p.line)
             .child(
@@ -340,7 +340,7 @@ impl Dialog {
         col()
             .flex_1()
             .h_full()
-            .bg(p.bg)
+            .bg(panel_tint(p.bg, cx))
             .child(
                 row()
                     .h(px(54.))
@@ -368,7 +368,6 @@ impl Dialog {
             .h(px(694.))
             .max_w_full()
             .max_h_full()
-            .bg(p.panel)
             .border_1()
             .border_color(p.line)
             .rounded(px(8.))
@@ -376,6 +375,7 @@ impl Dialog {
             .child(
                 row()
                     .h(px(46.))
+                    .bg(toolbar_tint(p.panel, cx))
                     .flex_none()
                     .px_4()
                     .border_b_1()
@@ -399,6 +399,7 @@ impl Dialog {
             .when_some(self.error.clone(), |d, error| {
                 d.child(
                     div()
+                        .bg(panel_tint(p.panel, cx))
                         .px_4()
                         .py_2()
                         .text_color(p.bad)
@@ -410,6 +411,7 @@ impl Dialog {
                 row()
                     .flex_none()
                     .h(px(58.))
+                    .bg(toolbar_tint(p.panel, cx))
                     .border_t_1()
                     .border_color(p.line)
                     .px_4()
@@ -426,6 +428,7 @@ impl Dialog {
                                                 field.set_value(size, w, cx)
                                             });
                                         }
+                                        motion::set_enabled(dialog.draft.motion, cx);
                                         dialog.error = None;
                                         cx.notify();
                                     }
@@ -446,16 +449,6 @@ impl Dialog {
                             })),
                     ),
             );
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(0x00000077))
-            .track_focus(&self.focus)
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_3()
-            .child(panel)
+        motion::dialog(panel).track_focus(&self.focus)
     }
 }

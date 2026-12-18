@@ -37,8 +37,8 @@ pub fn appear<E: IntoElement + Styled + 'static>(element: E, cx: &App) -> AnyEle
     element
         .with_animation(
             "surface-enter",
-            Animation::new(Duration::from_millis(125)),
-            |el, t| el.opacity(1. - 0.45 * (1. - t).powi(3)),
+            Animation::new(Duration::from_millis(135)),
+            |el, t| el.opacity(1. - (1. - t).powi(3)),
         )
         .into_any_element()
 }

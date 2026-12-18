@@ -87,7 +87,7 @@ impl Workspace {
         let mut menu = col()
             .id("export-options")
             .occlude()
-            .bg(p.panel)
+            .bg(popup_tint(p.panel, cx))
             .rounded_lg()
             .border_1()
             .border_color(p.line)

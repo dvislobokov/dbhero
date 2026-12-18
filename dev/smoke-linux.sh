@@ -17,7 +17,7 @@ export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/cache" XDG_RUNTIME_
 export XDG_SESSION_TYPE=x11 RUST_LOG=db_hero=info
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 mkdir -p "$XDG_CONFIG_HOME/dbhero" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME"
-echo '{"language":"en","translucent":false,"editor_translucent":false}' >"$XDG_CONFIG_HOME/dbhero/settings.json"
+echo '{"translucent":false,"editor_translucent":false}' >"$XDG_CONFIG_HOME/dbhero/settings.json"
 for driver in /usr/share/vulkan/icd.d/lvp_icd*.json; do
     if [[ -f "$driver" ]]; then export VK_DRIVER_FILES="$driver"; break; fi
 done

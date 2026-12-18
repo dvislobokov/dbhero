@@ -118,7 +118,7 @@ impl Workspace {
             .flex_none()
             .w(relative(0.42))
             .min_w(px(236.))
-            .bg(p.panel)
+            .bg(panel_tint(p.panel, cx))
             .border_l_1()
             .border_color(p.line)
             .child(

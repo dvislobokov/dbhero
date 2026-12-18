@@ -381,7 +381,7 @@ impl Workspace {
         let panel = col()
             .id("sql-completion")
             .w(width)
-            .bg(p.panel)
+            .bg(popup_tint(p.panel, cx))
             .text_color(p.text)
             .border_1()
             .border_color(if self.light {

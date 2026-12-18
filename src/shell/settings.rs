@@ -34,7 +34,7 @@ pub(crate) struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            language: Language::Ru,
+            language: Language::default(),
             light: false,
             motion: true,
             translucent: true,
@@ -156,7 +156,7 @@ pub(super) struct Dialog {
 
 impl Shell {
     pub(super) fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.manager.is_some() || self.settings.is_some() {
+        if self.manager.is_some() || self.settings.is_some() || self.designer.is_some() {
             return;
         }
         let previous = w.focused(cx);
@@ -218,11 +218,14 @@ impl Shell {
 
     fn dismiss_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog) = self.settings.take() {
-            if let Some(previous) = dialog.previous {
-                w.focus(&previous);
+            motion::set_enabled(self.preferences.motion, cx);
+            if let Some(previous) = &dialog.previous {
+                w.focus(previous);
             } else {
                 w.blur();
             }
+            let p = Palette::new(self.preferences.light);
+            self.dialogs.close(cx, move |cx| dialog.render(p, cx));
             cx.notify();
         }
     }
@@ -401,8 +404,9 @@ mod tests {
         let home = tempfile::tempdir()?;
         let path = home.path().join("dbhero/settings.json");
         assert_eq!(Preferences::read(&path)?, Preferences::default());
+        assert_eq!(Preferences::read(&path)?.language, Language::En);
         let prefs = Preferences {
-            language: Language::En,
+            language: Language::Ru,
             light: true,
             font_size: 19,
             compact: true,
@@ -426,6 +430,7 @@ mod tests {
         );
         fs::write(&path, r#"{"font_size":0}"#)?;
         assert_eq!(Preferences::read(&path)?.font_size, 11);
+        assert_eq!(Preferences::read(&path)?.language, Language::En);
         fs::write(
             &path,
             r#"{"indent":255, "page_size":922337, "history_size":246}"#,
@@ -447,6 +452,7 @@ mod tests {
             r#"{"language":"ru","light":true,"history_size":10,"page_size":217}"#,
         )?;
         let mut prefs = Preferences::read(&path)?;
+        assert_eq!(prefs.language, Language::Ru);
         assert_eq!(prefs.page_size, 217);
         assert!(
             prefs.light

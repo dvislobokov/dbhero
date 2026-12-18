@@ -43,6 +43,7 @@ pub struct Shell {
     designer: Option<Entity<designer::Designer>>,
     preferences: settings::Preferences,
     settings: Option<settings::Dialog>,
+    dialogs: motion::Layer<Self>,
     settings_unreadable: bool,
     tree: Tree,
 }
@@ -64,6 +65,7 @@ impl Shell {
             designer: None,
             preferences,
             settings: None,
+            dialogs: Default::default(),
             settings_unreadable,
             tree: Tree::new(w, cx),
         };
@@ -297,7 +299,12 @@ impl Shell {
                 if shell.designer.as_ref() != Some(view) {
                     return;
                 }
-                shell.designer = None;
+                let designer = shell.designer.take().unwrap();
+                designer.update(cx, |d, _| d.retire());
+                shell
+                    .dialogs
+                    .close(cx, move |_| motion::dialog(designer.clone()));
+                w.blur();
                 if !matches!(event, designer::Closed::Cancelled) {
                     workspace.update(cx, |v, cx| v.refresh_catalog(cx));
                 }
@@ -320,16 +327,28 @@ impl Shell {
     }
 
     fn manage(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.manager.is_some() {
+        if self.manager.is_some() || self.designer.is_some() || self.settings.is_some() {
             return;
         }
-        w.blur();
+        let previous = w.focused(cx);
+        self.sessions[self.active]
+            .view
+            .update(cx, |v, cx| v.dismiss_completion(cx));
         let dialog = cx.new(|cx| Manager::new(self.preferences.light, w, cx));
-        cx.subscribe_in(&dialog, w, |s, _, event: &ManagerEvent, w, cx| {
-            s.manager = None;
-            w.blur();
+        cx.subscribe_in(&dialog, w, move |s, sender, event: &ManagerEvent, w, cx| {
+            if s.manager.as_ref() != Some(sender) {
+                return;
+            }
+            let manager = s.manager.take().unwrap();
+            let p = Palette::new(s.preferences.light);
+            s.dialogs
+                .close(cx, move |_| Self::manager_panel(&manager, p));
             if let ManagerEvent::Connected(name, view) = event {
                 s.add(name.clone(), view.clone(), w, cx);
+            } else if let Some(focus) = &previous {
+                w.focus(focus);
+            } else {
+                w.blur();
             }
             cx.notify()
         })
@@ -337,13 +356,35 @@ impl Shell {
         self.manager = Some(dialog);
         cx.notify()
     }
+
+    fn manager_panel(manager: &Entity<Manager>, p: Palette) -> Div {
+        motion::dialog(
+            div()
+                .w(px(910.))
+                .h(px(660.))
+                .max_w_full()
+                .max_h_full()
+                .border_1()
+                .border_color(p.line)
+                .rounded(px(8.))
+                .overflow_hidden()
+                .child(manager.clone()),
+        )
+    }
 }
 
 impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::new(self.preferences.light);
         let current = &self.sessions[self.active];
-        let mut body = col().relative().flex_1().child(
+        let mut workspace = AnyView::from(current.view.clone());
+        // GPUI replays cached paint including its previous inherited opacity.
+        if self.dialogs.settled()
+            && (self.designer.is_some() || self.manager.is_some() || self.settings.is_some())
+        {
+            workspace = workspace.cached(StyleRefinement::default().size_full());
+        }
+        let body = col().relative().size_full().child(
             h_resizable("objects-split")
                 .child(
                     resizable_panel()
@@ -356,52 +397,23 @@ impl Render for Shell {
                         div()
                             .size_full()
                             .id(current.view.entity_id().as_u64() as usize)
-                            .child(current.view.clone()),
+                            .child(workspace),
                     ),
                 ),
         );
-        if let Some(manager) = &self.manager {
-            body = body.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(rgba(0x00000066))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p_3()
-                    .child(
-                        div()
-                            .w(px(910.))
-                            .h(px(660.))
-                            .max_w_full()
-                            .max_h_full()
-                            .border_1()
-                            .border_color(p.line)
-                            .rounded(px(8.))
-                            .overflow_hidden()
-                            .child(manager.clone()),
-                    ),
-            );
-        }
-        if let Some(dialog) = &self.designer {
-            body = body.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(rgba(0x00000066))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p_3()
-                    .child(dialog.clone()),
-            );
-        }
-        if let Some(dialog) = &self.settings {
-            body = body.child(dialog.render(p, cx));
-        }
+        let panel = if let Some(manager) = &self.manager {
+            Some(Self::manager_panel(manager, p))
+        } else if let Some(dialog) = &self.designer {
+            Some(motion::dialog(dialog.clone()))
+        } else {
+            self.settings
+                .as_ref()
+                .map(|settings| settings.render(p, cx))
+        };
+        let body = col()
+            .flex_1()
+            .min_h_0()
+            .child(self.dialogs.stack(body, panel, w, cx));
         col()
             .size_full()
             .font_family(gpui_component::Theme::global(cx).font_family.clone())

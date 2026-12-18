@@ -18,11 +18,18 @@ pub(super) struct State {
 }
 enum Modal {
     Form(Form),
-    Review { plan: Box<Plan>, text: SharedString },
+    Review { plan: Box<Plan>, preview: Preview },
     Discard,
+}
+struct Preview {
+    text: SharedString,
+    counts: [usize; 3],
+    endpoint: String,
 }
 struct Form {
     row: Option<usize>,
+    original: Arc<Grid>,
+    target: edit::Target,
     fields: Vec<Entry>,
     error: Option<String>,
     scroll: ScrollHandle,
@@ -215,12 +222,15 @@ impl Workspace {
                 .update(cx, |v, cx| v.focus(w, cx));
             scroll.scroll_to_item(j);
         }
-        self.doc_mut().output.edits.modal = Some(Modal::Form(Form {
+        let form = Form {
             row,
+            original: buffer.original.clone(),
+            target: buffer.target.clone(),
             fields,
             error: None,
             scroll,
-        }));
+        };
+        self.doc_mut().output.edits.modal = Some(Modal::Form(form));
         cx.notify();
     }
     fn stage_row(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -245,7 +255,10 @@ impl Workspace {
             b.put(form.row, values)
         })();
         match staged {
-            Ok(i) => out.refresh_draft(Some(i), w, cx),
+            Ok(i) => {
+                self.close_edit_panel(cx);
+                self.doc_mut().output.refresh_draft(Some(i), w, cx);
+            }
             Err(err) => {
                 form.error = Some(err.to_string());
                 cx.notify();
@@ -286,6 +299,8 @@ impl Workspace {
         if !matches!(out.edits.modal, Some(Modal::Discard)) || out.writing() {
             return;
         }
+        self.close_edit_panel(cx);
+        let out = &mut self.doc_mut().output;
         let Some(b) = out.edits.buffer.as_mut() else {
             return;
         };
@@ -301,26 +316,40 @@ impl Workspace {
         }
     }
     pub fn dismiss_edit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let out = &mut self.doc_mut().output;
-        out.edits.modal = None;
-        w.focus(&out.grid_focus);
+        self.close_edit_panel(cx);
+        w.focus(&self.doc().output.grid_focus);
         cx.notify()
     }
     pub fn review_edits(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if Preferences::current(cx).grid.read_only {
             return;
         }
-        let out = &mut self.doc_mut().output;
+        let source = &self.source;
+        let out = &mut self.docs[self.active].output;
         if out.writing() || out.edit_modal() || out.edits.stale {
             return;
         }
         let Some(b) = &out.edits.buffer else { return };
         match b.plan() {
             Ok(plan) => {
-                let text = plan.preview().into();
+                let count = |a| b.changes.iter().filter(|c| c.action == a).count();
+                let preview = Preview {
+                    text: plan.preview().into(),
+                    counts: [
+                        count(Action::Insert),
+                        count(Action::Update),
+                        count(Action::Delete),
+                    ],
+                    endpoint: format!(
+                        "{}   ·   {}   ·   {}",
+                        b.target.dialect.label(),
+                        source.endpoint(),
+                        source.label()
+                    ),
+                };
                 out.edits.modal = Some(Modal::Review {
                     plan: Box::new(plan),
-                    text,
+                    preview,
                 });
                 w.focus(&out.grid_focus);
             }
@@ -333,15 +362,16 @@ impl Workspace {
         if Preferences::current(cx).grid.read_only {
             return;
         }
-        let doc = self.doc_mut();
+        let doc = self.doc();
         let id = doc.id;
-        let out = &mut doc.output;
+        let out = &doc.output;
         if out.writing() || out.edits.stale {
             return;
         }
-        let Some(Modal::Review { plan, .. }) = out.edits.modal.take() else {
+        let Some(plan) = self.close_edit_panel(cx) else {
             return;
         };
+        let out = &mut self.doc_mut().output;
         out.edits.saving = true;
         out.error = None;
         w.focus(&out.grid_focus);
