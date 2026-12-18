@@ -21,21 +21,21 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.3](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.3)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/SHA256SUMS.txt)
+**[DB Hero 0.1.4](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.4)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.4/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.3
+### What's new in 0.1.4
 
-- **[Find a column](#find-an-object)** without expanding its table. Refreshing the catalog keeps your branches open.
-- **[Pin a result](#work-with-results)** to keep it beside the next query in the same console.
-- **Read the first page** while the rest of a large result is still loading. Paging and export use the rows from that run.
+- **[Explore JSON](#json-and-enums)** in a tree, edit the source and copy the SQL to extract a nested value.
+- **[Edit tables without a primary key](#edit-rows)** and pick enum values from the list defined by the database.
+- **Run longer scripts.** The console keeps the last 64 results and continues executing statements after it reaches that limit.
 
 ## Try it in the demo
 
@@ -70,9 +70,19 @@ Select part of a query to run just that selection. With no selection, DB Hero ru
 
 ### Edit rows
 
-Open a table from **Objects**. Double-click a cell or press **F2**. Enter accepts an edit, Tab moves to another editable cell and Esc cancels the current input. Additions, updates and deletions stay in the tab until you review the SQL and parameters and click **Commit**. Each batch targets one table in one transaction. Closing the app ends the in-memory demo.
+Open a table from **Objects**. Click **+** or press **Insert** to add a draft row, even in an empty table. Leave generated columns at `DEFAULT` to let the database fill them in. Double-click a cell or press **F2** to edit it. **Shift+F2** opens the whole row. Click **−** to remove a draft or mark a saved row for deletion.
 
-DB Hero needs a primary key and a transactional table. Existing keys and generated columns are locked. If someone changes a row after you load it, the batch rolls back and your edits stay available. If the connection drops during commit, check the database before retrying. To keep double-click in inspection mode, enable **Sorting and editing → Open tables as read-only**.
+Press **Ctrl+S** (**Cmd+S** on macOS) to review the SQL and parameters, then click **Commit**. DB Hero applies the batch in one transaction. If the database rejects a value or denies permission, the grid shows the error and keeps the drafts. If the connection drops during commit, check the database before retrying.
+
+Updates and deletes use the original primary key. Without a key, DB Hero matches all original column values. A missing, changed or ambiguous match rolls back the batch. Grid editing is available for ordinary transactional tables. To open them in inspection mode, enable **Sorting and editing → Open tables as read-only**.
+
+### JSON and enums
+
+In the SQLite demo, open `main.orders` and double-click a `details` cell. Search for `sku`, select the match and choose **Copy path** to get `$.items[0].sku`. **Copy SQL** gives you the expression for your database.
+
+Edit the source and click **Apply to draft** to include the document in your next commit. Use **Set SQL NULL** to clear the cell, or type `null` to store a JSON value. Query results open in a read-only viewer.
+
+For PostgreSQL enums and MySQL or MariaDB `ENUM` columns, double-click a cell and choose a value from the list. Labels appear in their declared order.
 
 ### Create a table
 
@@ -141,7 +151,7 @@ WHERE c.id + 0 = o.customer_id
 
 On the sample database, the first version used `customers_pkey`. The second scanned `customers` for each of the 21 qualifying orders. Look under **Nested Loop → Limit** in the plan. With only three customers, the useful comparison is the scan type and loop count. Timings on this dataset tell you very little.
 
-Choose **Plan → EXPLAIN** for an estimate. **EXPLAIN ANALYZE** asks for confirmation because it executes the query without the preview limit. Click a node to inspect its details or copy the whole plan as JSON.
+Choose **Plan → EXPLAIN** for an estimate. **Plan → EXPLAIN ANALYZE** asks for confirmation because it executes the statement, including any writes. Click a node to inspect it or copy the plan as JSON. If you type `EXPLAIN` or `EXPLAIN ANALYZE` and press **Ctrl+Enter**, PostgreSQL runs the command directly with your options and returns the plan in the grid.
 
 </details>
 
@@ -150,6 +160,10 @@ Choose **Plan → EXPLAIN** for an estimate. **EXPLAIN ANALYZE** asks for confir
 Each SQL console opens a connection on its first run and keeps it until you disconnect or close the tab. Temporary tables, session settings and open transactions stay in that tab. A second console gets a separate connection.
 
 **Run executes SQL with your database permissions.** This includes writes, schema changes and stored procedures. The grid's read-only setting only affects edits made in the grid.
+
+If DB Hero interprets part of your SQL as a named parameter, choose **Run as written** to send it without substitutions.
+
+If the server denies access to the table list after login, the console still opens. Use **Refresh catalog** in **Objects** to retry. PostgreSQL `COPY TO STDOUT` displays the output in the grid. The editor has no input stream for `COPY FROM STDIN`, so that command returns an error and leaves the session available for the next command.
 
 | Driver | Connection | Catalog highlights |
 | --- | --- | --- |
@@ -190,6 +204,9 @@ The grid records the database, schema and time of execution. Changing schemas le
 | Reopen the last closed tab | Ctrl+Shift+T |
 | Run selection or current statement | Ctrl+Enter |
 | Run selection or the whole script | Ctrl+Shift+Enter |
+| Add a row in a table | Insert |
+| Edit the selected cell or row | F2 / Shift+F2 |
+| Review pending table changes | Ctrl+S |
 | Copy, cut, paste and select all | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A |
 | Copy, cut and paste on Windows and Linux | Ctrl+Insert, Shift+Delete, Shift+Insert |
 | Move to the start or end of the document (hold Shift to select) | Ctrl+Home / Ctrl+End on Windows and Linux, Cmd+↑ / Cmd+↓ on macOS |
@@ -201,7 +218,7 @@ The grid records the database, schema and time of execution. Changing schemas le
 | Go to a table, column or routine | F12 or Ctrl+click |
 | Search recent runs in this console | Ctrl+Alt+H |
 
-On macOS use Command for the primary modifier. A script runs in the current console session. In SQL Server, put `GO` on its own line between batches. DB Hero stops submitting batches at the first error. Earlier results stay available in numbered tabs. Click a diagnostic to jump to the reported position when the driver supplies one.
+On macOS use Command for the primary modifier. A script runs in the current console session. In SQL Server, put `GO` on its own line between batches. DB Hero stops submitting batches at the first error. The grid keeps the last 64 results from a run, with their original numbers. Click a diagnostic to jump to the reported position when the driver supplies one.
 
 ## Settings
 
