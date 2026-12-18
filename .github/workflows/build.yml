@@ -97,6 +97,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ($env:RUNNER_ARCH -ne 'X64') { throw 'Expected an x64 runner' }
           if (-not (rustc -vV | Select-String '^host: x86_64-pc-windows-msvc$')) { throw 'Expected x64 MSVC' }
+          $exe = Get-Item target/release/db-hero.exe
+          $version = (& $exe.FullName --version) -replace '^DB Hero ', ''
+          if ($exe.VersionInfo.ProductVersion -ne $version -or $exe.VersionInfo.FileVersion -ne $version) {
+            throw 'Windows file properties do not match the application version'
+          }
 
       - name: Build and package Linux desktop files
         if: runner.os == 'Linux'
@@ -107,7 +112,7 @@ jobs:
           tar -C target/desktop -czf "$GITHUB_WORKSPACE/target/dbhero-linux-x86_64.tar.gz" usr
 
       - name: Exercise the packaged Linux UI on a virtual display
-        if: runner.os == 'Linux' && inputs.test_drivers
+        if: runner.os == 'Linux' && (inputs.test_drivers || (github.event_name == 'push' && github.ref_type == 'tag'))
         timeout-minutes: 4
         run: |
           sudo apt-get install -y --no-install-recommends \
@@ -115,7 +120,7 @@ jobs:
           bash dev/smoke-linux.sh
 
       - name: Upload the Linux UI screenshot
-        if: always() && runner.os == 'Linux' && inputs.test_drivers
+        if: always() && runner.os == 'Linux' && (inputs.test_drivers || (github.event_name == 'push' && github.ref_type == 'tag'))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-ui
@@ -134,7 +139,8 @@ jobs:
           test -f "$bundle/Resources/db-hero.icns"
           test "$(readlink "$mountpoint/Applications")" = /Applications
           test "$(lipo -archs "$bundle/MacOS/db-hero")" = arm64
-          "$bundle/MacOS/db-hero" --version
+          version="$("$bundle/MacOS/db-hero" --version)"
+          test "$version" = "DB Hero $(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Info.plist")"
 
       - name: Verify executable version
         shell: bash

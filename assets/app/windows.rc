@@ -1,1 +1,30 @@
+#include <winver.h>
+
+#define STRINGIFY_INNER(v) #v
+#define STRINGIFY(v) STRINGIFY_INNER(v)
+#define DBHERO_NUMERIC_VERSION DBHERO_MAJOR,DBHERO_MINOR,DBHERO_PATCH,0
+
 1 ICON "assets/app/db-hero.ico"
+
+1 VERSIONINFO
+ FILEVERSION DBHERO_NUMERIC_VERSION
+ PRODUCTVERSION DBHERO_NUMERIC_VERSION
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "DB Hero"
+            VALUE "FileVersion", STRINGIFY(DBHERO_VERSION)
+            VALUE "OriginalFilename", "db-hero.exe"
+            VALUE "ProductName", "DB Hero"
+            VALUE "ProductVersion", STRINGIFY(DBHERO_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
