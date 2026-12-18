@@ -9,6 +9,7 @@
 <p align="center">
   <a href="#download-db-hero"><strong>Download</strong></a> &nbsp;·&nbsp;
   <a href="#try-it-in-the-demo">Try the demo</a> &nbsp;·&nbsp;
+  <a href="#structure-and-access">Structure and access</a> &nbsp;·&nbsp;
   <a href="#er-diagrams">ER diagrams</a> &nbsp;·&nbsp;
   <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;·&nbsp;
   <a href="#run-from-source">Build from source</a>
@@ -20,17 +21,15 @@ Keep several databases open in one window. Each console belongs to a single data
 
 ## Download DB Hero
 
-**[Version 0.1.0](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.0)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/SHA256SUMS.txt)
+**[Version 0.1.1](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.1)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.0/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.1/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
-Version 0.1.0 opens in Russian. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> and choose **Основные → English → Сохранить**. On macOS use <kbd>⌘</kbd> + <kbd>,</kbd>.
-
-**Looking for ER diagrams?** They landed after 0.1.0. [Build from source](#run-from-source) or download a build from **Artifacts** in a successful [main branch run](https://github.com/dvislobokov/dbhero/actions/workflows/build.yml?query=branch%3Amain).
+New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
 ## Try it in the demo
 
@@ -80,6 +79,28 @@ In **Objects**, right-click the target below or its **Tables** folder and choose
 
 To keep a SQLite table after closing the app, use **Connection → SQLite → Create database file** and connect to the new file. Tables in `shop_demo` disappear when you disconnect.
 
+## Structure and access
+
+| [Modify a table](#modify-a-table) | [Manage access](#manage-access) |
+| --- | --- |
+| [![Adding a status column and an index to the SQLite orders table](docs/screenshots/modify-table.png)](docs/screenshots/modify-table.png) | [![Previewing a PostgreSQL GRANT SELECT for the analysts role](docs/screenshots/object-privileges.png)](docs/screenshots/object-privileges.png) |
+
+### Modify a table
+
+In the demo, right-click `main.orders` and choose **Modify table**. Add a `status` column of type `TEXT`, enter `'pending'` as its default and check **Required (NOT NULL)**. Add an index named `idx_orders_status` and select `status`. Click **Review SQL** to compare the changes with the current table. **Apply changes** runs the statements and reloads the open table.
+
+On all five engines you can rename tables, add or drop indexes, and add, rename or drop columns. Select a column to see its indexes. SQLite uses native operations and disables changes that require rebuilding the table. MySQL and MariaDB combine the changes into one `ALTER TABLE` statement.
+
+DB Hero checks the table definition again before applying your changes. If another client changed it, copy the draft SQL and reopen the editor to review the new structure.
+
+### Manage access
+
+- **Create schema** on a PostgreSQL or SQL Server database lets you pick an owner and grant initial privileges. On MySQL and MariaDB, choose **Create database** and grant access separately.
+- **Roles and members** lists the accounts and roles visible to your connection. Create a role or select a member and choose a role to grant. Choosing a role the member already holds prepares a revocation.
+- **Object privileges** shows direct grants on a schema, table or view. In MySQL and MariaDB you can also open it on the database. For example, choose `analysts` on `public.customers`, check **SELECT** and review the generated `GRANT`. Revoking a direct grant can leave access through another role.
+
+DB Hero checks your permissions again when you apply the change. SQLite has no role management in DB Hero.
+
 ## ER diagrams
 
 Right-click a database, schema or table in **Objects** and choose **ER diagram**. In the demo, try `main.customers`. Its diagram shows the foreign key to `cities` and the incoming reference from `orders`. A table diagram follows direct relationships in both directions. A schema diagram stays within that schema.
@@ -118,7 +139,7 @@ Choose **Plan → EXPLAIN** for an estimate. **EXPLAIN ANALYZE** asks for confir
 
 ## Connecting to a database
 
-The SQL console runs read queries. The table editor and table designer can make changes after confirmation. Use a read-only database account where writes must be prohibited. Each query opens a fresh connection, so temporary tables, session variables and transactions do not carry over between runs.
+The SQL console runs read queries. Separate editors can change rows, table definitions and access after confirmation. Use a read-only database account where writes must be prohibited. Each query opens a fresh connection, so temporary tables, session variables and transactions do not carry over between runs.
 
 | Driver | Connection | Catalog highlights |
 | --- | --- | --- |
