@@ -147,7 +147,14 @@ impl Profile {
         }
     }
     fn needs_credentials(&self) -> bool {
-        !matches!(self.settings, Settings::Sqlite { .. })
+        !matches!(
+            &self.settings,
+            Settings::Sqlite { .. }
+                | Settings::Mssql(ServerOptions {
+                    windows_auth: true,
+                    ..
+                })
+        )
     }
     fn fingerprint(&self) -> Result<[u8; 32]> {
         Ok(Sha256::digest(serde_json::to_vec(&self.settings)?).into())
@@ -337,6 +344,8 @@ mod tests {
             ca: None,
             connect_timeout: 6,
             statement_timeout: 8000,
+            windows_auth: false,
+            shared_memory: false,
         };
         let secrets = Secrets {
             user: "alice-private".into(),
@@ -372,6 +381,48 @@ mod tests {
             )?;
             assert!(keys.insert(crate::history::source_key(&src)));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sql_server_login_and_integrated_profiles_keep_separate_credentials() -> Result<()> {
+        let legacy = r#"{"driver":"mssql","host":"localhost","port":1433,"database":"sales","tls":"verify-full","ca":null,"connect_timeout":6,"statement_timeout":8000}"#;
+        let original = Profile::new("MS".into(), serde_json::from_str(legacy)?);
+        assert!(original.needs_credentials());
+        assert_eq!(serde_json::to_string(&original.settings)?, legacy);
+        let Settings::Mssql(mut options) = original.settings.clone() else {
+            unreachable!()
+        };
+        assert!(!options.windows_auth && !options.shared_memory);
+        assert!(options.prepare(Engine::Ms, "", "").is_err());
+        options.windows_auth = true;
+        let integrated = Profile::new("MS".into(), Settings::Mssql(options.clone()));
+        assert!(!integrated.needs_credentials());
+        assert!(integrated.read_secrets()?.user.is_empty());
+        assert_ne!(original.fingerprint()?, integrated.fingerprint()?);
+        assert!(options.prepare(Engine::Mysql, "user", "password").is_err());
+        assert_eq!(
+            integrated.prepare(&Secrets::default()).is_ok(),
+            cfg!(windows)
+        );
+        options.shared_memory = true;
+        options.tls = crate::db::server::Tls::Disable;
+        let local = Profile::new("Local".into(), Settings::Mssql(options));
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("databases.json");
+        local.save_at(&path, Secrets::default(), None)?;
+        let restored = load(&path)?.databases.remove(0);
+        assert!(!restored.needs_credentials());
+        assert_ne!(restored.fingerprint()?, integrated.fingerprint()?);
+        assert_eq!(restored.fingerprint()?, local.fingerprint()?);
+        assert!(matches!(
+            restored.settings,
+            Settings::Mssql(ServerOptions {
+                windows_auth: true,
+                shared_memory: true,
+                ..
+            })
+        ));
         Ok(())
     }
 

@@ -15,15 +15,26 @@ const MY_CATALOG:&str = "SELECT TABLE_SCHEMA,TABLE_NAME,TABLE_TYPE
  FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE IN ('BASE TABLE','VIEW','SYSTEM VERSIONED')
  ORDER BY TABLE_TYPE,TABLE_NAME";
 
-const MS_COLUMNS:&str = "SELECT c.name,CONCAT(t.name, CASE WHEN t.name IN ('varchar','char','varbinary','binary','nvarchar','nchar')
+const MS_COLUMN_TYPES:&str = "SELECT c.name,CASE WHEN t.is_user_defined=1 THEN QUOTENAME(SCHEMA_NAME(t.schema_id))+'.'+QUOTENAME(t.name)
+ ELSE CONCAT(t.name, CASE WHEN t.name IN ('varchar','char','varbinary','binary','nvarchar','nchar')
  THEN CONCAT('(',CASE WHEN c.max_length=-1 THEN 'max' ELSE CONVERT(varchar(8),c.max_length/CASE WHEN t.name LIKE 'n%' THEN 2 ELSE 1 END) END,')')
- WHEN t.name IN ('decimal','numeric') THEN CONCAT('(',c.precision,',',c.scale,')') ELSE '' END),
+ WHEN t.name IN ('decimal','numeric') THEN CONCAT('(',c.precision,',',c.scale,')')
+ WHEN t.name IN ('time','datetime2','datetimeoffset') THEN CONCAT('(',c.scale,')')
+ WHEN t.name='float' THEN CONCAT('(',c.precision,')') ELSE '' END) END";
+const MS_COLUMN_DETAILS:&str = ",
  CASE WHEN c.is_nullable=1 THEN '' ELSE ' NOT NULL' END,COALESCE(OBJECT_DEFINITION(c.default_object_id),''),
  CONVERT(nvarchar(4000),ep.value),
  CASE WHEN c.is_identity=1 OR c.is_computed=1 OR c.generated_always_type<>0 OR c.system_type_id=189 THEN 'Y' ELSE 'N' END,
- CASE WHEN c.default_object_id<>0 OR c.is_identity=1 THEN 'Y' ELSE 'N' END
+ CASE WHEN c.default_object_id<>0 OR c.is_identity=1 THEN 'Y' ELSE 'N' END,
+ c.collation_name,OBJECT_NAME(c.default_object_id),CONVERT(int,c.is_computed),cc.definition,CONVERT(int,cc.is_persisted),
+ CONVERT(int,c.is_identity),CONVERT(nvarchar(128),ic.seed_value),CONVERT(nvarchar(128),ic.increment_value),
+ CONVERT(int,ic.is_not_for_replication),CONVERT(int,c.is_rowguidcol),CONVERT(int,c.is_sparse),
+ CASE WHEN c.generated_always_type<>0 OR c.is_filestream=1 OR c.encryption_type IS NOT NULL OR c.is_masked=1
+ OR c.xml_collection_id<>0 OR c.is_column_set=1 OR c.is_hidden=1 THEN 'Y' ELSE 'N' END
  FROM sys.columns c JOIN sys.objects o ON o.object_id=c.object_id
  JOIN sys.types t ON c.user_type_id=t.user_type_id
+ LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
+ LEFT JOIN sys.identity_columns ic ON ic.object_id=c.object_id AND ic.column_id=c.column_id
  LEFT JOIN sys.extended_properties ep ON ep.major_id=c.object_id AND ep.minor_id=c.column_id
  AND ep.class=1 AND ep.name='MS_Description'
  WHERE SCHEMA_NAME(o.schema_id)=@P1 AND o.name=@P2 ORDER BY c.column_id";
@@ -34,17 +45,20 @@ const MY_COLUMNS: &str = "SELECT COLUMN_NAME,COLUMN_TYPE,IF(IS_NULLABLE='YES',''
  ORDER BY ORDINAL_POSITION";
 
 const MS_INDEXES:&str = "SELECT i.name,CASE WHEN i.is_primary_key=1 THEN 'PK' WHEN i.is_unique=1 THEN 'UNIQUE' ELSE '' END,
- c.name,CASE WHEN ic.is_included_column=1 THEN 'INCLUDE' WHEN ic.is_descending_key=1 THEN 'DESC' ELSE '' END
+ c.name,CASE WHEN ic.is_included_column=1 THEN 'INCLUDE' WHEN ic.is_descending_key=1 THEN 'DESC' ELSE '' END,
+ i.type_desc,CONVERT(int,i.is_unique_constraint),i.filter_definition,CONVERT(int,i.has_filter),CONVERT(int,i.is_disabled)
  FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
  JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id
  JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
- WHERE SCHEMA_NAME(o.schema_id)=@P1 AND o.name=@P2 AND i.index_id>0
+ WHERE SCHEMA_NAME(o.schema_id)=@P1 AND o.name=@P2 AND i.index_id>0 AND i.is_hypothetical=0
  ORDER BY i.name,ic.is_included_column,ic.key_ordinal,ic.index_column_id";
 const MY_INDEXES:&str = "SELECT INDEX_NAME,IF(INDEX_NAME='PRIMARY','PK',IF(NON_UNIQUE=0,'UNIQUE','')),
  COALESCE(COLUMN_NAME,'…'),IF(COLLATION='D','DESC','')
  FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY INDEX_NAME,SEQ_IN_INDEX";
 
-const MS_FK:&str = "SELECT k.name,SCHEMA_NAME(src.schema_id),src.name,sc.name,SCHEMA_NAME(dst.schema_id),dst.name,dc.name
+const MS_FK:&str = "SELECT k.name,SCHEMA_NAME(src.schema_id),src.name,sc.name,SCHEMA_NAME(dst.schema_id),dst.name,dc.name,
+ k.delete_referential_action_desc,k.update_referential_action_desc,CONVERT(int,k.is_not_for_replication),
+ CONVERT(int,k.is_not_trusted),CONVERT(int,k.is_disabled)
  FROM sys.foreign_keys k JOIN sys.foreign_key_columns f ON k.object_id=f.constraint_object_id
  JOIN sys.objects src ON src.object_id=f.parent_object_id JOIN sys.objects dst ON dst.object_id=f.referenced_object_id
  JOIN sys.columns sc ON sc.object_id=src.object_id AND sc.column_id=f.parent_column_id
@@ -61,10 +75,12 @@ impl Profile {
         self.engine == Engine::Ms
     }
     fn columns(&self, conn: &mut Session, schema: &str, name: &str) -> Result<Vec<Vec<String>>> {
-        conn.meta(
-            if self.ms() { MS_COLUMNS } else { MY_COLUMNS },
-            &[schema, name],
-        )
+        let args = [schema, name];
+        if self.ms() {
+            conn.meta(&format!("{MS_COLUMN_TYPES}{MS_COLUMN_DETAILS}"), &args)
+        } else {
+            conn.meta(MY_COLUMNS, &args)
+        }
     }
     pub fn catalog(&self) -> Result<Catalog> {
         let mut conn = self.connect()?;
@@ -112,11 +128,25 @@ impl Profile {
     }
     pub fn editor_columns(&self, tables: &[Relation]) -> Result<Vec<Columns>> {
         let mut conn = self.connect()?;
+        // Completion needs names and types only. Keep the joins for generated
+        // expressions, identity metadata and extended properties out of this path.
+        let query = if self.ms() {
+            format!(
+                "{MS_COLUMN_TYPES}
+              FROM sys.columns c JOIN sys.objects o ON o.object_id=c.object_id
+              JOIN sys.types t ON c.user_type_id=t.user_type_id
+              WHERE SCHEMA_NAME(o.schema_id)=@P1 AND o.name=@P2 ORDER BY c.column_id"
+            )
+        } else {
+            "SELECT COLUMN_NAME,COLUMN_TYPE FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION"
+                .into()
+        };
         tables
             .iter()
             .map(|(schema, name)| {
-                Ok(self
-                    .columns(&mut conn, schema, name)?
+                Ok(conn
+                    .meta(&query, &[schema, name])?
                     .into_iter()
                     .map(|mut row| (std::mem::take(&mut row[0]), std::mem::take(&mut row[1])))
                     .collect())
@@ -157,7 +187,8 @@ impl Profile {
             }
         }
         let mut indexes = BTreeMap::<String, (String, Vec<String>)>::new();
-        for row in conn.meta(if ms { MS_INDEXES } else { MY_INDEXES }, &args)? {
+        let index_rows = conn.meta(if ms { MS_INDEXES } else { MY_INDEXES }, &args)?;
+        for row in &index_rows {
             if row[1] == "PK" && row[3] != "INCLUDE" {
                 t.primary.push(row[2].clone());
             }
@@ -166,7 +197,8 @@ impl Profile {
                 .or_insert_with(|| (row[1].clone(), vec![]));
             cols.push(format!("{} {}", row[2], row[3]).trim_end().to_owned());
         }
-        for row in self.columns(&mut conn, schema, name)? {
+        let columns = self.columns(&mut conn, schema, name)?;
+        for row in &columns {
             let mut ty = format!("{}{}", row[1], row[2]);
             if !row[3].is_empty() {
                 ty.push_str(&format!(" DEFAULT {}", row[3]));
@@ -200,7 +232,7 @@ impl Profile {
         } else {
             conn.meta(MY_FK, &[schema, name, schema, name])?
         };
-        for r in fk {
+        for r in &fk {
             if r[1] == schema && r[2] == name {
                 t.link(&r[0], false, &r[4], &r[5], &r[3], &r[6]);
             }
@@ -218,8 +250,19 @@ impl Profile {
             t.add(TRIGGER, r[0].clone(), r[1].clone());
         }
         if ms {
-            for r in conn.meta("SELECT k.name,k.definition FROM sys.check_constraints k JOIN sys.objects o ON o.object_id=k.parent_object_id WHERE SCHEMA_NAME(o.schema_id)=@P1 AND o.name=@P2",&args)?{
-                t.add(CHECK,r[0].clone(),r[1].clone());
+            let checks = conn.meta(
+                "SELECT k.name,k.definition,CONVERT(int,k.is_not_for_replication),
+                CONVERT(int,k.is_not_trusted),CONVERT(int,k.is_disabled)
+                FROM sys.check_constraints k JOIN sys.objects o ON o.object_id=k.parent_object_id
+                WHERE SCHEMA_NAME(o.schema_id)=@P1 AND o.name=@P2 ORDER BY k.name",
+                &args,
+            )?;
+            for r in &checks {
+                t.add(CHECK, r[0].clone(), r[1].clone());
+            }
+            if !view {
+                t.ddl =
+                    ms_script::table(&t, &columns, &index_rows, &fk, &checks).unwrap_or_default();
             }
         }
         Ok(t)
@@ -384,7 +427,7 @@ impl Profile {
     pub(in crate::db) fn apply(&self, plan: &edit::Plan) -> Result<()> {
         use mysql::prelude::Queryable;
         let mut conn = if self.ms() {
-            Session::Ms(Box::new(mssql::Session::open(self, false)?))
+            Session::Ms(mssql::Session::open(self, false)?)
         } else {
             self.connect()?
         };
@@ -413,7 +456,7 @@ impl Profile {
         let result = self
             .verify_target(&mut conn, t)
             .and_then(|_| match &mut conn {
-                Session::Ms(client) => plan.run(client.as_mut()),
+                Session::Ms(client) => plan.run(client),
                 Session::My(db) => plan.run(db),
             });
         if let Err(e) = result {

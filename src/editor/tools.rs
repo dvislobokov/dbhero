@@ -157,6 +157,27 @@ fn syntax_errors(text: &str, d: Dialect) -> Vec<(Range<usize>, String)> {
     for span in segments(text, d).into_iter().take(64) {
         let sql = &text[span.clone()];
         let tokens = tokenize(sql, 0, d, true).unwrap_or_default();
+        // The generic parser rejects valid SQL Server extensions, including
+        // FOR XML RAW, ROOT, TYPE and procedure bodies. Let the server check them.
+        if d == Ms
+            && (tokens
+                .windows(2)
+                .any(|p| p[0].key == "FOR" && matches!(p[1].key.as_str(), "XML" | "JSON"))
+                || tokens
+                    .iter()
+                    .any(|t| context::showplan_name(&t.key).is_some())
+                || tokens
+                    .first()
+                    .is_some_and(|t| matches!(t.key.as_str(), "EXEC" | "EXECUTE" | "DECLARE"))
+                || tokens.iter().take(4).any(|t| {
+                    matches!(
+                        t.key.as_str(),
+                        "PROC" | "PROCEDURE" | "TRIGGER" | "FUNCTION"
+                    )
+                }))
+        {
+            continue;
+        }
         if tokens.len() > 2048 || tokens.iter().any(|t| t.depth > 48) {
             continue;
         }

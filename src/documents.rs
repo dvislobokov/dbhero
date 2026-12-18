@@ -9,8 +9,10 @@ use gpui_component::{
 use std::{collections::HashMap, path::PathBuf};
 
 pub struct Console {
+    pub session: db::console::Session,
     pub validation: Option<Task<()>>,
     pub schema: Option<String>,
+    pub schema_revision: u64,
     pub editor: Entity<InputState>,
     pub history: run::Journal,
     pub show_history: bool,
@@ -20,7 +22,7 @@ pub struct Console {
 }
 
 pub enum Content {
-    Sql(Console),
+    Sql(Box<Console>),
     Monitor(Box<crate::monitor::Dashboard>),
     Diagram(Box<crate::diagram::Diagram>),
     Table { index: usize, page: Page },
@@ -82,8 +84,10 @@ impl Document {
             id,
             name,
             pinned: false,
-            content: Content::Sql(Console {
+            content: Content::Sql(Box::new(Console {
+                session: Default::default(),
                 schema: None,
+                schema_revision: 0,
                 validation: None,
                 editor,
                 history: run::Journal::new(Preferences::current(cx).history_size),
@@ -91,7 +95,7 @@ impl Document {
                 path: None,
                 saved: sql,
                 dirty: false,
-            }),
+            })),
             output: results::Output::new(w, cx),
             job: None,
             member_focus: None,
@@ -135,6 +139,15 @@ impl Document {
     pub fn is_sql(&self) -> bool {
         matches!(self.content, Content::Sql(_))
     }
+    pub fn session_status(&self) -> Option<db::console::Status> {
+        let Content::Sql(console) = &self.content else {
+            return None;
+        };
+        console.session.status()
+    }
+    pub fn transaction_open(&self) -> bool {
+        self.session_status().is_some_and(|s| s.transaction)
+    }
     pub fn is_monitor(&self) -> bool {
         matches!(self.content, Content::Monitor(_))
     }
@@ -169,6 +182,7 @@ pub(super) struct CloseRequest {
 struct Approval {
     discard: Option<SharedString>,
     busy: bool,
+    transaction: bool,
 }
 
 impl CloseRequest {
@@ -402,12 +416,22 @@ impl Workspace {
             };
             let dirty = draft.is_some() && draft != approval.discard;
             let busy = doc.busy() && !approval.busy;
-            let message = match (dirty, busy) {
-                (false, false) => continue,
+            let transaction = doc.transaction_open() && !approval.transaction;
+            let mut message = match (dirty, busy) {
+                (false, false) if !transaction => continue,
+                (false, false) => "",
                 (true, false) => tr::unsaved_sql(),
                 (false, true) => tr::busy_close(),
                 (true, true) => tr::busy_unsaved(),
-            };
+            }
+            .to_owned();
+            if transaction {
+                if !message.is_empty() {
+                    message.push(' ');
+                }
+                message.push_str(tr::console_discard_detail());
+            }
+            let transaction = doc.transaction_open();
             let answers: &[&str] = if dirty && !self.history.failed {
                 &[tr::save_file(), tr::keep_history(), tr::cancel()]
             } else if dirty {
@@ -418,7 +442,7 @@ impl Workspace {
             let reply = w.prompt(
                 PromptLevel::Warning,
                 &tr::close_question(&doc.name),
-                Some(message),
+                Some(&message),
                 answers,
                 cx,
             );
@@ -433,6 +457,7 @@ impl Workspace {
                                 Approval {
                                     discard: None,
                                     busy,
+                                    transaction,
                                 },
                             );
                             s.save_sql(id, false, Some(request), w, cx);
@@ -443,6 +468,7 @@ impl Workspace {
                                 Approval {
                                     discard: draft,
                                     busy,
+                                    transaction,
                                 },
                             );
                             s.continue_close(request, w, cx);
@@ -646,10 +672,25 @@ impl Workspace {
                 "w" => self.close_doc(self.doc().id, w, cx),
                 "o" => self.open_files(false, w, cx),
                 "s" if self.doc().is_sql() => self.save_sql(self.doc().id, m.shift, None, w, cx),
-                "enter" if m.shift && self.doc().is_sql() => {
-                    self.request_batch(run::Mode::Script, w, cx)
+                "enter" => {
+                    // This handler also sees keys from the result filter and history.
+                    // Only the focused SQL editor can submit a statement.
+                    let Content::Sql(c) = &self.doc().content else {
+                        return;
+                    };
+                    if c.show_history || !c.editor.read(cx).focus_handle(cx).is_focused(w) {
+                        return;
+                    }
+                    self.request_batch(
+                        if m.shift {
+                            run::Mode::Script
+                        } else {
+                            run::Mode::Current
+                        },
+                        w,
+                        cx,
+                    );
                 }
-                "enter" if self.doc().is_sql() => self.run(w, cx),
                 _ => return,
             }
         } else {

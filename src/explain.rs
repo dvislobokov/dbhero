@@ -1,4 +1,5 @@
-//! PostgreSQL plans are independent of the last result grid and its export SQL.
+//! Plans share the SQL console session and keep the last result grid available.
+mod mssql;
 use super::*;
 use crate::i18n as tr;
 use anyhow::{Context as _, Result, ensure};
@@ -49,7 +50,8 @@ enum PlanState {
 }
 
 struct Plan {
-    json: String,
+    raw: String,
+    xml: bool,
     sql: String,
     nodes: Vec<Node>,
     planning: Option<f64>,
@@ -72,10 +74,7 @@ struct Node {
 
 impl Node {
     fn metric(&self) -> f64 {
-        // EXPLAIN reports inclusive time averaged across loops.
-        self.time
-            .map(|ms| ms * self.loops.unwrap_or(1) as f64)
-            .unwrap_or(self.cost)
+        self.time.unwrap_or(self.cost)
     }
 
     fn flatten(mut value: Value, depth: usize, nodes: &mut Vec<Node>) -> Result<()> {
@@ -99,7 +98,10 @@ impl Node {
             rows: value["Actual Rows"].as_f64(),
             loops: value["Actual Loops"].as_u64(),
             cost: value["Total Cost"].as_f64().unwrap_or_default(),
-            time: value["Actual Total Time"].as_f64(),
+            // PostgreSQL reports inclusive time averaged across loops.
+            time: value["Actual Total Time"]
+                .as_f64()
+                .map(|ms| ms * value["Actual Loops"].as_f64().unwrap_or(1.)),
             fields: value,
         });
         if let Some(Value::Array(children)) = children {
@@ -124,7 +126,8 @@ impl Plan {
         )?;
         let peak = nodes.iter().map(Node::metric).fold(0., f64::max);
         Ok(Self {
-            json,
+            raw: json,
+            xml: false,
             sql,
             nodes,
             peak,
@@ -150,6 +153,7 @@ impl Plan {
 
 fn load(
     source: &Source,
+    session: &db::console::Session,
     statement: &editor::Statement,
     analyze: bool,
     cancel: &db::Cancel,
@@ -163,8 +167,13 @@ fn load(
         },
         || {
             ensure!(!statement.request.text().is_empty(), tr::enter_select());
-            let (value, ns) = db::pg::plan(source, &statement.request, analyze, cancel)?;
-            Ok((Plan::parse(value, statement.original_sql())?, ns))
+            let (data, ns) = session.plan(source, &statement.request, analyze, cancel)?;
+            let sql = statement.original_sql();
+            let plan = match data {
+                db::console::Plan::Postgres(value) => Plan::parse(value, sql)?,
+                db::console::Plan::SqlServer(xml) => mssql::parse(xml, sql)?,
+            };
+            Ok((plan, ns))
         },
         |(plan, _)| plan.nodes.len(),
     )
@@ -174,13 +183,19 @@ impl Workspace {
     pub(super) fn explain_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let id = self.doc().id;
+        let ms = self.source.dialect() == editor::Dialect::Ms;
         Button::new("explain")
             .ghost()
             .small()
             .label(tr::plan())
             .icon(IconName::ChevronDown)
             .dropdown_menu_with_anchor(Corner::TopLeft, move |mut menu, _, _| {
-                for (title, analyze) in [(tr::estimate(), false), (tr::analyze(), true)] {
+                let titles = if ms {
+                    [tr::ms_estimate(), tr::ms_actual()]
+                } else {
+                    [tr::estimate(), tr::analyze()]
+                };
+                for (title, analyze) in [(titles[0], false), (titles[1], true)] {
                     let view = view.clone();
                     menu = menu.item(PopupMenuItem::new(title).on_click(move |_, w, cx| {
                         let _ = view.update(cx, |s, cx| {
@@ -201,6 +216,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let source = self.source.clone();
+        let Content::Sql(console) = &self.doc().content else {
+            return;
+        };
+        let session = console.session.clone();
         let cancel = self.start_job(self.active, cx);
         let doc = self.doc_mut();
         let id = doc.id;
@@ -210,7 +229,7 @@ impl Workspace {
             ..Default::default()
         };
         let task = cx.background_executor().spawn(async move {
-            load(&source, &statement, analyze, &cancel)
+            load(&source, &session, &statement, analyze, &cancel)
                 .map_err(|e| statement.problem(e, cancel.requested()))
         });
         cx.spawn(async move |this, cx| {
@@ -254,7 +273,8 @@ impl Workspace {
                 return col().size_full().child(bar).child(message.p_4());
             }
         };
-        let analyzed = plan.nodes[0].time.is_some();
+        let analyzed = plan.nodes.iter().any(|n| n.rows.is_some());
+        let timed = plan.nodes.iter().any(|n| n.time.is_some());
         let summary = |name: &str, ms: f64| {
             row()
                 .gap_1()
@@ -280,10 +300,10 @@ impl Workspace {
                 bar.child(div().text_color(p.muted).child(tr::estimate_only()))
             })
             .child(
-                p.button("copy-plan", "copy", "JSON")
+                p.button("copy-plan", "copy", if plan.xml { "XML" } else { "JSON" })
                     .on_click(cx.listener(|s, _, _, cx| {
                         if let PlanState::Ready(plan) = &s.doc().output.plan.state {
-                            cx.write_to_clipboard(ClipboardItem::new_string(plan.json.clone()));
+                            cx.write_to_clipboard(ClipboardItem::new_string(plan.raw.clone()));
                         }
                     })),
             );
@@ -300,7 +320,7 @@ impl Workspace {
             .when(analyzed, |r| {
                 r.child(num(tr::actual(), 79.)).child(num(tr::loops(), 65.))
             })
-            .child(num(if analyzed { tr::time_ms() } else { tr::cost() }, 165.));
+            .child(num(if timed { tr::time_ms() } else { tr::cost() }, 165.));
         let visible = plan.visible(&panel.collapsed);
         let list = uniform_list(
             ("plan-nodes", self.doc().id),
@@ -488,7 +508,7 @@ impl Workspace {
                 .text_color(p.muted)
                 .text_size(px(12.))
                 .child(div().flex_1().truncate().child(plan.sql.replace('\n', " ")))
-                .child(if analyzed {
+                .child(if analyzed && !plan.xml {
                     tr::plan_hint()
                 } else {
                     tr::node_hint()

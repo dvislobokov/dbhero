@@ -76,6 +76,8 @@ impl Workspace {
         let hint = if out.all {
             if doc.table_index().is_some() {
                 tr::export_table_hint()
+            } else if out.grid.request.snapshot.is_some() {
+                tr::export_snapshot()
             } else {
                 tr::export_all()
             }

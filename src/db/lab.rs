@@ -2,6 +2,7 @@
 use super::server::{Engine, Options, Tls};
 use super::*;
 use crate::export::{self, Format, Progress, Rows};
+mod console;
 
 fn port(name: &str, default: u16) -> Result<u16> {
     let Some(value) = std::env::var_os(name) else {
@@ -35,6 +36,8 @@ pub(super) fn network(engine: Engine) -> Result<Source> {
         ca: None,
         connect_timeout: 6,
         statement_timeout: 15000,
+        windows_auth: false,
+        shared_memory: false,
     };
     o.prepare(engine, "dbhero", &std::env::var("DBHERO_PASSWORD")?)
 }

@@ -36,7 +36,10 @@ impl Provider {
                 let Content::Sql(c) = &doc.content else {
                     return None;
                 };
-                Some((v.language.clone(), c.schema.clone()))
+                Some((
+                    v.language.clone(),
+                    c.completion_schema(&v.catalog.namespace),
+                ))
             })
             .ok()
             .flatten()

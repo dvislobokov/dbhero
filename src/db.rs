@@ -14,6 +14,7 @@ pub mod access;
 pub mod alter;
 pub mod browse;
 pub mod catalog;
+pub mod console;
 pub mod create;
 pub mod edit;
 mod execution;
@@ -44,7 +45,7 @@ pub enum Source {
     Postgres(std::sync::Arc<pg::Profile>),
     Server(std::sync::Arc<server::Profile>),
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Null,
     Number,
@@ -53,7 +54,7 @@ pub enum Kind {
     Binary,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Cell {
     pub text: String,
     pub kind: Kind,
@@ -103,6 +104,7 @@ pub enum Temporal {
 }
 
 pub trait RowSink {
+    fn affected(&mut self, _n: u64) {}
     fn temporal_columns(&mut self, _types: Vec<Option<Temporal>>) {}
     fn columns(&mut self, names: Vec<String>) -> Result<()>;
     fn row(&mut self, cells: Vec<Cell>) -> Result<()>;
@@ -343,7 +345,6 @@ impl Source {
         matches!(self, Self::Postgres(_))
     }
 
-    // Only the confirmed table editor and designer use a writable connection.
     // Never recreate a database that was moved or deleted after it was opened.
     fn sqlite_for_write(&self) -> Result<Connection> {
         let conn = match self {
@@ -598,17 +599,7 @@ impl Source {
                 seen += 1;
                 continue;
             }
-            let mut cells = Vec::with_capacity(count);
-            for i in 0..count {
-                cells.push(match row.get_ref(i)? {
-                    ValueRef::Null => Cell::new("NULL", Kind::Null),
-                    ValueRef::Integer(n) => Cell::new(n.to_string(), Kind::Number),
-                    ValueRef::Real(n) => Cell::new(n.to_string(), Kind::Number),
-                    ValueRef::Text(s) => Cell::new(String::from_utf8_lossy(s), Kind::Text),
-                    ValueRef::Blob(b) => Cell::binary(b),
-                });
-            }
-            sink.row(cells)?;
+            sink.row(sqlite_cells(row, count)?)?;
             seen += 1;
             if preview && seen > read.offset + read.limit {
                 break;
@@ -617,6 +608,19 @@ impl Source {
         }
         Ok(namespace)
     }
+}
+fn sqlite_cells(row: &rusqlite::Row<'_>, count: usize) -> Result<Vec<Cell>> {
+    (0..count)
+        .map(|i| {
+            Ok(match row.get_ref(i)? {
+                ValueRef::Null => Cell::null(),
+                ValueRef::Integer(n) => Cell::new(n.to_string(), Kind::Number),
+                ValueRef::Real(n) => Cell::new(n.to_string(), Kind::Number),
+                ValueRef::Text(s) => Cell::new(String::from_utf8_lossy(s), Kind::Text),
+                ValueRef::Blob(b) => Cell::binary(b),
+            })
+        })
+        .collect()
 }
 #[cfg(test)]
 mod lab;

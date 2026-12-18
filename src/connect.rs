@@ -43,6 +43,8 @@ enum ClientCert {
 }
 struct Form {
     driver: usize,
+    windows_auth: bool,
+    shared_memory: bool,
     fields: Vec<Entity<InputState>>,
     tab: Tab,
     mode: Mode,
@@ -115,6 +117,8 @@ impl Form {
         Self {
             fields,
             driver: 2,
+            windows_auth: false,
+            shared_memory: false,
             tab: Tab::General,
             mode: defaults.mode,
             identity: ClientCert::Off,
@@ -193,20 +197,33 @@ impl Form {
             }
             driver => {
                 let engine = Engine::from_id(driver).context(tr::driver_unavailable())?;
-                secrets.user = text(User);
-                secrets.password = val(Password);
+                if !self.windows_auth {
+                    secrets.user = text(User);
+                    secrets.password = val(Password);
+                }
                 let ca = text(Ca);
                 let tls = match self.mode {
+                    _ if self.shared_memory => Tls::Disable,
                     Mode::Require => Tls::Require,
                     Mode::Disable => Tls::Disable,
                     _ => Tls::VerifyFull,
                 };
                 if name.is_empty() {
-                    name = format!("{} @ {}", text(Database), text(Host));
+                    let mut label = text(Database);
+                    if label.is_empty() && engine == Engine::Ms {
+                        label = "SQL Server".into();
+                    }
+                    name = format!("{label} @ {}", text(Host));
                 }
                 let options = ServerOptions {
                     host: text(Host),
-                    port: text(Port).parse().context(tr::check_port())?,
+                    port: if self.shared_memory {
+                        engine.port()
+                    } else {
+                        text(Port).parse().context(tr::check_port())?
+                    },
+                    windows_auth: self.windows_auth,
+                    shared_memory: self.shared_memory,
                     database: text(Database),
                     tls,
                     ca: (tls == Tls::VerifyFull && !ca.is_empty()).then(|| ca.into()),
@@ -237,6 +254,8 @@ impl Form {
         f.driver = profile.driver();
         match &profile.settings {
             Settings::Mysql(o) | Settings::Mssql(o) | Settings::Mariadb(o) => {
+                f.windows_auth = o.windows_auth;
+                f.shared_memory = o.shared_memory;
                 set(Host, o.host.clone());
                 set(Port, o.port.to_string());
                 set(Database, o.database.clone());
@@ -248,6 +267,7 @@ impl Form {
                     set(Ca, path.to_string_lossy().into_owned());
                 }
                 f.mode = match o.tls {
+                    _ if o.shared_memory => Mode::VerifyFull,
                     Tls::Disable => Mode::Disable,
                     Tls::Require => Mode::Require,
                     Tls::VerifyFull => Mode::VerifyFull,
@@ -308,6 +328,10 @@ impl Form {
                     }
                 };
             }
+        }
+        if f.driver == Engine::Ms.id() {
+            f.field(Database)
+                .update(cx, |v, cx| v.set_placeholder(tr::ms_default_db(), w, cx));
         }
         f
     }
@@ -665,9 +689,12 @@ impl Render for Manager {
                                         s.form.field(Port).update(cx, |v, cx| {
                                             v.set_value(engine.port().to_string(), w, cx)
                                         });
-                                        s.form
-                                            .field(Database)
-                                            .update(cx, |v, cx| v.set_value("", w, cx));
+                                        s.form.field(Database).update(cx, |v, cx| {
+                                            v.set_value("", w, cx);
+                                            if engine == Engine::Ms {
+                                                v.set_placeholder(tr::ms_default_db(), w, cx);
+                                            }
+                                        });
                                     }
                                     s.editing = None;
                                     s.remember = true;
@@ -739,6 +766,9 @@ impl Render for Manager {
                 (Tab::Tls, "SSL / TLS", "shield"),
                 (Tab::Advanced, tr::advanced(), "settings"),
             ] {
+                if f.shared_memory && tab == Tab::Tls {
+                    continue;
+                }
                 tabs = tabs.child(
                     p.button(name, icon, name)
                         .h(px(36.))
@@ -757,7 +787,11 @@ impl Render for Manager {
                     div()
                         .font_family(crate::ui::code_font())
                         .text_color(p.muted)
-                        .child(f.mode.name()),
+                        .child(if f.shared_memory {
+                            "LPC"
+                        } else {
+                            f.mode.name()
+                        }),
                 ),
             );
         }
@@ -785,18 +819,80 @@ impl Render for Manager {
             }
             _ => match f.tab {
                 Tab::General => {
-                    panel = panel
-                        .child(field(Name, tr::name()))
-                        .child(field(Host, tr::host()))
-                        .child(field(Port, tr::port()))
-                        .child(field(Database, tr::database()))
-                        .child(field(User, tr::username()))
-                        .child(field(Password, tr::password()))
-                        .child(tip(if f.driver == 2 {
-                            tr::credentials_hint()
+                    panel = panel.child(field(Name, tr::name()));
+                    let mssql = f.driver == Engine::Ms.id();
+                    if mssql && (cfg!(windows) || f.windows_auth || f.shared_memory) {
+                        let mut protocols =
+                            row().child(div().w(px(150.)).child(tr::ms_transport()));
+                        for (local, label) in [(false, "TCP/IP"), (true, tr::ms_local())] {
+                            protocols = protocols.child(
+                                p.button(("ms-protocol", local as usize), "", label)
+                                    .when(f.shared_memory == local, |d| {
+                                        d.bg(p.selected).text_color(p.blue)
+                                    })
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        if !s.busy && (!local || cfg!(windows)) {
+                                            s.form.shared_memory = local;
+                                            s.form.message.clear();
+                                            cx.notify();
+                                        }
+                                    })),
+                            );
+                        }
+                        panel = panel.child(protocols);
+                    }
+                    panel = panel.child(field(
+                        Host,
+                        if f.shared_memory {
+                            tr::ms_instance()
                         } else {
-                            tr::server_access_hint()
-                        }))
+                            tr::host()
+                        },
+                    ));
+                    if f.shared_memory {
+                        panel = panel.child(tip(tr::ms_local_hint()));
+                    } else {
+                        panel = panel.child(field(Port, tr::port()));
+                    }
+                    panel = panel.child(field(Database, tr::database()));
+                    if mssql && (cfg!(windows) || f.windows_auth) {
+                        let mut methods = row().child(div().w(px(150.)).child(tr::ms_auth()));
+                        for (windows, label) in [(false, "SQL Server"), (true, "Windows")] {
+                            methods = methods.child(
+                                p.button(("ms-auth", windows as usize), "", label)
+                                    .when(f.windows_auth == windows, |d| {
+                                        d.bg(p.selected).text_color(p.blue)
+                                    })
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        if !s.busy && (!windows || cfg!(windows)) {
+                                            s.form.windows_auth = windows;
+                                            if windows {
+                                                for field in [User, Password] {
+                                                    s.form
+                                                        .field(field)
+                                                        .update(cx, |v, cx| v.set_value("", w, cx));
+                                                }
+                                            }
+                                            s.form.message.clear();
+                                            cx.notify();
+                                        }
+                                    })),
+                            );
+                        }
+                        panel = panel.child(methods);
+                    }
+                    if f.windows_auth {
+                        panel = panel.child(tip(tr::ms_integrated_hint()));
+                    } else {
+                        panel = panel
+                            .child(field(User, tr::username()))
+                            .child(field(Password, tr::password()))
+                            .child(tip(if f.driver == 2 {
+                                tr::credentials_hint()
+                            } else {
+                                tr::server_access_hint()
+                            }));
+                    }
                 }
                 Tab::Tls => {
                     let mut modes = row().gap_1().flex_none();

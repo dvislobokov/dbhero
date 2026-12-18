@@ -1,5 +1,69 @@
 use super::*;
 
+fn script(sql: &str, dialect: Dialect) -> Vec<&str> {
+    context::batches(sql, dialect)
+        .into_iter()
+        .map(|r| &sql[r])
+        .collect()
+}
+
+#[test]
+fn sql_server_respects_batches_and_separates_showplan_commands() {
+    let sql = "SET SHOWPLAN_ALL ON;\r\nSELECT * FROM dbo.SomeView;\r\nSET SHOWPLAN_ALL OFF;";
+    assert_eq!(
+        script(sql, Ms),
+        [
+            "SET SHOWPLAN_ALL ON;",
+            "SELECT * FROM dbo.SomeView;",
+            "SET SHOWPLAN_ALL OFF;"
+        ]
+    );
+    assert_eq!(
+        statement(sql, sql.find("SomeView").unwrap(), Ms),
+        "SELECT * FROM dbo.SomeView;"
+    );
+    let sql = "set showplan_xml on\nselect N'GO; SET SHOWPLAN_TEXT OFF'\nset showplan_xml off";
+    assert_eq!(
+        script(sql, Ms),
+        [
+            "set showplan_xml on",
+            "select N'GO; SET SHOWPLAN_TEXT OFF'",
+            "set showplan_xml off"
+        ]
+    );
+    let sql = "DECLARE @v int = 1; SELECT @v;\nGO -- next\nSELECT [go];\nGo\n";
+    assert_eq!(
+        script(sql, Ms),
+        ["DECLARE @v int = 1; SELECT @v;", "SELECT [go];"]
+    );
+    let sql = "CREATE OR ALTER PROCEDURE dbo.p AS BEGIN SELECT 1; SELECT 2; END;\nGO\nEXEC dbo.p;";
+    assert_eq!(script(sql, Ms).len(), 2);
+    assert_eq!(
+        statement(sql, sql.find("SELECT 2").unwrap(), Ms),
+        &sql[..sql.find('\n').unwrap()]
+    );
+}
+
+#[test]
+fn compound_bodies_stay_together_in_scripts() {
+    let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN INSERT INTO b VALUES (CASE WHEN new.i=0 THEN 1 ELSE 2 END); UPDATE c SET i=1; END;";
+    assert_eq!(
+        script(&format!("{trigger} SELECT 3;"), Sqlite),
+        [trigger, "SELECT 3;"]
+    );
+    let body = "CREATE PROCEDURE p() BEGIN IF 1 THEN SELECT 1; END IF; SELECT 2; END;";
+    for dialect in [Mysql, Maria] {
+        assert_eq!(
+            script(&format!("{body} CALL p();"), dialect),
+            [body, "CALL p();"]
+        );
+    }
+    assert_eq!(
+        script("DO $$ BEGIN PERFORM 1; END $$; SELECT 1;", Pg).len(),
+        2
+    );
+}
+
 #[test]
 fn cursor_picks_one_statement_across_quotes_and_comments() {
     let sql = "SELECT 'один;два';\n-- ;\nSELECT $tag$;три$tag$ /* ; */;\nSELECT 4;  ";

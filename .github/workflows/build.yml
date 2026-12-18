@@ -82,7 +82,7 @@ jobs:
 
       # Keep symbols for the panic log test, reuse release dependencies for the app.
       - name: Run tests
-        run: cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero
+        run: cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero ${{ runner.os == 'Windows' && '--features ui-tests' || '' }}
 
       - name: Test PostgreSQL, MariaDB, MySQL and SQL Server
         if: runner.os == 'Linux' && (inputs.test_drivers || (github.event_name == 'push' && github.ref_type == 'tag'))

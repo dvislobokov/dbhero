@@ -91,7 +91,9 @@ impl Workspace {
         }
         let key = e.keystroke.key.as_str();
         let m = e.keystroke.modifiers;
-        if key == "c" && m.secondary() {
+        if (matches!(key, "c" | "с" | "С") && m.secondary() && !m.alt)
+            || (key == "insert" && m.control && !m.alt && !m.shift)
+        {
             self.copy_area(m.shift, cx);
             return true;
         }
@@ -116,7 +118,7 @@ impl Workspace {
         let n = ids.iter().position(|&id| id == i).unwrap_or(0);
         let out = &mut self.doc_mut().output;
         match key {
-            "a" if m.secondary() => {
+            "a" | "ф" | "Ф" if m.secondary() && !m.alt => {
                 out.anchor = Some((ids[0], cols[0]));
                 out.selected = Some((*ids.last().unwrap(), cols[last]));
             }

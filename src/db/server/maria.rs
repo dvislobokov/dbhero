@@ -73,6 +73,39 @@ pub(super) fn metadata(conn: &mut Conn, sql: &str, params: &[&str]) -> Result<Ve
         .collect())
 }
 
+pub(super) fn register<'a>(
+    p: &Arc<Profile>,
+    conn: &Conn,
+    cancel: &'a Cancel,
+) -> Result<execution::Registration<'a>> {
+    let id = conn.connection_id();
+    let control = p.clone();
+    cancel.register(move || {
+        if connect(&control)
+            .and_then(|mut c| Ok(c.query_drop(format!("KILL QUERY {id}"))?))
+            .is_err()
+        {
+            tracing::warn!("Failed to cancel MySQL query");
+        }
+    })
+}
+
+pub(super) fn types(columns: &[mysql::Column]) -> Vec<Option<Temporal>> {
+    use mysql::consts::ColumnType::*;
+    columns
+        .iter()
+        .map(|column| match column.column_type() {
+            MYSQL_TYPE_DATE | MYSQL_TYPE_NEWDATE => Some(Temporal::Date),
+            MYSQL_TYPE_TIME | MYSQL_TYPE_TIME2 => Some(Temporal::Time),
+            MYSQL_TYPE_DATETIME
+            | MYSQL_TYPE_DATETIME2
+            | MYSQL_TYPE_TIMESTAMP
+            | MYSQL_TYPE_TIMESTAMP2 => Some(Temporal::Timestamp),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn scan(
     p: &Arc<Profile>,
     conn: &mut Conn,
@@ -81,16 +114,7 @@ pub(super) fn scan(
     cancel: &Cancel,
     sink: &mut dyn RowSink,
 ) -> Result<()> {
-    let id = conn.connection_id();
-    let control = p.clone();
-    let _registration = cancel.register(move || {
-        if connect(&control)
-            .and_then(|mut c| Ok(c.query_drop(format!("KILL QUERY {id}"))?))
-            .is_err()
-        {
-            tracing::warn!("Failed to cancel MySQL query");
-        }
-    })?;
+    let _registration = register(p, conn, cancel)?;
     conn.query_drop("START TRANSACTION READ ONLY")?;
     if preview && read.browse.is_none() {
         conn.query_drop(format!("SET SESSION sql_select_limit = {}", read.end()?))?;
@@ -111,24 +135,7 @@ pub(super) fn scan(
     ensure!(!columns.is_empty(), tr::one_statement());
     sink.columns(columns.iter().map(|c| c.name_str().into_owned()).collect())?;
     if preview {
-        use mysql::consts::ColumnType::*;
-        sink.temporal_columns(
-            columns
-                .iter()
-                .map(|column| {
-                    match column.column_type() {
-                        MYSQL_TYPE_DATE | MYSQL_TYPE_NEWDATE => Some(Temporal::Date),
-                        MYSQL_TYPE_TIME | MYSQL_TYPE_TIME2 => Some(Temporal::Time),
-                        // MySQL reports TIMESTAMP in the session time zone without an offset.
-                        MYSQL_TYPE_DATETIME
-                        | MYSQL_TYPE_DATETIME2
-                        | MYSQL_TYPE_TIMESTAMP
-                        | MYSQL_TYPE_TIMESTAMP2 => Some(Temporal::Timestamp),
-                        _ => None,
-                    }
-                })
-                .collect(),
-        );
+        sink.temporal_columns(types(&columns));
     }
     let skip = if preview && read.browse.is_none() {
         read.offset
@@ -156,7 +163,7 @@ pub(super) fn scan(
     Ok(())
 }
 
-fn cell(value: Value, col: &mysql::Column) -> Cell {
+pub(super) fn cell(value: Value, col: &mysql::Column) -> Cell {
     use mysql::consts::ColumnType::*;
     match value {
         Value::NULL => Cell::null(),

@@ -23,6 +23,7 @@ enum Action {
     Data,
     Structure,
     Ddl,
+    Script(bool),
     RefreshTable,
     ReloadGroup,
 }
@@ -323,7 +324,11 @@ impl Shell {
                     if !t.comment.is_empty() {
                         menu = menu.item(copy(tr::copy_table_comment(), t.comment.clone()));
                     }
-                    if !t.ddl.is_empty() {
+                    if dialect == crate::editor::Dialect::Ms {
+                        menu = menu
+                            .item(item(tr::script_console(), Script(false)))
+                            .item(item(tr::copy_ddl(), Script(true)));
+                    } else if !t.ddl.is_empty() {
                         menu = menu
                             .item(item(tr::open_ddl(), Ddl))
                             .item(copy(tr::copy_ddl(), t.ddl.clone()));
@@ -344,6 +349,11 @@ impl Shell {
                     if let Some(Ok(page)) = v.catalog.groups.get(&k)
                         && let Some((name, detail)) = page.items.get(n)
                     {
+                        if dialect == crate::editor::Dialect::Ms {
+                            menu = menu
+                                .item(item(tr::script_console(), Script(false)))
+                                .item(item(tr::copy_ddl(), Script(true)));
+                        }
                         menu = menu
                             .item(item(tr::view_definition(), Definition))
                             .item(copy(tr::copy_signature(), name.clone()))
@@ -442,6 +452,64 @@ impl Shell {
                     .update(cx, |v, cx| v.open_monitor(None, w, cx))
             }
             Connections => self.manage(w, cx),
+            Script(copy) => {
+                self.select(s, w, cx);
+                self.sessions[s].view.update(cx, |v, cx| match node {
+                    Table(i) | Group(i, _) | Member(i, ..) => {
+                        let t = &v.tables[i];
+                        let schema = t.schema.clone();
+                        let name = t.name.clone();
+                        let trigger = node
+                            .member(t)
+                            .filter(|(group, _)| *group == db::TRIGGER)
+                            .map(|(_, name)| name);
+                        let title = format!("{}.{}", schema, trigger.as_ref().unwrap_or(&name));
+                        v.object_script(
+                            title,
+                            copy,
+                            move |source| {
+                                let table = source.describe(&schema, &name)?;
+                                if let Some(trigger) = trigger {
+                                    return Ok(table
+                                        .groups
+                                        .into_iter()
+                                        .filter(|g| g.title == db::TRIGGER)
+                                        .flat_map(|g| g.items)
+                                        .find(|(name, _)| name == &trigger)
+                                        .map(|(_, ddl)| ddl)
+                                        .unwrap_or_default());
+                                }
+                                Ok(table.ddl)
+                            },
+                            w,
+                            cx,
+                        );
+                    }
+                    Entry(key, n) => {
+                        let Some(schema) = key.0.name(&v.catalog) else {
+                            return;
+                        };
+                        let Some(object) = v
+                            .catalog
+                            .groups
+                            .get(&key)
+                            .and_then(|r| r.as_ref().ok())
+                            .and_then(|entries| entries.object(n, schema, key.1))
+                        else {
+                            return;
+                        };
+                        let title = format!("{}.{}", schema, object.name);
+                        v.object_script(
+                            title,
+                            copy,
+                            move |source| object.definition(source),
+                            w,
+                            cx,
+                        );
+                    }
+                    _ => {}
+                })
+            }
             Close => self.close(s, w, cx),
             Reload => self.sessions[s]
                 .view

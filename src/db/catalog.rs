@@ -317,6 +317,9 @@ impl Entries {
 impl Object {
     pub fn definition(&self, source: &Source) -> Result<String> {
         match source {
+            Source::Server(p) if p.engine == server::Engine::Ms => {
+                p.ms_object_script(&self.schema, &self.name, self.kind)
+            }
             Source::Server(_) if matches!(self.kind, Functions | Procedures) => {
                 source.routine_definition(&self.schema, &self.name)
             }

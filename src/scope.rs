@@ -7,6 +7,24 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
+impl documents::Console {
+    // SQL can change the session's search path, including inside a transaction.
+    // A choice made in the picker wins until this session applies it.
+    pub(super) fn live_namespace(&self) -> Option<db::Namespace> {
+        self.session
+            .status()
+            .filter(|s| s.schema_revision == self.schema_revision)
+            .map(|s| s.namespace)
+    }
+
+    pub(super) fn completion_schema(&self, catalog: &db::Namespace) -> Option<String> {
+        match self.live_namespace() {
+            Some(ns) if ns.path != catalog.path || self.schema.is_some() => ns.current,
+            _ => self.schema.clone(),
+        }
+    }
+}
+
 impl Workspace {
     pub fn set_schema(&mut self, schema: Option<String>, w: &mut Window, cx: &mut Context<Self>) {
         if !self.source.pg() || self.doc().busy() {
@@ -15,6 +33,7 @@ impl Workspace {
         self.dismiss_completion(cx);
         if let Some(console) = self.doc_mut().sql_mut() {
             console.schema = schema;
+            console.schema_revision += 1;
             console.editor.update(cx, |input, cx| input.focus(w, cx));
             self.save_tabs_later(cx);
             cx.notify();
@@ -27,9 +46,11 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = self.palette();
-        let ns = &self.catalog.namespace;
+        let live = console.live_namespace();
+        let ns = live.as_ref().unwrap_or(&self.catalog.namespace);
         let selected = console.schema.clone();
-        let schema = selected.as_deref().or(ns.current.as_deref()).unwrap_or("—");
+        let pending = selected.as_deref().filter(|_| live.is_none());
+        let schema = pending.or(ns.current.as_deref()).unwrap_or("—");
         let mut detail = format!(
             "{} · {} · {}",
             self.source.dialect().label(),
@@ -44,12 +65,11 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join(" → ");
         if self.source.pg() {
-            let path = selected
-                .as_deref()
+            let path = pending
                 .map(db::quote)
                 .unwrap_or_else(|| ns.configured.clone());
             detail.push_str(&format!("\nsearch_path = {path}"));
-            if selected.is_none() {
+            if pending.is_none() {
                 detail.push_str(&format!("\n{resolved}"));
             }
         }

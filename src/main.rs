@@ -197,7 +197,10 @@ impl Workspace {
                                 })),
                         )
                     })
-                    .when(self.source.pg(), |bar| bar.child(self.explain_button(cx)))
+                    .when(
+                        self.source.pg() || self.source.dialect() == editor::Dialect::Ms,
+                        |bar| bar.child(self.explain_button(cx)),
+                    )
                     .child(
                         p.button("format", "format", "")
                             .px_1()
@@ -326,15 +329,31 @@ impl Render for Workspace {
                         tr::edit_active()
                     } else if self.doc().busy() {
                         tr::executing()
+                    } else if self.doc().is_sql() {
+                        match self.doc().session_status() {
+                            Some(state) if state.transaction => tr::console_transaction(),
+                            Some(state) => state.showplan.unwrap_or_else(|| tr::console_live()),
+                            None => tr::console_idle(),
+                        }
                     } else if matches!(self.source, Source::Demo(_)) {
                         tr::demo()
                     } else if self.editable_table(cx) {
                         tr::edit_manual()
-                    } else if self.doc().is_sql() {
-                        tr::read_only_console()
                     } else {
                         tr::read_only()
                     })
+                    .when(
+                        !self.doc().busy() && self.doc().session_status().is_some(),
+                        |bar| {
+                            bar.child(
+                                p.button("disconnect-console", "close", tr::console_disconnect())
+                                    .text_color(p.muted)
+                                    .on_click(
+                                        cx.listener(|s, _, w, cx| s.disconnect_console(w, cx)),
+                                    ),
+                            )
+                        },
+                    )
                     .child(
                         div()
                             .text_color(p.muted)
@@ -435,6 +454,37 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn init_components(cx: &mut App) {
+    gpui_component::init(cx);
+    editor::init(cx);
+    designer::init(cx);
+    results::init(cx);
+    #[cfg(target_os = "linux")]
+    ui::select_code_font(cx);
+    LanguageRegistry::singleton().register(
+        "sql",
+        &LanguageConfig::new(
+            "sql",
+            tree_sitter_sequel::LANGUAGE.into(),
+            vec![],
+            tree_sitter_sequel::HIGHLIGHTS_QUERY,
+            "",
+            "",
+        ),
+    );
+    LanguageRegistry::singleton().register(
+        "javascript",
+        &LanguageConfig::new(
+            "javascript",
+            tree_sitter_javascript::LANGUAGE.into(),
+            vec![],
+            tree_sitter_javascript::HIGHLIGHT_QUERY,
+            "",
+            "",
+        ),
+    );
+}
+
 fn main() {
     if std::env::args_os()
         .nth(1)
@@ -445,33 +495,7 @@ fn main() {
     }
     logging::init();
     Application::new().with_assets(Icons).run(|cx| {
-        gpui_component::init(cx);
-        designer::init(cx);
-        results::init(cx);
-        #[cfg(target_os = "linux")]
-        ui::select_code_font(cx);
-        LanguageRegistry::singleton().register(
-            "sql",
-            &LanguageConfig::new(
-                "sql",
-                tree_sitter_sequel::LANGUAGE.into(),
-                vec![],
-                tree_sitter_sequel::HIGHLIGHTS_QUERY,
-                "",
-                "",
-            ),
-        );
-        LanguageRegistry::singleton().register(
-            "javascript",
-            &LanguageConfig::new(
-                "javascript",
-                tree_sitter_javascript::LANGUAGE.into(),
-                vec![],
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-                "",
-                "",
-            ),
-        );
+        init_components(cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 tracing::info!("Закрытие DB Hero");

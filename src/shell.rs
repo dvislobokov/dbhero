@@ -185,6 +185,7 @@ impl Shell {
             return false;
         }
         let pending = docs().any(|d| d.output.pending_edits());
+        let transaction = docs().any(Document::transaction_open);
         let mut saved = true;
         for session in &self.sessions {
             saved &= session.view.update(cx, |v, cx| v.flush_tabs(cx));
@@ -193,10 +194,13 @@ impl Shell {
             .sessions
             .iter()
             .any(|session| session.view.read(cx).docs.iter().any(|d| d.busy()));
-        if saved && !busy && !pending && !draft && !admin_draft {
+        if saved && !busy && !pending && !draft && !admin_draft && !transaction {
             return true;
         }
         let mut notices = Vec::new();
+        if transaction {
+            notices.push(tr::console_discard_detail());
+        }
         if admin_draft {
             notices.push(tr::admin_unsaved());
         }
@@ -245,6 +249,7 @@ impl Shell {
             return;
         }
         let pending = docs().any(|d| d.output.pending_edits());
+        let transaction = docs().any(Document::transaction_open);
         let mut saved = true;
         for session in self.sessions.iter().filter(|s| s.belongs_to(id)) {
             saved &= session.view.update(cx, |v, cx| v.flush_tabs(cx));
@@ -258,6 +263,11 @@ impl Shell {
             format!("{message} {}", tr::edit_unsaved())
         } else {
             message.to_owned()
+        };
+        let message = if transaction {
+            format!("{message} {}", tr::console_discard_detail())
+        } else {
+            message
         };
         let reply = w.prompt(
             PromptLevel::Warning,

@@ -11,7 +11,9 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-mod context;
+pub(crate) mod context;
+mod shortcuts;
+pub(crate) use shortcuts::init;
 mod definition;
 mod draft;
 pub use definition::Definition;

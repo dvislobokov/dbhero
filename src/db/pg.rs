@@ -1,9 +1,12 @@
 use super::*;
 use crate::i18n as tr;
 use postgres::{
-    Client, Config, SimpleQueryMessage,
+    Client, SimpleQueryMessage,
     config::{ChannelBinding, SslMode},
 };
+use tokio_postgres::Config;
+mod console;
+pub(super) use console::Console;
 use std::{net::IpAddr, sync::Arc};
 use tokio_postgres_rustls::MakeRustlsConnect;
 mod tls;
@@ -112,10 +115,7 @@ impl Options {
             .user(&self.user)
             .application_name(&self.app_name)
             .connect_timeout(Duration::from_secs(self.connect_timeout.into()))
-            .options(&format!(
-                "-c default_transaction_read_only=on -c statement_timeout={}",
-                self.statement_timeout
-            ))
+            .options(format!("-c statement_timeout={}", self.statement_timeout))
             .channel_binding(self.binding)
             .keepalives(self.keepalive > 0);
         if self.keepalive > 0 {
@@ -140,7 +140,13 @@ pub(super) fn connect(src: &Source) -> Result<Client> {
     let Source::Postgres(profile) = src else {
         bail!(tr::expect_pg())
     };
-    let mut config = profile.config.clone();
+    // Catalog reads and table previews keep their read-only default. A console
+    // uses the login's own transaction settings.
+    let mut config = postgres::Config::from(profile.config.clone());
+    config.options(&format!(
+        "-c default_transaction_read_only=on {}",
+        profile.config.get_options().unwrap_or_default()
+    ));
     tracing::debug!(sslmode = profile.mode.name(), "Подключение PostgreSQL");
     if matches!(profile.mode, Mode::Disable | Mode::Allow) {
         match config.ssl_mode(SslMode::Disable).connect(postgres::NoTls) {
@@ -239,6 +245,7 @@ pub(crate) fn explain(src: &Source, sql: &str, analyze: bool) -> Result<serde_js
     plan(src, &sql.into(), analyze, &Cancel::default()).map(|r| r.0)
 }
 
+#[cfg(test)]
 pub(crate) fn plan(
     src: &Source,
     request: &Read,
@@ -265,6 +272,30 @@ pub(crate) fn plan(
     Ok((row.try_get(0)?, ns))
 }
 
+fn temporal(ty: &postgres::types::Type) -> Option<Temporal> {
+    use postgres::types::Type;
+    match *ty {
+        Type::DATE => Some(Temporal::Date),
+        Type::TIME => Some(Temporal::Time),
+        Type::TIMETZ => Some(Temporal::TimeWithZone),
+        Type::TIMESTAMP => Some(Temporal::Timestamp),
+        Type::TIMESTAMPTZ => Some(Temporal::TimestampWithZone),
+        _ => None,
+    }
+}
+
+fn kind(ty: &postgres::types::Type) -> Kind {
+    use postgres::types::Type;
+    match *ty {
+        Type::BOOL => Kind::Bool,
+        Type::BYTEA => Kind::Binary,
+        Type::INT2 | Type::INT4 | Type::INT8 | Type::FLOAT4 | Type::FLOAT8 | Type::NUMERIC => {
+            Kind::Number
+        }
+        _ => Kind::Text,
+    }
+}
+
 pub(super) fn scan(
     src: &Source,
     read: &Read,
@@ -272,7 +303,6 @@ pub(super) fn scan(
     cancel: &Cancel,
     sink: &mut dyn RowSink,
 ) -> Result<Namespace> {
-    use postgres::types::Type;
     let mut client = connect(src)?;
     let _registration = register(src, &client, cancel)?;
     let mut tx = client.build_transaction().read_only(true).start()?;
@@ -299,14 +329,7 @@ pub(super) fn scan(
             statement
                 .columns()
                 .iter()
-                .map(|column| match *column.type_() {
-                    Type::DATE => Some(Temporal::Date),
-                    Type::TIME => Some(Temporal::Time),
-                    Type::TIMETZ => Some(Temporal::TimeWithZone),
-                    Type::TIMESTAMP => Some(Temporal::Timestamp),
-                    Type::TIMESTAMPTZ => Some(Temporal::TimestampWithZone),
-                    _ => None,
-                })
+                .map(|column| temporal(column.type_()))
                 .collect(),
         );
     }
@@ -329,17 +352,7 @@ pub(super) fn scan(
             if let SimpleQueryMessage::Row(row) = msg {
                 let mut cells = Vec::with_capacity(row.len());
                 for (i, column) in statement.columns().iter().enumerate() {
-                    let kind = match *column.type_() {
-                        Type::BOOL => Kind::Bool,
-                        Type::BYTEA => Kind::Binary,
-                        Type::INT2
-                        | Type::INT4
-                        | Type::INT8
-                        | Type::FLOAT4
-                        | Type::FLOAT8
-                        | Type::NUMERIC => Kind::Number,
-                        _ => Kind::Text,
-                    };
+                    let kind = kind(column.type_());
                     cells.push(match row.try_get(i)? {
                         Some(value) => Cell::new(value, kind),
                         None => Cell::new("NULL", Kind::Null),

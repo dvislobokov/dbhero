@@ -37,6 +37,36 @@ pub struct Batch {
 }
 
 impl Workspace {
+    pub fn disconnect_console(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let id = self.doc().id;
+        if self.doc().busy() || self.doc().session_status().is_none() {
+            return;
+        }
+        let reply = w.prompt(
+            PromptLevel::Warning,
+            tr::console_discard(),
+            Some(tr::console_discard_detail()),
+            &[tr::cancel(), tr::console_disconnect()],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if matches!(reply.await, Ok(1)) {
+                let _ = this.update(cx, |s, cx| {
+                    if let Some(console) = s
+                        .docs
+                        .iter_mut()
+                        .find(|d| d.id == id && !d.busy())
+                        .and_then(Document::sql_mut)
+                    {
+                        console.session = Default::default();
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn start_job(&mut self, tab: usize, cx: &mut Context<Self>) -> Cancel {
         let start = Instant::now();
         let cancel = Cancel::default();
@@ -148,10 +178,19 @@ impl Workspace {
             schema: c.schema.clone(),
         };
         if mode == Mode::Plan(true) {
+            let ms = self.source.dialect() == editor::Dialect::Ms;
             let answer = w.prompt(
                 PromptLevel::Warning,
-                tr::analyze_question(),
-                Some(tr::analyze_notice()),
+                if ms {
+                    tr::ms_plan_question()
+                } else {
+                    tr::analyze_question()
+                },
+                Some(if ms {
+                    tr::ms_plan_warning()
+                } else {
+                    tr::analyze_notice()
+                }),
                 &[tr::run(), tr::cancel()],
                 cx,
             );
@@ -185,6 +224,7 @@ impl Workspace {
         }
         let doc = self.doc_mut();
         let c = doc.sql_mut().unwrap();
+        let schema_revision = c.schema_revision;
         c.show_history = false;
         c.validation = None;
         c.editor.update(cx, |input, cx| {
@@ -199,6 +239,7 @@ impl Workspace {
             .then(|| journal::Entry::new(&batch, &self.catalog.namespace.database));
         for statement in &mut statements {
             statement.request.limit = prefs.page_size;
+            statement.request.schema_revision = schema_revision;
         }
         if let Mode::Plan(analyze) = batch.mode {
             if let Some(statement) = statements.into_iter().next() {
@@ -255,9 +296,13 @@ impl Workspace {
         let cancel = self.start_job(tab, cx);
         let started = self.docs[tab].job.as_ref().map(|job| job.start);
         let source = self.source.clone();
+        let session = match &self.docs[tab].content {
+            Content::Sql(c) if !paging => Some(c.session.clone()),
+            _ => None,
+        };
         let task = cx
             .background_executor()
-            .spawn(async move { execute_batch(&source, statements, &cancel) });
+            .spawn(async move { execute_batch(&source, session.as_ref(), statements, &cancel) });
         cx.spawn_in(w, async move |this, cx| {
             let (sets, mut error) = task.await;
             if let Some(problem) = &mut error {
@@ -292,26 +337,72 @@ impl Workspace {
     }
 }
 
-fn execute_batch(
+pub(crate) fn execute_batch(
     source: &Source,
+    session: Option<&db::console::Session>,
     statements: Vec<Statement>,
     cancel: &Cancel,
 ) -> (Vec<results::Set>, Option<Problem>) {
     let script = statements.len() > 1;
+    let manual_plan = session.and_then(|s| s.status()).and_then(|s| s.showplan);
     let mut sets = vec![];
-    for (n, mut statement) in statements.into_iter().enumerate() {
+    let mut statements = statements.into_iter().enumerate();
+    while let Some((n, mut statement)) = statements.next() {
         let start = Instant::now();
         let request = std::mem::take(&mut statement.request);
-        match source.page(request, cancel) {
-            Ok(grid) => sets.push(results::Set::new(grid, start)),
+        let result = if let Some(session) = session {
+            session.execute(source, &request, cancel)
+        } else {
+            source.page(request, cancel).map(|grid| vec![grid])
+        };
+        match result {
+            Ok(grids) => {
+                sets.extend(grids.into_iter().map(|grid| results::Set::new(grid, start)));
+                if sets.len() > 64 {
+                    sets.truncate(64);
+                    let mut problem = Problem::message(tr::too_many_results());
+                    if manual_plan.is_none() {
+                        restore_showplan(source, session, statements, &mut problem);
+                    }
+                    return (sets, Some(problem));
+                }
+            }
             Err(error) => {
                 let mut problem = statement.problem(error, cancel.requested());
                 if script {
                     problem.message = tr::failed_statement(n + 1, &problem.message);
+                    if manual_plan.is_none() {
+                        restore_showplan(source, session, statements, &mut problem);
+                    }
                 }
                 return (sets, Some(problem));
             }
         }
     }
     (sets, None)
+}
+
+// On failure respect an explicit matching OFF in the same script. Only issue
+// the fixed directive. Never execute arbitrary trailing SQL after an error.
+fn restore_showplan(
+    source: &Source,
+    session: Option<&db::console::Session>,
+    mut remaining: impl Iterator<Item = (usize, Statement)>,
+    problem: &mut Problem,
+) {
+    let Some(session) = session else { return };
+    let Some(mode) = session.status().and_then(|s| s.showplan) else {
+        return;
+    };
+    if remaining.any(|(_, stmt)| editor::context::showplan_off(&stmt.request.sql, mode))
+        && let Err(error) = session.execute(
+            source,
+            &format!("SET {mode} OFF").into(),
+            &Cancel::default(),
+        )
+    {
+        problem
+            .message
+            .push_str(&format!(" · SET {mode} OFF · {error:#}"));
+    }
 }

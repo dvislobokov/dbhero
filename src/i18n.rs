@@ -88,7 +88,16 @@ messages! {
     executing => "Executing…", "Выполнение…";
     demo => "Demo database", "Демобаза";
     read_only => "Read only", "Только чтение";
-    read_only_console => "Read-only console", "Консоль только для чтения";
+    console_idle => "Connects on first run", "Подключение при запуске запроса";
+    console_live => "Session active", "Сеанс активен";
+    console_disconnect => "Disconnect session", "Отключить сеанс";
+    console_disconnected => "The session ended. Check the last command before running it again. The next run will start a new session.", "Сеанс завершён. Проверьте результат последней команды перед повтором. Следующий запуск откроет новый сеанс.";
+    console_discard => "End this SQL session?", "Завершить сеанс SQL?";
+    console_discard_detail => "Temporary tables and session settings will be lost. Open transactions may be rolled back.", "Временные таблицы и настройки сеанса будут потеряны. Незавершённые транзакции могут быть отменены.";
+    console_status => "Status", "Статус";
+    console_ok => "Command completed", "Команда выполнена";
+    console_affected => "Rows affected", "Затронуто строк";
+    console_transaction => "Open transaction", "Открыта транзакция";
     er_diagram => "ER diagram", "ER-диаграмма";
     er_find => "Find table or column", "Таблица или столбец";
     er_find_next => "Next match (Enter)", "Следующее совпадение (Enter)";
@@ -160,6 +169,8 @@ messages! {
     open_data => "Open data", "Открыть данные";
     open_structure => "Open structure", "Открыть структуру";
     open_ddl => "Open DDL", "Открыть DDL";
+    script_console => "Open script in new console", "Открыть скрипт в новой консоли";
+    ms_no_script => "No script available. Check VIEW DEFINITION permissions. Encrypted modules and some special table or type definitions cannot be scripted.", "Скрипт недоступен. Проверьте право VIEW DEFINITION. Зашифрованные модули и некоторые специальные таблицы и типы не поддерживаются.";
     copy_ddl => "Copy DDL", "Копировать DDL";
     select_console => "SELECT in new console", "SELECT в новой консоли";
     refresh_structure => "Refresh structure", "Обновить структуру";
@@ -249,6 +260,7 @@ messages! {
     export_table_hint => "Reads all pages with the current server filters.", "Все страницы с учётом фильтров на сервере.";
 
     export_all => "Runs the last query again without grid filters or sorting. SQL LIMIT still applies.", "Последний запрос выполнится заново без фильтра и сортировки сетки. LIMIT в SQL сохранится.";
+    export_snapshot => "All rows from this result, in the original order. The SQL won’t run again.", "Все строки этого результата в исходном порядке. SQL повторно не выполнится.";
     export_preview => "Only the current page with its filters and sort order.", "Текущая страница с учётом фильтра и сортировки.";
     export_visible => "Exports the filtered and sorted result.", "Строки из результата с учётом фильтра и сортировки.";
     export_progress(count) => "Export · {count} rows", "Экспорт · {count} строк";
@@ -265,7 +277,7 @@ messages! {
     estimate => "EXPLAIN · estimate", "EXPLAIN · оценка";
     analyze => "EXPLAIN ANALYZE · execute", "EXPLAIN ANALYZE · выполнить";
     analyze_question => "Run EXPLAIN ANALYZE?", "Выполнить EXPLAIN ANALYZE?";
-    analyze_notice => "PostgreSQL will run the entire query in read-only mode without the preview limit. This may put extra load on the server.", "PostgreSQL выполнит весь запрос в режиме чтения без ограничения предпросмотра. Это может создать нагрузку на сервер.";
+    analyze_notice => "PostgreSQL will execute the full query in this session. Functions may modify data.", "PostgreSQL выполнит запрос целиком в текущем сеансе. Функции могут изменить данные.";
     building_plan => "Building plan…", "Построение плана…";
     plan_ms(ms) => "{ms:.3} ms", "{ms:.3} мс";
     planning => "Planning", "Планирование";
@@ -292,6 +304,23 @@ messages! {
     port => "Port", "Порт";
     database => "Database", "База данных";
     username => "Username", "Пользователь";
+    ms_auth => "Authentication", "Авторизация";
+    ms_transport => "Protocol", "Протокол";
+    ms_local => "Shared memory", "Общая память";
+    ms_local_hint => "Local SQL Server only. Use . or .\\SQLEXPRESS. Requires Microsoft ODBC Driver 17 or 18.", "Только локальный SQL Server. Укажите . или .\\SQLEXPRESS. Нужен Microsoft ODBC Driver 17 или 18.";
+    ms_instance => "Local instance", "Экземпляр";
+    ms_odbc_missing => "Shared memory requires Microsoft ODBC Driver 18 or 17 for SQL Server (x64). TCP/IP works without ODBC.", "Для общей памяти нужен Microsoft ODBC Driver 18 или 17 for SQL Server (x64). TCP/IP работает без ODBC.";
+    ms_local_failed => "SQL Server did not confirm Shared Memory. The connection was closed.", "SQL Server не подтвердил транспорт Shared Memory. Соединение закрыто.";
+    ms_default_db => "Login’s default database", "База по умолчанию для этого логина";
+    ms_integrated_hint => "Uses your current Windows account. No password is stored.", "Используется текущая учётная запись Windows. Пароль не сохраняется.";
+    ms_windows_only => "Windows authentication and shared memory are available on Windows only.", "Вход через Windows и общая память доступны только в Windows.";
+    ms_required => "Enter a server name and, for SQL authentication, a username.", "Укажите сервер и, для входа по SQL, имя пользователя.";
+    ms_plan_question => "Run the batch and collect the actual execution plan?", "Выполнить пакет и получить фактический план?";
+    ms_plan_warning => "SQL Server will execute the SQL in this session. Writes take effect as usual. For a plan without execution choose Estimated plan.", "SQL Server выполнит команды в этом сеансе. Изменения данных вступят в силу как при обычном запуске. Для просмотра без выполнения выберите расчётный план.";
+    ms_estimate => "Estimated plan", "Расчётный план";
+    ms_actual => "Actual plan", "Фактический план";
+    ms_no_plan => "SQL Server returned no XML plan for this batch.", "SQL Server не вернул XML-план для этого пакета.";
+    ms_plan_directive => "Select one batch without GO or SHOWPLAN. Turn off manual SHOWPLAN first.", "Выберите один пакет без GO или SHOWPLAN. Сначала выключите ручной режим SHOWPLAN.";
     password => "Password", "Пароль";
     system_ca => "System certificate authorities", "Системные центры сертификации";
     cert_chain => "PEM certificate and chain", "Сертификат и цепочка PEM";

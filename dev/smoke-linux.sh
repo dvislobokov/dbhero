@@ -54,7 +54,7 @@ xdotool mousemove --window "$window" 555 175 click 1 key --clearmodifiers ctrl+t
 sleep 0.5
 xdotool type --clearmodifiers --delay 45 'select 42;'
 xdotool key --clearmodifiers ctrl+Return
-wait_for_log 'engine="sqlite-demo" action="query".*count=1$'
+wait_for_log 'engine="sqlite-demo" action="console".*count=1$'
 
 # At 96 dpi the demo connection is the first row in Objects.
 xdotool mousemove --window "$window" 94 134 click 3

@@ -2,6 +2,7 @@
 CREATE USER dbhero FOR LOGIN dbhero;
 ALTER ROLE db_datareader ADD MEMBER dbhero;
 GRANT VIEW DEFINITION TO dbhero;
+GRANT SHOWPLAN TO dbhero;
 GO
 CREATE SCHEMA archive;
 GO
@@ -29,6 +30,8 @@ GO
 GRANT EXECUTE ON OBJECT::dbo.qa_inc TO dbhero;
 GO
 CREATE PROCEDURE dbo.qa_list AS SELECT id FROM dbo.customers;
+GO
+GRANT EXECUTE ON OBJECT::dbo.qa_list TO dbhero;
 GO
 CREATE SEQUENCE dbo.qa_counter AS int START WITH 1;
 GO

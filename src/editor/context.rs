@@ -57,45 +57,144 @@ pub fn statement_span(sql: &str, cursor: usize, d: Dialect) -> Range<usize> {
 }
 
 pub fn segments(sql: &str, d: Dialect) -> Vec<Range<usize>> {
+    ranges(sql, d, false)
+}
+
+// For a selection / Run Script, a T-SQL batch is the unit of execution.
+// In particular, DECLARE variables only live until the end of their batch.
+pub fn batches(sql: &str, d: Dialect) -> Vec<Range<usize>> {
+    ranges(sql, d, true)
+}
+
+pub fn showplan_name(word: &str) -> Option<&'static str> {
+    match word {
+        "SHOWPLAN_ALL" => Some("SHOWPLAN_ALL"),
+        "SHOWPLAN_TEXT" => Some("SHOWPLAN_TEXT"),
+        "SHOWPLAN_XML" => Some("SHOWPLAN_XML"),
+        _ => None,
+    }
+}
+
+pub fn showplan_off(sql: &str, mode: &str) -> bool {
+    let tokens = tokenize(sql, 0, Dialect::Ms, true).unwrap_or_default();
+    tokens
+        .iter()
+        .filter(|t| t.key != ";")
+        .map(|t| t.key.as_str())
+        .eq(["SET", mode, "OFF"])
+}
+
+fn ranges(sql: &str, d: Dialect, batch: bool) -> Vec<Range<usize>> {
     let tokens = tokenize(sql, 0, d, true).unwrap_or_default();
     let mut list = Vec::new();
-    let mut start = None;
-    let mut end = 0;
-    for t in tokens {
+    let mut start: Option<usize> = None;
+    let ms = d == Dialect::Ms;
+    let mut definition = false;
+    let mut block = 0usize;
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = &tokens[i];
         // A SQL Server batch separator must be the only command on its line.
-        let go = d == Dialect::Ms
-            && t.key == "GO"
-            && sql[..t.span.start]
-                .rsplit('\n')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .is_empty()
-            && sql[t.span.end..]
-                .split('\n')
-                .next()
-                .unwrap_or("")
-                .split("--")
-                .next()
-                .unwrap_or("")
-                .trim()
-                .is_empty();
-        if go || t.key == ";" {
+        if ms && t.key == "GO" && alone_on_line(sql, &t.span) {
             if let Some(from) = start.take() {
-                list.push(from..if go { end } else { t.span.end });
+                list.push(tokens[from].span.start..tokens[i - 1].span.end);
             }
-        } else {
-            start.get_or_insert(t.span.start);
-            end = t.span.end;
+            definition = false;
+            block = 0;
+            i += 1;
+            continue;
         }
+        if t.key == ";" && start.is_none() {
+            i += 1;
+            continue;
+        }
+        if start.is_none() && ms && matches!(t.key.as_str(), "CREATE" | "ALTER") {
+            let k = if at(&tokens, i + 1) == "OR" && at(&tokens, i + 2) == "ALTER" {
+                i + 3
+            } else {
+                i + 1
+            };
+            definition = matches!(
+                at(&tokens, k),
+                "PROC" | "PROCEDURE" | "FUNCTION" | "TRIGGER" | "VIEW"
+            );
+        }
+        if ms
+            && !definition
+            && block == 0
+            && t.key == "SET"
+            && showplan_name(at(&tokens, i + 1)).is_some()
+            && matches!(at(&tokens, i + 2), "ON" | "OFF")
+            && tokens.get(i + 3).is_none_or(|next| {
+                next.key == ";" || sql[tokens[i + 2].span.end..next.span.start].contains('\n')
+            })
+            && (start.is_none()
+                || at(&tokens, i - 1) == ";"
+                || sql[tokens[i - 1].span.end..t.span.start].contains('\n'))
+        {
+            // SQL Server requires the directive to be the only statement in a batch.
+            if let Some(from) = start.take() {
+                list.push(tokens[from].span.start..tokens[i - 1].span.end);
+            }
+            i += 3;
+            if at(&tokens, i) == ";" {
+                i += 1;
+            }
+            list.push(t.span.start..tokens[i - 1].span.end);
+            continue;
+        }
+        let first = *start.get_or_insert(i);
+        if (ms || d == Dialect::Sqlite || d.mysql()) && t.depth == 0 {
+            match t.key.as_str() {
+                "BEGIN"
+                    if ms
+                        && !matches!(
+                            at(&tokens, i + 1),
+                            "TRAN" | "TRANSACTION" | "DISTRIBUTED" | "DIALOG" | "CONVERSATION"
+                        ) =>
+                {
+                    block += 1
+                }
+                "BEGIN" if !ms && (at(&tokens, first) == "CREATE" || block > 0) => block += 1,
+                "CASE" if block > 0 => block += 1,
+                "END"
+                    if d.mysql()
+                        && matches!(at(&tokens, i + 1), "IF" | "LOOP" | "WHILE" | "REPEAT") => {}
+                "END" => block = block.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if t.key == ";" && !definition && block == 0 && (!batch || !ms) {
+            list.push(tokens[first].span.start..t.span.end);
+            start = None;
+        }
+        i += 1;
     }
     if let Some(from) = start {
-        list.push(from..end);
+        list.push(tokens[from].span.start..tokens.last().unwrap().span.end);
     }
     list
 }
 
-pub(super) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Option<Vec<Token>> {
+fn alone_on_line(sql: &str, span: &Range<usize>) -> bool {
+    sql[..span.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .is_empty()
+        && sql[span.end..]
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .split("--")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+}
+
+pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Option<Vec<Token>> {
     let mut out = vec![];
     let mut i = 0;
     let mut depth = 0usize;

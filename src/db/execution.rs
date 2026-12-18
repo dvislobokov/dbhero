@@ -49,21 +49,27 @@ impl Namespace {
 pub struct Read {
     pub sql: String,
     pub schema: Option<String>,
+    // Selecting the same schema again should override a manual SET search_path.
+    pub schema_revision: u64,
     // Captured at execution. Replays must use the same search path.
     pub expected: Option<Namespace>,
     pub offset: usize,
     pub limit: usize,
     pub browse: Option<browse::Browse>,
+    // Console requests carry the rows, never replayable user SQL.
+    pub(crate) snapshot: Option<Arc<console::Snapshot>>,
 }
 impl Default for Read {
     fn default() -> Self {
         Self {
             sql: String::new(),
             schema: None,
+            schema_revision: 0,
             expected: None,
             offset: 0,
             limit: LIMIT,
             browse: None,
+            snapshot: None,
         }
     }
 }
@@ -91,7 +97,10 @@ impl Read {
             .context(tr::invalid_page())
     }
     fn validate(&self) -> Result<()> {
-        ensure!(!self.text().is_empty(), tr::enter_sql());
+        ensure!(
+            self.snapshot.is_some() || !self.text().is_empty(),
+            tr::enter_sql()
+        );
         ensure!(
             (1..=10_000).contains(&self.limit) && self.end()? <= i64::MAX as usize,
             tr::invalid_page()
@@ -107,10 +116,19 @@ pub struct Cancel {
     token: CancellationToken,
     interrupt: Arc<Mutex<Option<Interrupt>>>,
 }
-pub(super) struct Registration<'a>(&'a Cancel);
+pub(super) struct Registration<'a> {
+    cancel: &'a Cancel,
+    done: std::sync::mpsc::Receiver<()>,
+}
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
-        self.0.interrupt.lock().unwrap().take();
+        let pending = self.cancel.interrupt.lock().unwrap().take();
+        // A control connection may still be sending KILL QUERY / CancelRequest
+        // as the result arrives. Never let it cancel the next run on this session.
+        // The worker waits here, not the UI thread that requested cancellation.
+        if pending.is_none() {
+            let _ = self.done.recv();
+        }
     }
 }
 impl Cancel {
@@ -139,8 +157,12 @@ impl Cancel {
     ) -> Result<Registration<'_>> {
         let mut slot = self.interrupt.lock().unwrap();
         self.check()?;
-        *slot = Some(Box::new(interrupt));
-        Ok(Registration(self))
+        let (finished, done) = std::sync::mpsc::channel();
+        *slot = Some(Box::new(move || {
+            interrupt();
+            let _ = finished.send(());
+        }));
+        Ok(Registration { cancel: self, done })
     }
 }
 
@@ -175,6 +197,9 @@ impl Source {
     ) -> Result<Namespace> {
         read.validate()?;
         cancel.check()?;
+        if let Some(snapshot) = &read.snapshot {
+            return snapshot.scan(read, preview, cancel, sink);
+        }
         let result = match self {
             Self::Postgres(_) => pg::scan(self, read, preview, cancel, sink),
             Self::Server(profile) => profile.scan(read, preview, cancel, sink),

@@ -68,7 +68,7 @@ impl Draft {
         let ranges = if single {
             std::iter::once(0..sql.len()).collect()
         } else {
-            context::segments(sql, self.dialect)
+            context::batches(sql, self.dialect)
         };
         ranges
             .into_iter()
@@ -169,6 +169,13 @@ impl Statement {
         }
     }
     pub fn problem(&self, error: anyhow::Error, cancelled: bool) -> Problem {
+        if error.is::<db::console::SessionEnded>() {
+            return Problem::message(if cancelled {
+                format!("{} · {}", tr::query_cancelled(), tr::console_disconnected())
+            } else {
+                format!("{error:#}")
+            });
+        }
         if cancelled {
             return Problem::message(tr::query_cancelled());
         }
@@ -280,14 +287,11 @@ fn describe(error: &anyhow::Error, sql: &str) -> (String, Option<usize>) {
         }
         let offset = match pg.position() {
             Some(postgres::error::ErrorPosition::Original(pos)) => {
-                let char_offset = (*pos as usize).saturating_sub(1 + "SELECT * FROM (\n".len());
-                let trimmed = sql.trim_start();
+                let char_offset = (*pos as usize).saturating_sub(1);
                 Some(
-                    sql.len() - trimmed.len()
-                        + trimmed
-                            .char_indices()
-                            .nth(char_offset)
-                            .map_or(trimmed.trim_end_matches(';').len(), |(i, _)| i),
+                    sql.char_indices()
+                        .nth(char_offset)
+                        .map_or(sql.trim_end_matches(';').len(), |(i, _)| i),
                 )
             }
             _ => None,

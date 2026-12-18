@@ -182,7 +182,7 @@ impl Workspace {
         let editor = console.editor.read(cx);
         let text = editor.text().clone();
         let offset = editor.cursor();
-        let scope = console.schema.clone();
+        let scope = console.completion_schema(&self.catalog.namespace);
         let index = self.language.clone();
         let sql = text.clone();
         let selected = scope.clone();
@@ -213,6 +213,67 @@ impl Workspace {
                 }
             }));
         }).detach();
+    }
+
+    pub fn object_script(
+        &mut self,
+        title: String,
+        copy: bool,
+        load: impl FnOnce(&Source) -> anyhow::Result<String> + Send + 'static,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_completion(cx);
+        let source = self.source.clone();
+        let pending = Definition::new(title.clone(), tr::load_definition().into());
+        let identity = pending.text.clone();
+        self.definition = Some(pending);
+        w.focus(&self.tree_focus);
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            crate::logging::operation(
+                &source,
+                "object_script",
+                || {
+                    let sql = load(&source)?;
+                    anyhow::ensure!(!sql.trim().is_empty(), tr::ms_no_script());
+                    Ok(sql)
+                },
+                String::len,
+            )
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |v, cx| {
+                    // Escape or a newer request invalidates pending clipboard writes too.
+                    if !v
+                        .definition
+                        .as_ref()
+                        .is_some_and(|open| Arc::ptr_eq(&open.text, &identity))
+                    {
+                        return;
+                    }
+                    v.definition = None;
+                    match result {
+                        Ok(sql) if copy => cx.write_to_clipboard(ClipboardItem::new_string(sql)),
+                        Ok(sql) => {
+                            let doc = crate::Document::console(
+                                v.allocate_id(),
+                                format!("DDL · {title}"),
+                                sql,
+                                w,
+                                cx,
+                            );
+                            v.add_doc(doc, w, cx);
+                        }
+                        Err(e) => v.definition = Some(Definition::new(title, format!("{e:#}"))),
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
     }
 
     pub fn show_catalog_entry(

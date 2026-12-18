@@ -1,5 +1,5 @@
-//! Network SQL drivers. Each operation owns its connection. Metadata calls may
-//! reuse it within an operation, never across workspaces or user queries.
+//! Network SQL drivers. Catalog and grid operations are isolated from the
+//! persistent connection of each console.
 use super::*;
 use crate::editor::Dialect;
 use serde::{Deserialize, Serialize};
@@ -8,10 +8,13 @@ use zeroize::Zeroizing;
 
 mod access;
 mod alter;
+mod console;
+pub(super) use console::Console;
 mod create;
 mod diagram;
 mod maria;
 mod metadata;
+mod ms_script;
 mod mssql;
 pub(super) use create::{MS_TYPES, MY_TYPES};
 
@@ -68,6 +71,11 @@ pub struct Options {
     pub ca: Option<PathBuf>,
     pub connect_timeout: u32,
     pub statement_timeout: u32,
+    // Omit defaults to preserve the fingerprint of profiles already in the keychain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub windows_auth: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_memory: bool,
 }
 
 pub struct Profile {
@@ -79,9 +87,19 @@ pub struct Profile {
 
 impl Options {
     pub fn prepare(&self, engine: Engine, user: &str, password: &str) -> Result<Source> {
+        let ms = engine == Engine::Ms;
+        if self.windows_auth || self.shared_memory {
+            ensure!(ms && cfg!(windows), tr::ms_windows_only());
+        }
         ensure!(
-            !self.host.is_empty() && !user.is_empty() && !self.database.is_empty(),
-            tr::required_fields()
+            !self.host.is_empty()
+                && (self.windows_auth || !user.is_empty())
+                && (ms || !self.database.is_empty()),
+            if ms {
+                tr::ms_required()
+            } else {
+                tr::required_fields()
+            }
         );
         ensure!(self.port > 0, tr::port_range());
         ensure!(self.connect_timeout > 0, tr::timeout_positive());
@@ -89,12 +107,25 @@ impl Options {
             self.tls == Tls::VerifyFull || self.ca.is_none(),
             tr::invalid_server_tls()
         );
-        Ok(Source::Server(Arc::new(Profile {
+        let (user, password) = if self.windows_auth {
+            ("", "")
+        } else {
+            (user, password)
+        };
+        let mut profile = Profile {
             engine,
             options: self.clone(),
             user: Zeroizing::new(user.to_owned()),
             password: Zeroizing::new(password.to_owned()),
-        })))
+        };
+        if ms && self.database.is_empty() {
+            // Resolve the login default once. Reconnects, history and catalog
+            // operations must all point at the same database as this console.
+            let database = profile.connect()?.namespace()?.database;
+            ensure!(!database.is_empty(), tr::context_changed());
+            profile.options.database = database;
+        }
+        Ok(Source::Server(Arc::new(profile)))
     }
     fn connect_time(&self) -> Duration {
         Duration::from_secs(self.connect_timeout.into())
@@ -106,7 +137,7 @@ impl Options {
 
 enum Session {
     My(mysql::Conn),
-    Ms(Box<mssql::Session>),
+    Ms(mssql::Session),
 }
 
 impl Profile {
@@ -116,6 +147,9 @@ impl Profile {
         options.prepare(self.engine, &self.user, &self.password)
     }
     pub fn endpoint(&self) -> String {
+        if self.options.shared_memory {
+            return format!("lpc:{}", self.options.host);
+        }
         format!("{}:{}", self.options.host, self.options.port)
     }
     pub fn hash_source(&self, hash: &mut sha2::Sha256) {
@@ -132,7 +166,7 @@ impl Profile {
     }
     fn connect(&self) -> Result<Session> {
         if self.engine == Engine::Ms {
-            Ok(Session::Ms(Box::new(mssql::Session::connect(self)?)))
+            Ok(Session::Ms(mssql::Session::connect(self)?))
         } else {
             Ok(Session::My(maria::connect(self)?))
         }
@@ -218,8 +252,8 @@ impl Session {
     }
 }
 
-// SQL Server does not enforce read-only access via ApplicationIntent. Restrict
-// batches before sending them. A read-only database login is still essential.
+// Only the repeatable, *non-console* table preview / export path comes here.
+// The console is executed once on its own connection and pages captured rows.
 fn validate(sql: &str, engine: Engine) -> Result<()> {
     use sqlparser::{
         ast::Statement,
@@ -273,8 +307,7 @@ fn validate(sql: &str, engine: Engine) -> Result<()> {
     Ok(())
 }
 
-// The normal console only permits SELECT. Exercise TDS ATTENTION with a wait
-// that does not tie up CPU, hold a lock or require a special test procedure.
+// Exercise TDS ATTENTION without tying up CPU or requiring a test procedure.
 #[cfg(test)]
 pub(super) fn cancel_wait(profile: &Profile) -> Result<()> {
     let Session::Ms(mut connection) = profile.connect()? else {
@@ -304,7 +337,7 @@ pub(super) fn cancel_wait(profile: &Profile) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn restrict_user_batches() {
+    fn isolated_previews_reject_user_batches() {
         for e in [Engine::Maria, Engine::Mysql, Engine::Ms] {
             for sql in [
                 "UPDATE t SET x=1",
