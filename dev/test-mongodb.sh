@@ -10,8 +10,12 @@ cleanup() {
 }
 trap cleanup EXIT
 DBHERO_MONGO_PASSWORD=$(openssl rand -hex 18)
-export DBHERO_MONGO_PASSWORD
-if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::add-mask::$DBHERO_MONGO_PASSWORD"; fi
+DBHERO_MONGO_ADMIN=$(openssl rand -hex 24)
+export DBHERO_MONGO_PASSWORD DBHERO_MONGO_ADMIN
+if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    echo "::add-mask::$DBHERO_MONGO_PASSWORD"
+    echo "::add-mask::$DBHERO_MONGO_ADMIN"
+fi
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=DB Hero MongoDB Test CA' \
     -keyout "$tmp/ca.key" -out "$tmp/ca.pem" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj '/CN=localhost' \
@@ -33,7 +37,7 @@ container=$(docker run -d -p 127.0.0.1::27017 \
 DBHERO_MONGO_PORT=$(docker port "$container" 27017/tcp | sed -n 's/^127\.0\.0\.1://p')
 export DBHERO_MONGO_PORT DBHERO_MONGO_CA="$tmp/ca.pem"
 mongo() {
-    docker exec -e DBHERO_MONGO_PASSWORD "$container" mongosh --norc --quiet \
+    docker exec -e DBHERO_MONGO_PASSWORD -e DBHERO_MONGO_ADMIN "$container" mongosh --norc --quiet \
         'mongodb://127.0.0.1:27017/admin?directConnection=true&serverSelectionTimeoutMS=2000' --eval "$1"
 }
 for attempt in {1..40}; do
@@ -47,8 +51,12 @@ done
 mongo 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
 mongo 'for (let i=0;i<60&&!db.hello().isWritablePrimary;i++) sleep(500);
     if (!db.hello().isWritablePrimary) quit(1);
+    db.createUser({user:"setup",pwd:process.env.DBHERO_MONGO_ADMIN,
+        roles:[{role:"userAdminAnyDatabase",db:"admin"}]});
+    db.auth("setup",process.env.DBHERO_MONGO_ADMIN);
     db.createUser({user:"dbhero",pwd:process.env.DBHERO_MONGO_PASSWORD,
         roles:[{role:"readWrite",db:"dbhero_test"},{role:"readWrite",db:"shop"}]})'
+unset DBHERO_MONGO_ADMIN
 mongo 'db.auth("dbhero", process.env.DBHERO_MONGO_PASSWORD);
     load("/opt/dbhero/shop.js");
     if (db.getSiblingDB("shop").orders.countDocuments({}) !== 3) quit(1)'
