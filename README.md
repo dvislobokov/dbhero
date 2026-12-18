@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">DB Hero</h1>
 <p align="center">
-  A desktop database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse, Cassandra and MongoDB.<br>
+  A desktop database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse, Cassandra, MongoDB and Redis.<br>
   Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
 </p>
 <p align="center">
@@ -21,21 +21,21 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.7](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.7)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/SHA256SUMS.txt)
+**[DB Hero 0.1.8](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.8)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.7/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.7
+### What's new in 0.1.8
 
-- **[Connect to MongoDB](#mongodb)** and browse collections, views, indexes and validators. Double-click **Document** to explore the complete record, including fields missing from the first row.
-- Run a pipeline, change documents or start a transaction in a MongoDB console. Each tab keeps its own database and session.
-- Export a whole result to JSON to keep nested objects, arrays, dates and ObjectIds. A full export uses MongoDB Extended JSON.
+- **[Connect to Redis](#redis)** and search keys by prefix. Open a string, hash, list, set, sorted set or stream to inspect its contents and check its expiry.
+- Prepare changes from the key's context menu. Review the command in the console before running it.
+- Export a reply to JSON, CSV or Excel without repeating the command.
 
 ## Try it in the demo
 
@@ -174,6 +174,7 @@ If the server denies access to the table list after login, the console still ope
 | ClickHouse | HTTP or HTTPS, optional CA | Tables, views, materialized views, keys, data skipping indexes, functions and types |
 | Apache Cassandra | Native CQL, optional password authentication, TLS and custom CA | Keyspaces, tables, materialized views, partition and clustering keys, indexes, functions, aggregates and user-defined types |
 | MongoDB | Direct connection, optional SCRAM authentication, TLS and custom CA | Collections, views, sampled fields, indexes and validators |
+| Redis | ACL user, password-only or anonymous access, TLS and custom CA | Databases, keys, types, sizes, expiry times and value previews |
 
 ### ClickHouse
 
@@ -223,6 +224,26 @@ db.orders.aggregate([
 The editor accepts common shell calls, Extended JSON command documents and `db.runCommand({...})`. It can open and save `.js` files. Separate commands with semicolons. Use `use shop;` to switch databases in one tab. On a replica set, `session.startTransaction()`, `session.commitTransaction()` and `session.abortTransaction()` operate on that tab's session.
 
 DB Hero connects to a single host. SRV discovery, automatic failover and general-purpose JavaScript execution are outside this release. Cancelling stops the client from reading more results. A write already sent to the server may still finish.
+
+### Redis
+
+Choose **Connection → Redis** and enter the host, port (usually `6379`) and database number (default `0`). For an ACL account, enter both username and password. Leave the username empty for password-only access or clear both fields for anonymous access. Use `verify-full` for TLS with host verification. A private CA can be supplied as a file.
+
+Open **Keys** to browse the current database. Search matches a literal prefix. For each key, DB Hero shows the type, size and time to live when the server allows it. The size is measured in bytes for strings and in entries for collections. The browser uses `SCAN`, so a changing database can produce duplicate or missing entries during a scan.
+
+Open a key to preview its value. Right-click it to prepare a full read, a write, an expiry change or a deletion in the console. Write commands wait for you to run them.
+
+Run a command at the cursor or select several lines and press **Ctrl+Enter**. Try this in a test database.
+
+```redis
+SET dbhero:example "hello world" NX EX 60
+GET dbhero:example
+TTL dbhero:example
+```
+
+Each tab has its own connection. `SELECT`, `WATCH` and transactions stay in that tab. Cancelling a blocking command drops the connection. The next command reconnects to the database in the profile.
+
+Export uses the captured reply, so exporting an `INCR` result won't increment the counter again. A single reply must fit in memory. Prefer `GETRANGE`, `LRANGE` and cursor-based commands for large values. DB Hero connects to one endpoint and doesn't route requests across a cluster or discover a primary through Sentinel.
 
 ### Find an object
 
