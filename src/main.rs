@@ -106,6 +106,7 @@ impl Workspace {
                 .map(|i| source.select(&tables[i]))
                 .unwrap_or_else(|| match source.dialect() {
                     editor::Dialect::Mongo => "db.getCollectionNames();".into(),
+                    editor::Dialect::Redis => "SCAN 0 COUNT 100".into(),
                     editor::Dialect::Cassandra => {
                         "SELECT release_version, cluster_name FROM system.local;".to_owned()
                     }
@@ -203,17 +204,23 @@ impl Workspace {
                         self.source.pg() || self.source.dialect() == editor::Dialect::Ms,
                         |bar| bar.child(self.explain_button(cx)),
                     )
-                    .when(self.source.dialect() != editor::Dialect::Mongo, |bar| {
-                        bar.child(
-                            p.button("format", "format", "")
-                                .px_1()
-                                .tooltip(|w, cx| {
-                                    gpui_component::tooltip::Tooltip::new(tr::format_hint())
-                                        .build(w, cx)
-                                })
-                                .on_click(cx.listener(|s, _, w, cx| s.format_sql(w, cx))),
-                        )
-                    })
+                    .when(
+                        !matches!(
+                            self.source.dialect(),
+                            editor::Dialect::Mongo | editor::Dialect::Redis
+                        ),
+                        |bar| {
+                            bar.child(
+                                p.button("format", "format", "")
+                                    .px_1()
+                                    .tooltip(|w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(tr::format_hint())
+                                            .build(w, cx)
+                                    })
+                                    .on_click(cx.listener(|s, _, w, cx| s.format_sql(w, cx))),
+                            )
+                        },
+                    )
                     .child(
                         p.button("complete", "code", "")
                             .px_1()
@@ -472,6 +479,18 @@ fn init_components(cx: &mut App) {
             tree_sitter_sequel::LANGUAGE.into(),
             vec![],
             tree_sitter_sequel::HIGHLIGHTS_QUERY,
+            "",
+            "",
+        ),
+    );
+    // Only highlight command words and arguments. Redis commands are encoded as RESP.
+    LanguageRegistry::singleton().register(
+        "redis",
+        &LanguageConfig::new(
+            "redis",
+            tree_sitter_bash::LANGUAGE.into(),
+            vec![],
+            tree_sitter_bash::HIGHLIGHT_QUERY,
             "",
             "",
         ),

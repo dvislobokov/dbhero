@@ -109,7 +109,7 @@ impl Draft {
 }
 
 pub(super) fn placeholders(sql: &str, d: Dialect) -> Vec<(Range<usize>, String)> {
-    if d == Dialect::Mongo {
+    if matches!(d, Dialect::Mongo | Dialect::Redis) {
         return Vec::new();
     }
     let tokens = tokenize(sql, 0, d, true).unwrap_or_default();

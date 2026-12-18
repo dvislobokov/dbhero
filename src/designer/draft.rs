@@ -324,7 +324,7 @@ pub(super) fn quick_id(d: &mut Design) -> Option<Item> {
         Dialect::Sqlite => ("INTEGER", ""),
         Dialect::Ms => ("BIGINT", "IDENTITY"),
         Dialect::Mysql | Dialect::Maria => ("BIGINT", "AUTO_INCREMENT"),
-        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo => return None,
+        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo | Dialect::Redis => return None,
     };
     d.columns.insert(
         0,

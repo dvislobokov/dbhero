@@ -183,6 +183,7 @@ impl Shell {
             ),
             Kind::Table => ("grid", hit.schema.clone(), tr::tables()),
             Kind::View => ("panel", hit.schema.clone(), tr::views()),
+            Kind::RedisKey => ("key", hit.detail.clone(), tr::keys()),
             Kind::Routine(kind) => (
                 "code",
                 format!("{} · {}", hit.schema, kind.label()),
@@ -190,7 +191,7 @@ impl Shell {
             ),
         };
         let mut hint = format!("{} · {}\n{}", hit.name, kind, path);
-        if !hit.detail.is_empty() {
+        if !hit.detail.is_empty() && path != hit.detail {
             hint.push_str(&format!("\n{}", hit.detail));
         }
         let menu = self.tree_menu(s, Hit(index), None, cx);
@@ -281,7 +282,9 @@ impl Shell {
     fn reveal_hit(&mut self, hit: Match, refresh: bool, w: &mut Window, cx: &mut Context<Self>) {
         let view = &self.sessions[self.active].view;
         view.update(cx, |v, cx| {
-            if let Some(object) = hit.object() {
+            if matches!(hit.kind, Kind::RedisKey) {
+                v.open_redis_key(&hit.name, &hit.detail, w, cx);
+            } else if let Some(object) = hit.object() {
                 v.show_object_definition(object, hit.schema, w, cx);
             } else if let Some(i) = hit.table_index(&v.tables) {
                 if matches!(hit.kind, Kind::Column(_)) {

@@ -23,6 +23,7 @@ pub enum Category {
     Storage,
     Synonyms,
     Events,
+    RedisKeys,
 }
 use Category::*;
 pub const PG: &[Category] = &[
@@ -73,6 +74,7 @@ impl Category {
             Storage => tr::storage_classes(),
             Events => tr::db_events(),
             Synonyms => tr::synonyms(),
+            RedisKeys => tr::keys(),
         }
     }
 }

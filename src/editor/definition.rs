@@ -294,6 +294,10 @@ impl Workspace {
         else {
             return;
         };
+        if object.kind == db::catalog::Category::RedisKeys {
+            self.open_redis_key(&object.name, &object.detail, w, cx);
+            return;
+        }
         let parent = match key.0 {
             catalog::Scope::Schema(_) => object.schema.clone(),
             catalog::Scope::Database => self.source.label(),

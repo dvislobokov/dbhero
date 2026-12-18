@@ -88,6 +88,22 @@ fn saved_picker_opens_only_the_chosen_profile(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn redis_acl_database_and_tls(cx: &mut TestAppContext) {
+    let (manager, cx) = setup(cx);
+    click("driver-7", cx);
+    let src = draft(&manager, cx);
+    assert_eq!(src.dialect(), crate::editor::Dialect::Redis);
+    assert_eq!(src.endpoint(), "localhost:6379");
+    assert_eq!(src.label(), "0");
+    assert!(matches!(src,Source::Driver(p) if p.options.tls==Tls::VerifyFull));
+    click("connection-tab-1", cx);
+    click("connection-tls-disable", cx);
+    assert!(
+        matches!(draft(&manager,cx),Source::Driver(p) if p.options.tls==Tls::Disable && p.options.port==6379)
+    );
+}
+
+#[gpui::test]
 fn mongo_uses_direct_endpoint_and_auth_source(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-5", cx);

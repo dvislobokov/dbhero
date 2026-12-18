@@ -210,6 +210,25 @@ fn sqlite_catalog_and_aliases() {
     );
 }
 #[test]
+fn redis_command_completion_keeps_keys_intact() {
+    let i = index(Source::demo());
+    assert_eq!(names(&i, Redis, "PING\nhge"), ["HGET", "HGETALL"]);
+    assert_eq!(names(&i, Redis, "JSON.S"), ["JSON.SET"]);
+    assert!(names(&i, Redis, "SET user:42 hge").is_empty());
+    assert!(names(&i, Redis, "# set").is_empty());
+    let text = "GET cart:23.item";
+    let q = Query::parse(text, 11, Redis, false).unwrap();
+    assert_eq!(q.prefix, "cart:23");
+    assert_eq!(&text[q.range], "cart:23.item");
+    assert!(draft::placeholders("SET :name id:tok", Redis).is_empty());
+    let text = "SET k 'a;b'\r\n# comment\n  GET k;PING";
+    assert_eq!(script(text, Redis), ["SET k 'a;b'", "GET k", "PING"]);
+    assert_eq!(statement(text, text.find("comment").unwrap(), Redis), "");
+    assert_eq!(statement(text, text.find("  GET").unwrap(), Redis), "GET k");
+    assert_eq!(statement(text, text.len(), Redis), "PING");
+}
+
+#[test]
 fn mongodb_suggests_collections_fields_and_supported_methods() {
     let mut i = index(Source::demo());
     let state = Arc::get_mut(&mut i).unwrap();

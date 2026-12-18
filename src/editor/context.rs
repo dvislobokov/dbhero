@@ -49,6 +49,19 @@ pub fn statement(sql: &str, cursor: usize, d: Dialect) -> &str {
 }
 pub fn statement_span(sql: &str, cursor: usize, d: Dialect) -> Range<usize> {
     let list = segments(sql, d);
+    if d == Dialect::Redis {
+        // A blank or commented line must never run an adjacent command.
+        return list
+            .into_iter()
+            .find(|r| {
+                (r.start <= cursor && cursor <= r.end)
+                    || (cursor < r.start
+                        && sql[cursor..r.start]
+                            .bytes()
+                            .all(|b| matches!(b, b' ' | b'\t')))
+            })
+            .unwrap_or(cursor..cursor);
+    }
     let sample = list
         .iter()
         .find(|r| cursor <= r.end)
@@ -85,6 +98,9 @@ pub fn showplan_off(sql: &str, mode: &str) -> bool {
 }
 
 fn ranges(sql: &str, d: Dialect, batch: bool) -> Vec<Range<usize>> {
+    if d == Dialect::Redis {
+        return super::redis::segments(sql);
+    }
     let tokens = tokenize(sql, 0, d, true).unwrap_or_default();
     let mut list = Vec::new();
     let mut start: Option<usize> = None;
@@ -427,6 +443,9 @@ impl Query {
     pub fn parse(sql: &str, pos: usize, d: Dialect, hover: bool) -> Option<Self> {
         if !sql.is_char_boundary(pos) {
             return None;
+        }
+        if d == Dialect::Redis {
+            return super::redis::at(sql, pos, hover);
         }
         let tokens = lex(sql, pos, d)?;
         let current = tokens.iter().find(|t| {

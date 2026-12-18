@@ -28,6 +28,7 @@ fn flat_schema(v: &Workspace) -> bool {
             | crate::editor::Dialect::ClickHouse
             | crate::editor::Dialect::Cassandra
             | crate::editor::Dialect::Mongo
+            | crate::editor::Dialect::Redis
     )
 }
 fn scope_level(scope: Scope, v: &Workspace) -> usize {
@@ -403,6 +404,7 @@ impl Rows {
             Dialect::ClickHouse => db::catalog::CLICKHOUSE,
             Dialect::Cassandra => db::catalog::CASSANDRA,
             Dialect::Mongo => &[],
+            Dialect::Redis => &[Category::RedisKeys],
             _ => db::catalog::SQLITE,
         };
         let flat = flat_schema(v);
@@ -863,6 +865,7 @@ impl Shell {
                     | Category::WindowFunctions => "code",
                     Category::Types | Category::Domains | Category::Storage => "types",
                     Category::Sequences => "hash",
+                    Category::RedisKeys => "key",
                     _ => "folder",
                 };
                 (
@@ -879,7 +882,12 @@ impl Shell {
                 };
                 let (name, detail) = &page.items[n];
                 info = k.1.detail(detail);
-                (scope_level(k.0, v) + 1, None, "doc", name.clone())
+                let icon = if k.1 == Category::RedisKeys {
+                    "key"
+                } else {
+                    "doc"
+                };
+                (scope_level(k.0, v) + 1, None, icon, name.clone())
             }
         };
         let selected = active && matches!(node,Table(i) if v.current==Some(i));

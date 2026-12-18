@@ -365,7 +365,7 @@ impl Suggestions {
                 Cassandra => {
                     "ascii bigint blob boolean counter date decimal double duration float inet int smallint text time timestamp timeuuid tinyint uuid varchar varint list set map tuple frozen vector"
                 }
-                Mongo => "",
+                Mongo | Redis => "",
             };
             for ty in types.split_whitespace() {
                 self.add(ty, ty.into(), K::TYPE_PARAMETER, tr::type_hint(), None);
@@ -396,7 +396,7 @@ impl Suggestions {
             Cassandra => {
                 "COUNT SUM MIN MAX AVG CAST token writetime ttl now uuid currentTimestamp currentTimeUUID currentDate currentTime minTimeuuid maxTimeuuid toDate toTimestamp toUnixTimestamp toJson fromJson blobAsInt intAsBlob"
             }
-            Mongo => "",
+            Mongo | Redis => "",
         };
         let clause = q.clause();
         let common = if self.d == Cassandra {

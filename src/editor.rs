@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) mod context;
+pub(crate) mod redis;
 mod shortcuts;
 pub(crate) use shortcuts::init;
 mod definition;
@@ -40,12 +41,14 @@ pub enum Dialect {
     ClickHouse,
     Cassandra,
     Mongo,
+    Redis,
 }
 use Dialect::*;
 impl Dialect {
     pub fn highlight_language(self) -> &'static str {
         match self {
             Self::Mongo => "javascript",
+            Self::Redis => "redis",
             _ => "sql",
         }
     }
@@ -53,6 +56,7 @@ impl Dialect {
         match self {
             Self::Cassandra => "CQL",
             Self::Mongo => "MQL",
+            Self::Redis => "Redis",
             _ => "SQL",
         }
     }
@@ -61,6 +65,7 @@ impl Dialect {
         match self {
             Self::Cassandra => "cql",
             Self::Mongo => "js",
+            Self::Redis => "redis",
             _ => "sql",
         }
     }
@@ -78,6 +83,7 @@ impl Dialect {
             ClickHouse => "ClickHouse",
             Cassandra => "Cassandra",
             Mongo => "MongoDB",
+            Redis => "Redis",
         }
     }
     pub(crate) fn ident(self, name: &str, force: bool) -> String {
@@ -216,7 +222,9 @@ impl Index {
                     catalog
                         .siblings
                         .iter()
-                        .filter(|_| matches!(source.dialect(), Cassandra | ClickHouse | Mongo))
+                        .filter(|_| {
+                            matches!(source.dialect(), Cassandra | ClickHouse | Mongo | Redis)
+                        })
                         .cloned(),
                 )
                 .collect(),
@@ -342,6 +350,10 @@ impl Index {
     }
     fn suggest_in(&self, q: &Query, d: Dialect, scope: Option<&str>) -> Vec<Choice> {
         let mut out = Suggestions::new(q, d);
+        if d == Redis {
+            redis::suggest(q, self, &mut out);
+            return out.items;
+        }
         if d == Mongo {
             if q.key(0) == "USE" {
                 for name in &self.schemas {

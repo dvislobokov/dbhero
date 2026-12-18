@@ -150,7 +150,7 @@ fn formatted(sql: &str, d: Dialect, indent: u8, uppercase: bool) -> Option<Strin
 }
 
 fn syntax_errors(text: &str, d: Dialect) -> Vec<(Range<usize>, String)> {
-    if d == Dialect::Mongo || text.len() > 128 * 1024 {
+    if matches!(d, Dialect::Mongo | Dialect::Redis) || text.len() > 128 * 1024 {
         return vec![];
     }
     let mut errors = vec![];
@@ -252,7 +252,7 @@ impl Workspace {
         }));
     }
     pub fn format_sql(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.language.native == Dialect::Mongo {
+        if matches!(self.language.native, Dialect::Mongo | Dialect::Redis) {
             return;
         }
         self.dismiss_completion(cx);

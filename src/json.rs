@@ -293,8 +293,10 @@ impl Tree {
     }
 
     pub fn can_sql(&self, id: usize, column: &str, dialect: Dialect) -> bool {
-        !matches!(dialect, Dialect::Cassandra | Dialect::Mongo)
-            && !column.is_empty()
+        !matches!(
+            dialect,
+            Dialect::Cassandra | Dialect::Mongo | Dialect::Redis
+        ) && !column.is_empty()
             && !column.contains('\0')
             && (!matches!(dialect, Dialect::Pg | Dialect::ClickHouse)
                 || !self

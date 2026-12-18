@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 pub enum Settings {
     Clickhouse(ServerOptions),
     Cassandra(ServerOptions),
+    Redis(ServerOptions),
     Mongodb {
         options: ServerOptions,
         auth_source: String,
@@ -152,6 +153,7 @@ impl Profile {
             Settings::Mariadb(_) => 6,
             Settings::Clickhouse(_) => crate::db::drivers::Engine::ClickHouse.id(),
             Settings::Cassandra(_) => crate::db::drivers::Engine::Cassandra.id(),
+            Settings::Redis(_) => crate::db::drivers::Engine::Redis.id(),
             Settings::Mongodb { .. } => crate::db::drivers::Engine::Mongo.id(),
         }
     }
@@ -269,6 +271,9 @@ impl Profile {
                 &secrets.password,
                 auth_source,
             ),
+            Settings::Redis(o) => {
+                crate::db::drivers::Engine::Redis.prepare(o, &secrets.user, &secrets.password)
+            }
             Settings::Cassandra(o) => {
                 crate::db::drivers::Engine::Cassandra.prepare(o, &secrets.user, &secrets.password)
             }
@@ -385,6 +390,13 @@ mod tests {
             (Settings::Clickhouse(o.clone()), 8),
             (Settings::Cassandra(o.clone()), 9),
             (
+                Settings::Redis(ServerOptions {
+                    database: "2".into(),
+                    ..o.clone()
+                }),
+                7,
+            ),
+            (
                 Settings::Mongodb {
                     options: o.clone(),
                     auth_source: "admin".into(),
@@ -407,6 +419,9 @@ mod tests {
             assert_eq!(src.driver(), driver);
             let mut other = o.clone();
             other.host = "two.test".into();
+            if driver == 7 {
+                other.database = "2".into();
+            }
             let src = if let Some(engine) = Engine::from_id(driver) {
                 other.prepare(engine, &secrets.user, &secrets.password)?
             } else {

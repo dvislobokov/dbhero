@@ -248,6 +248,7 @@ impl Form {
                     (Some(Engine::Mysql), _) => Settings::Mysql(options),
                     (_, Some(Driver::ClickHouse)) => Settings::Clickhouse(options),
                     (_, Some(Driver::Cassandra)) => Settings::Cassandra(options),
+                    (_, Some(Driver::Redis)) => Settings::Redis(options),
                     (_, Some(Driver::Mongo)) => Settings::Mongodb {
                         options,
                         auth_source: text(AuthSource),
@@ -277,6 +278,7 @@ impl Form {
             | Settings::Mariadb(o)
             | Settings::Clickhouse(o)
             | Settings::Cassandra(o)
+            | Settings::Redis(o)
             | Settings::Mongodb { options: o, .. } => {
                 if let Settings::Mongodb { auth_source, .. } = &profile.settings {
                     set(AuthSource, auth_source.clone());
@@ -754,17 +756,6 @@ impl Render for Manager {
         side = side.child(bold(tr::new_connection()).p_2());
         for i in [0, 1, 2, 3, 6, 4, 8, 9, 5, 7] {
             let name = &names()[i];
-            if i == 7 {
-                side = side.child(
-                    div()
-                        .px_2()
-                        .mt_3()
-                        .mb_1()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(tr::planned_drivers()),
-                )
-            }
             let item = row()
                 .h(px(40.))
                 .flex_none()
@@ -974,6 +965,8 @@ impl Render for Manager {
                         Database,
                         if f.driver == Driver::Cassandra.id() {
                             tr::cql_keyspace()
+                        } else if f.driver == Driver::Redis.id() {
+                            tr::redis_database_index()
                         } else {
                             tr::database()
                         },
@@ -1021,6 +1014,8 @@ impl Render for Manager {
                                 tr::cassandra_connection()
                             } else if f.driver == Driver::Mongo.id() {
                                 tr::mongo_connection()
+                            } else if f.driver == Driver::Redis.id() {
+                                tr::redis_connection()
                             } else {
                                 tr::server_access_hint()
                             }));

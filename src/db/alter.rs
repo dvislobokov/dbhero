@@ -130,7 +130,7 @@ pub fn types(dialect: Dialect) -> &'static [&'static str] {
         ],
         Dialect::Mysql | Dialect::Maria => server::MY_TYPES,
         Dialect::Ms => server::MS_TYPES,
-        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo => &[],
+        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo | Dialect::Redis => &[],
     }
 }
 

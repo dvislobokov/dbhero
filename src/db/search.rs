@@ -12,6 +12,7 @@ pub enum Kind {
     View,
     Column(String),
     Routine(Category),
+    RedisKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +48,7 @@ impl Hit {
         match &self.kind {
             Kind::Column(table) => Some(table),
             Kind::Table | Kind::View => Some(&self.name),
-            Kind::Routine(_) => None,
+            Kind::Routine(_) | Kind::RedisKey => None,
         }
     }
 
@@ -61,6 +62,7 @@ impl Hit {
             "p" => Kind::Routine(Procedures),
             "a" => Kind::Routine(Aggregates),
             "w" => Kind::Routine(WindowFunctions),
+            "r" => Kind::RedisKey,
             _ => bail!(tr::driver_unavailable()),
         };
         let oid = if id.is_empty() {

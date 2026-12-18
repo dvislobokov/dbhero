@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 pub(super) mod cassandra;
 mod clickhouse;
 pub(super) mod mongo;
+mod redisdb;
 
 // Keep driver I/O alive between UI actions. Background metadata requests
 // share pools. Each console still creates a separate logical session.
@@ -37,6 +38,7 @@ pub enum Engine {
     ClickHouse,
     Cassandra,
     Mongo,
+    Redis,
 }
 impl Engine {
     pub fn from_id(id: usize) -> Option<Self> {
@@ -44,6 +46,7 @@ impl Engine {
             8 => Some(Self::ClickHouse),
             9 => Some(Self::Cassandra),
             5 => Some(Self::Mongo),
+            7 => Some(Self::Redis),
             _ => None,
         }
     }
@@ -52,6 +55,7 @@ impl Engine {
             Self::ClickHouse => 8,
             Self::Cassandra => 9,
             Self::Mongo => 5,
+            Self::Redis => 7,
         }
     }
     pub fn dialect(self) -> Dialect {
@@ -59,6 +63,7 @@ impl Engine {
             Self::ClickHouse => Dialect::ClickHouse,
             Self::Cassandra => Dialect::Cassandra,
             Self::Mongo => Dialect::Mongo,
+            Self::Redis => Dialect::Redis,
         }
     }
     pub fn port(self, tls: bool) -> u16 {
@@ -67,6 +72,7 @@ impl Engine {
             Self::ClickHouse => 8123,
             Self::Cassandra => 9042,
             Self::Mongo => 27017,
+            Self::Redis => 6379,
         }
     }
     pub fn database(self) -> &'static str {
@@ -74,12 +80,13 @@ impl Engine {
             Self::ClickHouse => "default",
             Self::Cassandra => "system",
             Self::Mongo => "test",
+            Self::Redis => "0",
         }
     }
     pub fn default_user(self) -> &'static str {
         match self {
             Self::ClickHouse => "default",
-            Self::Cassandra | Self::Mongo => "",
+            Self::Cassandra | Self::Mongo | Self::Redis => "",
         }
     }
     pub fn prepare(self, options: &Options, user: &str, password: &str) -> Result<Source> {
@@ -124,6 +131,9 @@ impl Engine {
         if options.database.is_empty() {
             options.database = self.database().into();
         }
+        if self == Self::Redis {
+            options.database = redisdb::database(&options.database)?.to_string();
+        }
         let user = if user.is_empty() {
             self.default_user()
         } else {
@@ -151,6 +161,7 @@ impl Engine {
             engine: self,
             cql: Default::default(),
             mongo: Default::default(),
+            redis: Default::default(),
             auth_source: auth_source.into(),
             options,
             user: Zeroizing::new(user.into()),
@@ -163,12 +174,16 @@ pub struct Profile {
     pub engine: Engine,
     cql: cassandra::Pool,
     mongo: mongo::Pool,
+    redis: redisdb::Cache,
     pub auth_source: String,
     pub options: Options,
     user: Zeroizing<String>,
     password: Zeroizing<String>,
 }
 impl Profile {
+    pub(crate) fn visible_keys(&self) -> Vec<String> {
+        self.redis.loaded()
+    }
     pub(super) fn in_database(&self, database: &str) -> Result<Source> {
         let mut options = self.options.clone();
         options.database = database.into();
@@ -207,6 +222,7 @@ impl Profile {
             Engine::ClickHouse => Ok(Box::new(clickhouse::Client::new(self.clone())?)),
             Engine::Cassandra => Ok(Box::new(cassandra::Client::new(self.clone()))),
             Engine::Mongo => Ok(Box::new(mongo::Client::new(self.clone()))),
+            Engine::Redis => Ok(Box::new(redisdb::Client::new(self.clone()))),
         }
     }
 }

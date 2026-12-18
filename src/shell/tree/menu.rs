@@ -93,6 +93,9 @@ fn alter_target(node: Node, v: &Workspace) -> Option<Request> {
 
 fn diagram_scope(node: Node, v: &Workspace) -> Option<db::diagram::Scope> {
     use db::diagram::{Scope as DiagramScope, TableId};
+    if v.source.dialect() == crate::editor::Dialect::Redis {
+        return None;
+    }
     match node {
         Root | Database | Sibling(_) => Some(DiagramScope::Database),
         Schema(i) => Some(DiagramScope::Schema(v.catalog.schemas.get(i)?.0.clone())),
@@ -215,6 +218,29 @@ impl Shell {
                 menu = menu.item(item(crate::designer::messages::create(), CreateTable));
             }
             let dialect = v.source.dialect();
+            if dialect == crate::editor::Dialect::Redis
+                && matches!(node, Root | Database | Extra(_))
+            {
+                menu = menu.item(sql(
+                    tr::redis_create(),
+                    tr::redis_key().to_owned(),
+                    r#"SET new:key "" NX"#.to_owned(),
+                ));
+            }
+            let redis_key = |mut menu: PopupMenu, name: &str, detail: &str, action| {
+                let key = crate::editor::redis::Key::new(name, detail);
+                let template = |title, text| sql(title, name.to_owned(), text);
+                menu = menu
+                    .item(item(tr::redis_open(), action))
+                    .item(template(tr::redis_read(), key.read()));
+                if let Some(command) = key.edit() {
+                    menu = menu.item(template(tr::redis_write(), command));
+                }
+                menu.item(template(tr::redis_expire(), format!("EXPIRE {name} 3600")))
+                    .item(template(tr::redis_persist(), format!("PERSIST {name}")))
+                    .item(template(tr::redis_remove(), format!("UNLINK {name}")))
+                    .item(copy(tr::copy_name(), name.to_owned()))
+            };
             if db::access::supports(dialect)
                 && matches!(node, Root | Database | DatabaseObjects | ServerObjects)
             {
@@ -409,6 +435,10 @@ impl Shell {
                     if let Some(Ok(page)) = v.catalog.groups.get(&k)
                         && let Some((name, detail)) = page.items.get(n)
                     {
+                        if k.1 == db::catalog::Category::RedisKeys {
+                            return redis_key(menu, name, detail, Definition)
+                                .item(item(tr::refresh_list(), ReloadGroup));
+                        }
                         if dialect == crate::editor::Dialect::Ms {
                             menu = menu
                                 .item(item(tr::script_console(), Script(false)))
@@ -435,6 +465,9 @@ impl Shell {
                 }
                 Hit(i) => {
                     if let Some(hit) = v.catalog.hit(i) {
+                        if matches!(hit.kind, db::search::Kind::RedisKey) {
+                            return redis_key(menu, &hit.name, &hit.detail, OpenHit);
+                        }
                         menu = menu.item(item(tr::catalog_open_match(), OpenHit));
                         if hit.object().is_some() && dialect == crate::editor::Dialect::Ms {
                             menu = menu
