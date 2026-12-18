@@ -120,6 +120,7 @@ pub fn operation<T>(
         Source::File(_) => "sqlite",
         Source::Postgres(_) => "postgres",
         Source::Server(p) => p.engine.dialect().label(),
+        Source::Driver(p) => p.engine.dialect().label(),
     };
     let start = std::time::Instant::now();
     tracing::debug!(engine, action, "Начало операции");

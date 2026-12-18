@@ -14,6 +14,7 @@ impl Dialect {
                 out
             }
             Self::Pg => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
+            Self::ClickHouse => format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'")),
             Self::Ms => format!("N'{}'", value.replace('\'', "''")),
             _ => format!("'{}'", value.replace('\'', "''")),
         }

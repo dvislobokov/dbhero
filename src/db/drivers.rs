@@ -1,0 +1,174 @@
+//! Network drivers with their own query protocol. Interactive requests own a
+//! long-lived connection. Background reads never inherit its session state.
+use super::{
+    catalog::Category,
+    console::{Results, Status},
+    diagram::{Metadata, TableId},
+    server::{Options, Tls},
+    symbols::{Columns, Relation, Symbols},
+    *,
+};
+use crate::editor::Dialect;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+mod clickhouse;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    ClickHouse,
+}
+impl Engine {
+    pub fn from_id(id: usize) -> Option<Self> {
+        match id {
+            8 => Some(Self::ClickHouse),
+            _ => None,
+        }
+    }
+    pub fn id(self) -> usize {
+        match self {
+            Self::ClickHouse => 8,
+        }
+    }
+    pub fn dialect(self) -> Dialect {
+        match self {
+            Self::ClickHouse => Dialect::ClickHouse,
+        }
+    }
+    pub fn port(self, tls: bool) -> u16 {
+        match self {
+            Self::ClickHouse if tls => 8443,
+            Self::ClickHouse => 8123,
+        }
+    }
+    pub fn database(self) -> &'static str {
+        match self {
+            Self::ClickHouse => "default",
+        }
+    }
+    pub fn default_user(self) -> &'static str {
+        match self {
+            Self::ClickHouse => "default",
+        }
+    }
+    pub fn prepare(self, options: &Options, user: &str, password: &str) -> Result<Source> {
+        ensure!(
+            !options.shared_memory && !options.windows_auth,
+            tr::ms_windows_only()
+        );
+        ensure!(options.port > 0, tr::port_range());
+        ensure!(options.connect_timeout > 0, tr::timeout_positive());
+        ensure!(
+            options.tls == Tls::VerifyFull || options.ca.is_none(),
+            tr::invalid_server_tls()
+        );
+        let mut options = options.clone();
+        if options.database.is_empty() {
+            options.database = self.database().into();
+        }
+        let user = if user.is_empty() {
+            self.default_user()
+        } else {
+            user
+        };
+        let host = options.host.as_str();
+        ensure!(
+            !host.is_empty()
+                && !host.contains(['/', '\\', '?', '#', '@', '%'])
+                && !host.chars().any(|c| c.is_whitespace() || c.is_control())
+                && !options.database.contains('\0'),
+            tr::required_fields()
+        );
+        if host.contains([':', '[', ']']) {
+            let addr = host
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(host);
+            options.host = addr
+                .parse::<std::net::Ipv6Addr>()
+                .context(tr::required_fields())?
+                .to_string();
+        }
+        Ok(Source::Driver(Arc::new(Profile {
+            engine: self,
+            options,
+            user: Zeroizing::new(user.into()),
+            password: Zeroizing::new(password.into()),
+        })))
+    }
+}
+
+pub struct Profile {
+    pub engine: Engine,
+    pub options: Options,
+    user: Zeroizing<String>,
+    password: Zeroizing<String>,
+}
+impl Profile {
+    pub(super) fn in_database(&self, database: &str) -> Result<Source> {
+        let mut options = self.options.clone();
+        options.database = database.into();
+        self.engine.prepare(&options, &self.user, &self.password)
+    }
+    pub fn endpoint(&self) -> String {
+        let Options { host, port, .. } = &self.options;
+        if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        }
+    }
+    pub fn hash_source(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+        for value in [
+            self.engine.dialect().label(),
+            &self.endpoint(),
+            &self.options.database,
+            self.user.as_str(),
+        ] {
+            hash.update((value.len() as u64).to_le_bytes());
+            hash.update(value);
+        }
+    }
+    pub fn check(self: &Arc<Self>) -> Result<String> {
+        self.connect()?.check()
+    }
+    pub(super) fn connect(self: &Arc<Self>) -> Result<Box<dyn Connection>> {
+        match self.engine {
+            Engine::ClickHouse => Ok(Box::new(clickhouse::Client::new(self.clone())?)),
+        }
+    }
+}
+
+pub(super) trait Connection {
+    fn check(&mut self) -> Result<String>;
+    fn catalog(&mut self, cancel: &Cancel) -> Result<Catalog>;
+    fn describe(&mut self, schema: &str, name: &str, cancel: &Cancel) -> Result<Table>;
+    fn objects(
+        &mut self,
+        schema: &str,
+        kind: Category,
+        offset: i64,
+        cancel: &Cancel,
+    ) -> Result<Vec<(String, String)>>;
+    fn search(&mut self, prefix: &str, offset: i64, cancel: &Cancel) -> Result<Vec<search::Hit>>;
+    fn symbols(&mut self) -> Result<Symbols>;
+    fn columns(&mut self, tables: &[Relation]) -> Result<Vec<Columns>>;
+    fn diagram(&mut self, ids: &[TableId]) -> Result<Metadata>;
+    fn scan(
+        &mut self,
+        read: &Read,
+        preview: bool,
+        cancel: &Cancel,
+        sink: &mut dyn RowSink,
+    ) -> Result<Namespace>;
+    fn start_session(&mut self) -> Result<Namespace>;
+    fn closed(&self) -> bool;
+    fn run(
+        &mut self,
+        read: &Read,
+        cancel: &Cancel,
+        out: &mut Results,
+        status: &mut Status,
+    ) -> Result<()>;
+}

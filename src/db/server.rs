@@ -127,10 +127,10 @@ impl Options {
         }
         Ok(Source::Server(Arc::new(profile)))
     }
-    fn connect_time(&self) -> Duration {
+    pub(super) fn connect_time(&self) -> Duration {
         Duration::from_secs(self.connect_timeout.into())
     }
-    fn statement_time(&self) -> Option<Duration> {
+    pub(super) fn statement_time(&self) -> Option<Duration> {
         (self.statement_timeout > 0).then(|| Duration::from_millis(self.statement_timeout.into()))
     }
 }

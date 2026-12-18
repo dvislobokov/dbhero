@@ -81,6 +81,12 @@ impl Predicate {
         }
         ensure!(!self.value.contains('\0'), tr::bad_value(&self.column));
         if self.op == Operator::Contains {
+            if d == Dialect::ClickHouse {
+                return Ok(format!(
+                    "position(toString({id}), {}) > 0",
+                    d.text_literal(&self.value)
+                ));
+            }
             let field = match d {
                 Dialect::Ms => format!("CAST({id} AS nvarchar(max))"),
                 Dialect::Maria | Dialect::Mysql => format!("CAST({id} AS CHAR)"),
@@ -165,7 +171,8 @@ impl Browse {
                 });
             }
         }
-        self.stable = !t.primary.is_empty();
+        // A MergeTree primary key orders parts but does not enforce uniqueness.
+        self.stable = !t.primary.is_empty() && source.dialect() != Dialect::ClickHouse;
         if order.is_empty() && source.dialect() == Dialect::Ms {
             order.push("(SELECT NULL)".into());
         }

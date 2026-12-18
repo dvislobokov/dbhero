@@ -288,6 +288,9 @@ impl Suggestions {
                 Mysql | Maria => {
                     "INT INTEGER BIGINT SMALLINT TINYINT DECIMAL DOUBLE BOOLEAN CHAR VARCHAR TEXT BLOB BINARY UNSIGNED SIGNED DATE TIME DATETIME TIMESTAMP JSON"
                 }
+                ClickHouse => {
+                    "UInt8 UInt16 UInt32 UInt64 UInt128 UInt256 Int8 Int16 Int32 Int64 Int128 Int256 Decimal Float32 Float64 Bool String FixedString Date Date32 DateTime DateTime64 UUID IPv4 IPv6 Enum8 Enum16 Array Tuple Map Nullable LowCardinality JSON Variant Dynamic AggregateFunction SimpleAggregateFunction"
+                }
                 Mongo => "",
             };
             for ty in types.split_whitespace() {
@@ -312,6 +315,9 @@ impl Suggestions {
             }
             Maria => {
                 "NOW DATE_FORMAT IF IFNULL GROUP_CONCAT JSON_EXTRACT JSON_OBJECT JSON_ARRAYAGG CHAR_LENGTH LAST_INSERT_ID UUID FIND_IN_SET UNIX_TIMESTAMP STR_TO_DATE JSON_DETAILED NVL"
+            }
+            ClickHouse => {
+                "currentDatabase toDate toDateTime toDateTime64 toStartOfDay toStartOfHour toStartOfMonth toUInt64 toString now today yesterday dateDiff arrayJoin groupArray uniqExact countIf sumIf argMax argMin multiIf ifNull JSONExtractString quantile"
             }
             Mongo => "",
         };

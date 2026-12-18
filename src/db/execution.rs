@@ -209,6 +209,7 @@ impl Source {
         let result = match self {
             Self::Postgres(_) => pg::scan(self, read, preview, cancel, sink),
             Self::Server(profile) => profile.scan(read, preview, cancel, sink),
+            Self::Driver(p) => p.connect()?.scan(read, preview, cancel, sink),
             Self::Demo(_) | Self::File(_) => self.sqlite_scan(read, preview, cancel, sink),
         };
         cancel.check()?;

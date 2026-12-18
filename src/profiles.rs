@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "driver", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Settings {
+    Clickhouse(ServerOptions),
     Mysql(ServerOptions),
     Mariadb(ServerOptions),
     Mssql(ServerOptions),
@@ -144,6 +145,7 @@ impl Profile {
             Settings::Mysql(_) => 3,
             Settings::Mssql(_) => 4,
             Settings::Mariadb(_) => 6,
+            Settings::Clickhouse(_) => crate::db::drivers::Engine::ClickHouse.id(),
         }
     }
     fn needs_credentials(&self) -> bool {
@@ -252,6 +254,9 @@ impl Profile {
         match &self.settings {
             Settings::Sqlite { file } => Ok(Source::File(file.clone())),
             Settings::Mariadb(o) => o.prepare(Engine::Maria, &secrets.user, &secrets.password),
+            Settings::Clickhouse(o) => {
+                crate::db::drivers::Engine::ClickHouse.prepare(o, &secrets.user, &secrets.password)
+            }
             Settings::Mysql(o) => o.prepare(Engine::Mysql, &secrets.user, &secrets.password),
             Settings::Mssql(o) => o.prepare(Engine::Ms, &secrets.user, &secrets.password),
             Settings::Postgres {
@@ -358,6 +363,7 @@ mod tests {
             (Settings::Mysql(o.clone()), 3),
             (Settings::Mssql(o.clone()), 4),
             (Settings::Mariadb(o.clone()), 6),
+            (Settings::Clickhouse(o.clone()), 8),
         ] {
             let profile = Profile::new("One".into(), settings);
             let json = serde_json::to_string(&profile)?;
@@ -374,11 +380,13 @@ mod tests {
             assert_eq!(src.driver(), driver);
             let mut other = o.clone();
             other.host = "two.test".into();
-            let src = other.prepare(
-                Engine::from_id(driver).unwrap(),
-                &secrets.user,
-                &secrets.password,
-            )?;
+            let src = if let Some(engine) = Engine::from_id(driver) {
+                other.prepare(engine, &secrets.user, &secrets.password)?
+            } else {
+                crate::db::drivers::Engine::from_id(driver)
+                    .unwrap()
+                    .prepare(&other, &secrets.user, &secrets.password)?
+            };
             assert!(keys.insert(crate::history::source_key(&src)));
         }
         Ok(())

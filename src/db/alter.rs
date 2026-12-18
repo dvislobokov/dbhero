@@ -130,7 +130,7 @@ pub fn types(dialect: Dialect) -> &'static [&'static str] {
         ],
         Dialect::Mysql | Dialect::Maria => server::MY_TYPES,
         Dialect::Ms => server::MS_TYPES,
-        Dialect::Mongo => &[],
+        Dialect::ClickHouse | Dialect::Mongo => &[],
     }
 }
 
@@ -141,6 +141,7 @@ fn target(source: &Source, id: &TableId) -> [u8; 32] {
         Source::File(path) => hash.update(path.as_os_str().as_encoded_bytes()),
         Source::Postgres(profile) => profile.hash_source(&mut hash),
         Source::Server(profile) => profile.hash_source(&mut hash),
+        Source::Driver(profile) => profile.hash_source(&mut hash),
     }
     for value in [&id.schema, &id.name] {
         hash.update((value.len() as u64).to_le_bytes());
@@ -231,6 +232,7 @@ impl Draft {
                     Source::Demo(_) | Source::File(_) => sqlite::load(source, id)?,
                     Source::Postgres(_) => pg::load(source, id)?,
                     Source::Server(profile) => profile.load_alter(id)?,
+                    Source::Driver(_) => anyhow::bail!(msg::unsupported()),
                 }
                 .finish();
                 Ok(Self {
@@ -294,6 +296,7 @@ impl Draft {
                 Source::Demo(_) | Source::File(_) => sqlite::apply(source, &self.original, &script),
                 Source::Postgres(_) => pg::apply(source, &self.original, &script),
                 Source::Server(profile) => profile.apply_alter(&self.original, &script),
+                Source::Driver(_) => anyhow::bail!(msg::unsupported()),
             },
             |_| script.preview.changes,
         )

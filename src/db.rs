@@ -16,6 +16,7 @@ pub mod browse;
 pub mod catalog;
 pub mod console;
 pub mod create;
+pub mod drivers;
 pub mod edit;
 mod execution;
 pub mod pg;
@@ -57,6 +58,7 @@ pub enum Source {
     File(PathBuf),
     Postgres(std::sync::Arc<pg::Profile>),
     Server(std::sync::Arc<server::Profile>),
+    Driver(std::sync::Arc<drivers::Profile>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
@@ -287,7 +289,7 @@ impl Demo {
 
 impl Source {
     pub fn remote(&self) -> bool {
-        matches!(self, Self::Postgres(_) | Self::Server(_))
+        matches!(self, Self::Postgres(_) | Self::Server(_) | Self::Driver(_))
     }
     pub fn in_database(&self, database: &str) -> Result<Self> {
         ensure!(
@@ -297,6 +299,7 @@ impl Source {
         match self {
             Self::Postgres(p) => Ok(p.in_database(database)),
             Self::Server(p) => p.in_database(database),
+            Self::Driver(p) => p.in_database(database),
             _ => bail!(tr::no_schema_change()),
         }
     }
@@ -314,6 +317,7 @@ impl Source {
             Self::Demo(_) | Self::File(_) => 1,
             Self::Postgres(_) => 2,
             Self::Server(p) => p.engine.id(),
+            Self::Driver(p) => p.engine.id(),
         }
     }
     pub fn dialect(&self) -> crate::editor::Dialect {
@@ -322,6 +326,7 @@ impl Source {
             Self::Demo(_) | Self::File(_) => Sqlite,
             Self::Postgres(_) => Pg,
             Self::Server(p) => p.engine.dialect(),
+            Self::Driver(p) => p.engine.dialect(),
         }
     }
     pub fn ident(&self, name: &str) -> String {
@@ -342,6 +347,7 @@ impl Source {
             Self::File(p) => p.display().to_string(),
             Self::Postgres(p) => p.endpoint(),
             Self::Server(p) => p.endpoint(),
+            Self::Driver(p) => p.endpoint(),
         }
     }
     pub fn label(&self) -> String {
@@ -354,6 +360,7 @@ impl Source {
                 .into_owned(),
             Self::Postgres(profile) => profile.name().to_owned(),
             Self::Server(p) => p.options.database.clone(),
+            Self::Driver(p) => p.options.database.clone(),
         }
     }
     pub fn pg(&self) -> bool {
@@ -403,6 +410,9 @@ impl Source {
                 if let Self::Server(p) = self {
                     return p.catalog(cancel);
                 }
+                if let Self::Driver(p) = self {
+                    return p.connect()?.catalog(cancel);
+                }
                 let db = self.sqlite()?;
                 let _guard = cancel.sqlite(&db)?;
                 let mut list=db.prepare("SELECT name,type='view' FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*' ORDER BY type,name")?;
@@ -442,6 +452,9 @@ impl Source {
                 }
                 if let Self::Server(p) = self {
                     return p.describe(schema, name, cancel);
+                }
+                if let Self::Driver(p) = self {
+                    return p.connect()?.describe(schema, name, cancel);
                 }
                 ensure!(schema == "main", tr::no_schema_change());
                 let db = self.sqlite()?;

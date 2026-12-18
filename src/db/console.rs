@@ -229,6 +229,7 @@ enum Driver {
     Sqlite(Connection),
     Pg(Box<pg::Console>),
     Server(Box<server::Console>),
+    External(Box<dyn drivers::Connection>),
 }
 struct Live {
     driver: Driver,
@@ -252,6 +253,11 @@ impl Live {
                 let (driver, ns) = server::Console::open(p)?;
                 (Driver::Server(Box::new(driver)), ns)
             }
+            Source::Driver(p) => {
+                let mut driver = p.connect()?;
+                let ns = driver.start_session()?;
+                (Driver::External(driver), ns)
+            }
         };
         Ok(Self {
             driver,
@@ -264,6 +270,7 @@ impl Live {
             Driver::Sqlite(_) => false,
             Driver::Pg(pg) => pg.closed(),
             Driver::Server(server) => server.closed(),
+            Driver::External(driver) => driver.closed(),
         }
     }
 
@@ -277,7 +284,7 @@ impl Live {
         let status = &mut self.status;
         if let Some(analyze) = *analyze {
             let plan = match &mut self.driver {
-                Driver::Sqlite(_) => bail!(tr::driver_unavailable()),
+                Driver::Sqlite(_) | Driver::External(_) => bail!(tr::driver_unavailable()),
                 Driver::Pg(pg) => Plan::Postgres(pg.plan(read, analyze, cancel, status)?),
                 Driver::Server(server) => {
                     Plan::SqlServer(server.plan(read, analyze, cancel, status)?)
@@ -295,6 +302,7 @@ impl Live {
             }
             Driver::Pg(pg) => pg.run(read, cancel, &mut out, status)?,
             Driver::Server(server) => server.run(read, cancel, &mut out, status)?,
+            Driver::External(driver) => driver.run(read, cancel, &mut out, status)?,
         }
         Ok(Response::Output(out.finish()?))
     }

@@ -156,6 +156,10 @@ const LOGOS: &[(&str, &[u8])] = &[
     ("mongodb.svg", include_bytes!("../design/icons/mongodb.svg")),
     ("mariadb.svg", include_bytes!("../design/icons/mariadb.svg")),
     ("redis.svg", include_bytes!("../design/icons/redis.svg")),
+    (
+        "clickhouse.svg",
+        include_bytes!("../design/icons/clickhouse.svg"),
+    ),
     ("title.png", include_bytes!("../assets/app/title.png")),
 ];
 pub fn app_icon() -> Img {

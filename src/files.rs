@@ -289,7 +289,8 @@ impl Workspace {
     fn restore(&mut self, layout: Layout, w: &mut Window, cx: &mut Context<Self>) {
         if layout.database != self.source.label()
             || layout.postgres != self.source.pg()
-            || (layout.source_key.is_none() && matches!(self.source, Source::Server(_)))
+            || (layout.source_key.is_none()
+                && matches!(self.source, Source::Server(_) | Source::Driver(_)))
             || layout
                 .source_key
                 .as_ref()

@@ -217,6 +217,7 @@ fn dialects_are_isolated() {
         (Ms, "SELECT GETD", "GETDATE"),
         (Mysql, "SELECT DATE_F", "DATE_FORMAT"),
         (Maria, "SELECT JSON_DE", "JSON_DETAILED"),
+        (ClickHouse, "SELECT toStartOfH", "toStartOfHour"),
         (Pg, "SELECT city::js", "jsonb"),
         (Mongo, "db.orders.fi", "find"),
         (Mongo, "db.orders.aggregate([{ $ma", "$match"),

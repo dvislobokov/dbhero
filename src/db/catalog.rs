@@ -49,6 +49,7 @@ pub const SQLITE: &[Category] = &[
 pub const MS: &[Category] = &[Functions, Procedures, Types, Sequences, Synonyms];
 pub const MYSQL: &[Category] = &[Functions, Procedures, Events];
 pub const MARIA: &[Category] = &[Functions, Procedures, Events, Sequences];
+pub const CLICKHOUSE: &[Category] = &[Functions, Aggregates, Types];
 impl Category {
     pub fn label(self) -> &'static str {
         match self {
@@ -139,6 +140,8 @@ impl Source {
                 let mut routine_ids = Vec::new();
                 let mut items = if let Self::Server(p) = self {
                     p.objects(schema, kind, offset, cancel)?
+                } else if let Self::Driver(p) = self {
+                    p.connect()?.objects(schema, kind, offset, cancel)?
                 } else if self.pg() {
                     postgres_items(self, schema, kind, offset, &mut routine_ids, cancel)?
                 } else {

@@ -138,6 +138,7 @@ pub fn load(source: &Source, scope: &Scope, available: &[TableId]) -> Result<Gra
                     sqlite::read(source, &mut selected, available)?
                 }
                 Source::Postgres(_) => pg::read(source, &mut selected, available)?,
+                Source::Driver(p) => p.connect()?.diagram(&selected.ids)?,
                 Source::Server(profile) => {
                     let first = profile.diagram_metadata(&selected.ids)?;
                     if let Some(root) = selected.root()

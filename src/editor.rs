@@ -37,6 +37,7 @@ pub enum Dialect {
     Ms,
     Mysql,
     Maria,
+    ClickHouse,
     Mongo,
 }
 use Dialect::*;
@@ -51,6 +52,7 @@ impl Dialect {
             Ms => "SQL Server",
             Mysql => "MySQL",
             Maria => "MariaDB",
+            ClickHouse => "ClickHouse",
             Mongo => "MongoDB",
         }
     }
@@ -121,6 +123,7 @@ impl Dialect {
         match self {
             Ms => format!("[{}]", name.replace(']', "]]")),
             Mysql | Maria => format!("`{}`", name.replace('`', "``")),
+            ClickHouse => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
             _ => db::quote(name),
         }
     }

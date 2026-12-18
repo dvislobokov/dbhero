@@ -51,7 +51,7 @@ impl Hit {
         }
     }
 
-    fn from_row([schema, name, code, owner, detail, id]: [String; 6]) -> Result<Self> {
+    pub(super) fn from_row([schema, name, code, owner, detail, id]: [String; 6]) -> Result<Self> {
         use Category::*;
         let kind = match code.as_str() {
             "t" => Kind::Table,
@@ -111,6 +111,7 @@ impl Source {
             "catalog_search",
             || {
                 let mut hits = match self {
+                    Source::Driver(p) => p.connect()?.search(prefix, offset, cancel)?,
                     Source::Server(profile) => {
                         let ms = profile.engine == server::Engine::Ms;
                         let sql = if ms {

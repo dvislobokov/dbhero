@@ -51,7 +51,7 @@ pub fn supports(dialect: Dialect, schema: &str) -> bool {
             schema.to_ascii_lowercase().as_str(),
             "sys" | "information_schema" | "guest"
         ),
-        Dialect::Mongo => false,
+        Dialect::ClickHouse | Dialect::Mongo => false,
     }
 }
 
@@ -186,6 +186,7 @@ impl Design {
             || match source {
                 Source::Demo(_) | Source::File(_) => sqlite::apply(source, &statements),
                 Source::Server(profile) => profile.create_table(&self.schema, &statements),
+                Source::Driver(_) => anyhow::bail!(msg::no_create(&self.schema)),
                 Source::Postgres(_) => self.apply_pg(source, &statements),
             },
             |_| statements.len(),
@@ -238,6 +239,7 @@ impl Options {
             || match source {
                 Source::Demo(_) | Source::File(_) => sqlite::options(source),
                 Source::Server(profile) => profile.create_options(schema),
+                Source::Driver(_) => Ok(Self::default()),
                 Source::Postgres(_) => Self::pg_options(source, schema),
             },
             |options| options.types.len(),

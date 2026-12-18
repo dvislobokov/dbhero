@@ -76,6 +76,9 @@ impl Source {
                 if let Self::Server(p) = self {
                     return p.symbols();
                 }
+                if let Self::Driver(p) = self {
+                    return p.connect()?.symbols();
+                }
                 let mut out = Symbols::default();
                 if !self.pg() {
                     let db = self.sqlite()?;
@@ -170,6 +173,9 @@ impl Source {
             || {
                 if let Self::Server(p) = self {
                     return p.editor_columns(tables);
+                }
+                if let Self::Driver(p) = self {
+                    return p.connect()?.columns(tables);
                 }
                 if !self.pg() {
                     let db = self.sqlite()?;

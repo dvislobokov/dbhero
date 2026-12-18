@@ -502,6 +502,7 @@ impl Plan {
                     Source::Demo(_) | Source::File(_) => sqlite::apply(&self.source, self)?,
                     Source::Postgres(_) => postgres::apply(&self.source, self)?,
                     Source::Server(profile) => profile.apply(self)?,
+                    Source::Driver(_) => bail!(tr::editable_only()),
                 };
                 Ok(self.statements.len())
             },

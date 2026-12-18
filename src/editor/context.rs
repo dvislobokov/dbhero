@@ -216,7 +216,10 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
         let rest = &sql[i..];
         let line_comment =
             rest.starts_with("--") && (!d.mysql() || b.get(i + 2).is_none_or(|next| *next <= b' '));
-        if line_comment || mongo && rest.starts_with("//") || d.mysql() && c == b'#' {
+        if line_comment
+            || mongo && rest.starts_with("//")
+            || (d.mysql() || d == Dialect::ClickHouse) && c == b'#'
+        {
             i += rest.find('\n').unwrap_or(rest.len());
             if start < pos && pos <= i {
                 return None;
@@ -258,7 +261,7 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
         let mut name = None;
         let key;
         if c == b'$'
-            && d == Dialect::Pg
+            && matches!(d, Dialect::Pg | Dialect::ClickHouse)
             && let Some(n) = rest[1..].find('$')
             && rest[1..1 + n]
                 .chars()
@@ -279,6 +282,7 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
             let literal = c == b'\'' || mongo || c == b'"' && d.mysql();
             let escapes = mongo
                 || d.mysql()
+                || d == Dialect::ClickHouse
                 || d == Dialect::Pg && start > 0 && matches!(b[start - 1], b'e' | b'E');
             i += 1;
             let mut closed = false;

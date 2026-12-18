@@ -1,6 +1,7 @@
 use super::*;
 use crate::i18n as tr;
 use anyhow::Context as _;
+use db::drivers::Engine as Driver;
 use db::pg::{self, Mode};
 use db::server::{Engine, Options as ServerOptions, Tls};
 use gpui_component::input::InputEvent;
@@ -54,7 +55,7 @@ struct Form {
     pub message: String,
     error: bool,
 }
-fn names() -> [&'static str; 8] {
+fn names() -> [&'static str; 9] {
     [
         tr::demo(),
         "SQLite",
@@ -64,6 +65,7 @@ fn names() -> [&'static str; 8] {
         "MongoDB",
         "MariaDB",
         "Redis",
+        "ClickHouse",
     ]
 }
 
@@ -196,7 +198,8 @@ impl Form {
                 }
             }
             driver => {
-                let engine = Engine::from_id(driver).context(tr::driver_unavailable())?;
+                let engine = Engine::from_id(driver);
+                let external = Driver::from_id(driver);
                 if !self.windows_auth {
                     secrets.user = text(User);
                     secrets.password = val(Password);
@@ -210,15 +213,19 @@ impl Form {
                 };
                 if name.is_empty() {
                     let mut label = text(Database);
-                    if label.is_empty() && engine == Engine::Ms {
+                    if label.is_empty() && engine == Some(Engine::Ms) {
                         label = "SQL Server".into();
+                    } else if label.is_empty()
+                        && let Some(driver) = external
+                    {
+                        label = driver.database().into();
                     }
                     name = format!("{label} @ {}", text(Host));
                 }
                 let options = ServerOptions {
                     host: text(Host),
                     port: if self.shared_memory {
-                        engine.port()
+                        engine.context(tr::driver_unavailable())?.port()
                     } else {
                         text(Port).parse().context(tr::check_port())?
                     },
@@ -230,10 +237,12 @@ impl Form {
                     connect_timeout: text(ConnectTimeout).parse().context(tr::check_timeout())?,
                     statement_timeout: text(Statement).parse().context(tr::check_query_timeout())?,
                 };
-                match engine {
-                    Engine::Ms => Settings::Mssql(options),
-                    Engine::Maria => Settings::Mariadb(options),
-                    Engine::Mysql => Settings::Mysql(options),
+                match (engine, external) {
+                    (Some(Engine::Ms), _) => Settings::Mssql(options),
+                    (Some(Engine::Maria), _) => Settings::Mariadb(options),
+                    (Some(Engine::Mysql), _) => Settings::Mysql(options),
+                    (_, Some(Driver::ClickHouse)) => Settings::Clickhouse(options),
+                    _ => anyhow::bail!(tr::driver_unavailable()),
                 }
             }
         };
@@ -253,7 +262,10 @@ impl Form {
         set(Name, profile.name.clone());
         f.driver = profile.driver();
         match &profile.settings {
-            Settings::Mysql(o) | Settings::Mssql(o) | Settings::Mariadb(o) => {
+            Settings::Mysql(o)
+            | Settings::Mssql(o)
+            | Settings::Mariadb(o)
+            | Settings::Clickhouse(o) => {
                 f.windows_auth = o.windows_auth;
                 f.shared_memory = o.shared_memory;
                 set(Host, o.host.clone());
@@ -568,9 +580,10 @@ impl Manager {
                 Some((profile, secrets)) => profile.prepare(secrets)?,
                 None => Source::demo(),
             };
-            if !apply && matches!(src, Source::Server(_) | Source::Postgres(_)) {
+            if !apply && src.remote() {
                 let detail = match &src {
                     Source::Server(profile) => profile.check()?,
+                    Source::Driver(profile) => profile.check()?,
                     _ => pg::check(&src)?,
                 };
                 return Ok::<_, anyhow::Error>((
@@ -663,7 +676,7 @@ impl Render for Manager {
             }
         }
         side = side.child(bold(tr::new_connection()).p_2());
-        for i in [0, 1, 2, 3, 6, 4, 5, 7] {
+        for i in [0, 1, 2, 3, 6, 4, 8, 5, 7] {
             let name = &names()[i];
             if i == 5 {
                 side = side.child(
@@ -683,7 +696,7 @@ impl Render for Manager {
                 .px_3()
                 .child(logo(i, 24.))
                 .child(*name);
-            side = if i < 3 || Engine::from_id(i).is_some() {
+            side = if i < 3 || Engine::from_id(i).is_some() || Driver::from_id(i).is_some() {
                 side.child(
                     item.id(("driver", i))
                         .cursor_pointer()
@@ -696,6 +709,18 @@ impl Render for Manager {
                                 tracing::debug!(driver = names()[i], "Выбор драйвера");
                                 if s.editing.is_some() || s.form.driver != i {
                                     s.form = Form::new(w, cx);
+                                    if let Some(driver) = Driver::from_id(i) {
+                                        s.form.mode = Mode::VerifyFull;
+                                        for (field, value) in [
+                                            (Port, driver.port(true).to_string()),
+                                            (Database, driver.database().into()),
+                                            (User, driver.default_user().into()),
+                                        ] {
+                                            s.form
+                                                .field(field)
+                                                .update(cx, |v, cx| v.set_value(value, w, cx));
+                                        }
+                                    }
                                     if let Some(engine) = Engine::from_id(i) {
                                         s.form.field(Port).update(cx, |v, cx| {
                                             v.set_value(engine.port().to_string(), w, cx)
@@ -900,6 +925,8 @@ impl Render for Manager {
                             .child(field(Password, tr::password()))
                             .child(tip(if f.driver == 2 {
                                 tr::credentials_hint()
+                            } else if f.driver == Driver::ClickHouse.id() {
+                                tr::clickhouse_connection()
                             } else {
                                 tr::server_access_hint()
                             }));
@@ -917,8 +944,20 @@ impl Render for Manager {
                             p.button(mode.name(), "", mode.name())
                                 .px_2()
                                 .when(f.mode == mode, |d| d.bg(p.selected).text_color(p.blue))
-                                .on_click(cx.listener(move |s, _, _, cx| {
+                                .on_click(cx.listener(move |s, _, w, cx| {
                                     if !s.busy {
+                                        if let Some(driver) = Driver::from_id(s.form.driver) {
+                                            let old = driver.port(s.form.mode != Mode::Disable);
+                                            let new = driver.port(mode != Mode::Disable);
+                                            let port = s.form.field(Port);
+                                            if new != old
+                                                && port.read(cx).value().as_str() == old.to_string()
+                                            {
+                                                port.update(cx, |v, cx| {
+                                                    v.set_value(new.to_string(), w, cx)
+                                                });
+                                            }
+                                        }
                                         s.form.mode = mode;
                                         s.form.message.clear();
                                         cx.notify()

@@ -316,6 +316,7 @@ pub(super) fn source_key(source: &Source) -> String {
         }
         Source::Postgres(profile) => profile.hash_source(&mut hash),
         Source::Server(profile) => profile.hash_source(&mut hash),
+        Source::Driver(profile) => profile.hash_source(&mut hash),
     }
     format!("{:x}", hash.finalize())
 }

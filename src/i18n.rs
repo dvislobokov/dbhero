@@ -361,6 +361,7 @@ messages! {
     edit_connection => "Edit connection", "Изменить подключение";
     new_connection => "New connection", "Новое подключение";
     planned_drivers => "Planned drivers", "Драйверы в планах";
+    clickhouse_connection => "Use the HTTP interface. HTTPS usually uses port 8443. For local HTTP, select disable under SSL / TLS to switch to 8123.", "Используйте интерфейс HTTP. Для HTTPS обычно нужен порт 8443. Для локального HTTP выберите disable на вкладке SSL / TLS, порт сменится на 8123.";
     delete_profile => "Delete profile", "Удалить профиль";
     browse => "Browse", "Обзор";
     general => "General", "Основные";
@@ -491,6 +492,7 @@ messages! {
 
     query_cancelled => "Query cancelled", "Запрос отменён";
     query_timeout => "Query timed out", "Превышено время выполнения запроса";
+    clickhouse_invalid_response => "Invalid ClickHouse response. Check the HTTP port and response format.", "Некорректный ответ ClickHouse. Проверьте порт HTTP и формат ответа.";
     schema_missing(name) => "Schema “{name}” is unavailable. Select another schema.", "Схема «{name}» недоступна. Выберите другую схему.";
     context_changed => "The database or search path changed. Run the query again before paging or exporting.", "База или путь поиска схем изменились. Выполните запрос заново перед переходом по страницам или экспортом.";
     no_schema_change => "This connection uses the database’s default schema.", "Это подключение использует схему базы по умолчанию.";
