@@ -156,7 +156,7 @@ pub(super) struct Dialog {
 
 impl Shell {
     pub(super) fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.manager.is_some() || self.settings.is_some() || self.designer.is_some() {
+        if self.has_dialog() {
             return;
         }
         let previous = w.focused(cx);

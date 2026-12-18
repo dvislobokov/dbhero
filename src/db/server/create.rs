@@ -13,7 +13,7 @@ mod guard;
 #[cfg(test)]
 mod tests;
 
-const MS_TYPES: &[&str] = &[
+pub(in crate::db) const MS_TYPES: &[&str] = &[
     "int",
     "bigint",
     "tinyint",
@@ -41,7 +41,7 @@ const MS_TYPES: &[&str] = &[
     "datetimeoffset",
     "rowversion",
 ];
-const MY_TYPES: &[&str] = &[
+pub(in crate::db) const MY_TYPES: &[&str] = &[
     "INT",
     "BIGINT",
     "TINYINT",
@@ -160,7 +160,7 @@ fn mysql_types(engine: Engine, version: Option<Version>) -> Vec<String> {
 }
 
 impl Profile {
-    fn mysql_ddl_session(&self) -> Result<(mysql::Conn, Option<Version>)> {
+    pub(super) fn mysql_ddl_session(&self) -> Result<(mysql::Conn, Option<Version>)> {
         let duration = self
             .options
             .statement_time()
@@ -253,7 +253,7 @@ impl Profile {
     }
 }
 
-fn mysql_error(e: mysql::Error, submitted: bool) -> anyhow::Error {
+pub(super) fn mysql_error(e: mysql::Error, submitted: bool) -> anyhow::Error {
     match &e {
         mysql::Error::MySqlError(err) if matches!(err.code, 1044 | 1142 | 1143 | 1227) => {
             anyhow::Error::new(e).context(my_denied())
@@ -277,14 +277,18 @@ fn mysql_error(e: mysql::Error, submitted: bool) -> anyhow::Error {
 
 // SQL Server requires these SET options for filtered indexes and indexes on
 // computed columns. Keep the table and every index on the same connection.
-const BEGIN: &str = "SET XACT_ABORT ON; SET IMPLICIT_TRANSACTIONS OFF; SET LOCK_TIMEOUT 5000;
+pub(super) const BEGIN: &str =
+    "SET XACT_ABORT ON; SET IMPLICIT_TRANSACTIONS OFF; SET LOCK_TIMEOUT 5000;
     SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON; SET ARITHABORT ON;
     SET QUOTED_IDENTIFIER ON; SET CONCAT_NULL_YIELDS_NULL ON; SET NUMERIC_ROUNDABORT OFF;
     BEGIN TRANSACTION;";
 const ROLLBACK: &str = "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;";
-const COMMIT: &str = "COMMIT TRANSACTION;";
+pub(super) const COMMIT: &str = "COMMIT TRANSACTION;";
 
-fn transaction(statements: &[String], mut command: impl FnMut(&str) -> Result<()>) -> Result<()> {
+pub(super) fn transaction(
+    statements: &[String],
+    mut command: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
     command(BEGIN)?;
     for sql in statements {
         if let Err(error) = command(sql) {

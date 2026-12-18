@@ -69,6 +69,53 @@ if [[ $# -eq 1 ]]; then runner=("$1"); fi
 run_tests() { "${runner[@]}" "$@" --ignored --test-threads=1; }
 run_tests db::lab:: db::create:: db::edit::tests::server_transactions db::diagram:: db::server::diagram::
 
+# Keep the ordinary driver tests on their original restricted accounts.
+run_tests db::server::access::mysql::tests::restricted_
+for db in maria my; do
+    "$db" <<'SQL'
+GRANT ALTER, DROP, INSERT ON dbhero_test.* TO 'dbhero'@'%';
+SQL
+done
+run_tests db::alter::
+
+# Access management uses only the four temporary containers above. Never use
+# these grants to initialize a shared development account.
+pg <<'SQL'
+ALTER ROLE dbhero CREATEROLE;
+CREATE ROLE qa_access_user LOGIN;
+GRANT CREATE ON DATABASE dbhero_test TO dbhero;
+GRANT SELECT ON TABLE public.customers, public.customer_names TO dbhero WITH GRANT OPTION;
+SQL
+ms <<'SQL'
+USE dbhero_test;
+GO
+GRANT CREATE ROLE, CREATE SCHEMA TO dbhero;
+CREATE USER qa_access_user WITHOUT LOGIN;
+GRANT SELECT ON OBJECT::dbo.customers TO dbhero WITH GRANT OPTION;
+GRANT SELECT ON OBJECT::dbo.customer_names TO dbhero WITH GRANT OPTION;
+GO
+SQL
+for db in maria my; do
+    "$db" <<'SQL'
+REVOKE SELECT, SHOW VIEW, EXECUTE, CREATE, REFERENCES, INDEX, ALTER, DROP, INSERT ON dbhero_test.* FROM 'dbhero'@'%';
+GRANT CREATE, DROP ON *.* TO 'dbhero'@'%';
+GRANT SELECT, SHOW VIEW ON `dbhero\_test`.* TO 'dbhero'@'%' WITH GRANT OPTION;
+GRANT SELECT (Host,User,Db,Select_priv,Insert_priv,Update_priv,Delete_priv,References_priv,Trigger_priv,Create_priv,Alter_priv,Index_priv,Show_view_priv,Execute_priv,Grant_priv) ON mysql.db TO 'dbhero'@'%';
+GRANT SELECT (Host,User,Db,Table_name,Table_priv,Column_priv) ON mysql.tables_priv TO 'dbhero'@'%';
+SQL
+done
+my <<'SQL'
+GRANT SELECT (Host,User,account_locked) ON mysql.user TO 'dbhero'@'%';
+GRANT SELECT ON mysql.role_edges TO 'dbhero'@'%';
+GRANT CREATE ROLE, DROP ROLE, ROLE_ADMIN ON *.* TO 'dbhero'@'%';
+SQL
+maria <<'SQL'
+GRANT SELECT (Host,User,is_role) ON mysql.user TO 'dbhero'@'%';
+GRANT SELECT ON mysql.roles_mapping TO 'dbhero'@'%';
+GRANT CREATE USER ON *.* TO 'dbhero'@'%';
+SQL
+run_tests db::access:: db::server::access::mysql::tests::manage_
+
 # These grants and revocations apply only to the throwaway PostgreSQL container.
 pg <<<"GRANT pg_read_all_stats TO dbhero;"
 run_tests db::stats::tests::privileged_monitoring

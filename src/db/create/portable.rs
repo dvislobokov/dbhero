@@ -10,6 +10,7 @@ mod expr;
 #[cfg(test)]
 mod tests;
 mod types;
+pub(super) use types::column_type;
 
 // MySqlDialect expands versioned comments into ordinary tokens. Keep every
 // comment visible so both the form and the execution guard can reject it.
@@ -32,7 +33,7 @@ impl ParserDialect for MySqlDdl {
     }
 }
 
-fn ident(d: Dialect, name: &str) -> Result<String> {
+pub(super) fn ident(d: Dialect, name: &str) -> Result<String> {
     ensure!(!name.trim().is_empty(), msg::name());
     let ok = match d {
         Sqlite => true,
@@ -110,7 +111,7 @@ fn column(design: &Design, c: &Column, pk: Option<&Key>) -> Result<String> {
         write!(
             sql,
             " {}",
-            types::column_type(design, &c.data_type, !id.is_empty())?
+            column_type(design, &c.data_type, !id.is_empty())?
         )?;
         if !generated.is_empty() {
             ensure!(!primary, msg::generated_key());

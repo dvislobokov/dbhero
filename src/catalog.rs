@@ -109,6 +109,56 @@ impl State {
     }
 }
 impl Workspace {
+    pub fn table_modified(
+        &mut self,
+        before: &db::diagram::TableId,
+        after: &db::diagram::TableId,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .tables
+            .iter()
+            .position(|t| t.schema == before.schema && t.name == before.name)
+        else {
+            return;
+        };
+        let table = &mut self.tables[index];
+        table.name.clone_from(&after.name);
+        table.loaded = false;
+        table.groups.clear();
+        table.ddl.clear();
+        table.fields.clear();
+        table.primary.clear();
+        table.links.clear();
+        self.catalog.errors.remove(&index);
+        for doc in &mut self.docs {
+            if doc.table_index() == Some(index) {
+                if doc.name == format!("{}.{}", before.schema, before.name) {
+                    doc.name = format!("{}.{}", after.schema, after.name);
+                }
+                doc.member_focus = None;
+                if doc.output.started {
+                    doc.output.reload_after_ddl(w, cx);
+                }
+            }
+            if before != after
+                && let Content::Diagram(diagram) = &mut doc.content
+            {
+                let default_name = doc.name == diagram.snapshot().title();
+                let title = diagram.rename_table(before, after);
+                if default_name {
+                    doc.name = title
+                }
+            }
+        }
+        if before != after {
+            self.history.rename_table(before, after);
+            self.save_tabs_later(cx);
+        }
+        cx.notify();
+    }
+
     pub fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
         self.catalog.refresh_error = None;
         if self.catalog.enqueue(Request::Refresh) {
@@ -226,7 +276,11 @@ impl Workspace {
                         }
                     }
                     (Request::Refresh, Err(e)) => s.catalog.refresh_error = Some(e),
-                    (Request::Table(i), Ok(Reply::Table(t))) => s.tables[i] = t,
+                    (Request::Table(i), Ok(Reply::Table(t))) => {
+                        if s.tables[i].schema == t.schema && s.tables[i].name == t.name {
+                            s.tables[i] = t;
+                        }
+                    }
                     (Request::Table(i), Err(e)) => {
                         s.catalog.errors.insert(i, e);
                     }

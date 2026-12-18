@@ -1,11 +1,15 @@
 use super::*;
 use crate::i18n as tr;
-use crate::{Document, Source};
+use crate::{Document, Source, admin::Request, db::access::Target};
 
 #[derive(Clone, Copy)]
 enum Action {
     Activate,
     CreateTable,
+    ModifyTable,
+    CreateSchema,
+    ManageRoles,
+    Privileges,
     Diagram,
     Monitor,
     Toggle,
@@ -25,7 +29,7 @@ enum Action {
 
 // MySQL and MariaDB flatten the schema into the database row. SQLite also
 // exposes the action on the file itself, including when it has no tables.
-fn create_schema(node: Node, v: &Workspace) -> Option<&str> {
+fn table_schema(node: Node, v: &Workspace) -> Option<&str> {
     let dialect = v.source.dialect();
     let target = match node {
         Root if dialect == crate::editor::Dialect::Sqlite => "main",
@@ -41,6 +45,48 @@ fn create_schema(node: Node, v: &Workspace) -> Option<&str> {
         _ => return None,
     };
     db::create::supports(dialect, target).then_some(target)
+}
+
+fn privilege_target(node: Node, v: &Workspace) -> Option<Target> {
+    let d = v.source.dialect();
+    if !db::access::supports(d) {
+        return None;
+    }
+    match node {
+        Database if d.mysql() => Some(Target::Schema(v.catalog.namespace.database.clone())),
+        Schema(i) => Some(Target::Schema(v.catalog.schemas.get(i)?.0.clone())),
+        Table(i) => {
+            let t = v.tables.get(i)?;
+            Some(Target::Table {
+                schema: t.schema.clone(),
+                name: t.name.clone(),
+                view: t.view,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn alter_target(node: Node, v: &Workspace) -> Option<Request> {
+    let (Table(i) | Group(i, _) | Member(i, ..)) = node else {
+        return None;
+    };
+    let table = v.tables.get(i)?;
+    if table.view
+        || table.relation != "Tables"
+        || !db::create::supports(v.source.dialect(), &table.schema)
+    {
+        return None;
+    }
+    if let Group(_, g) | Member(_, g, ..) = node
+        && !matches!(table.groups.get(g)?.title, db::COL | db::IDX)
+    {
+        return None;
+    }
+    Some(Request::Table(
+        db::diagram::TableId::new(&table.schema, &table.name),
+        node.member(table),
+    ))
 }
 
 fn diagram_scope(node: Node, v: &Workspace) -> Option<db::diagram::Scope> {
@@ -141,8 +187,24 @@ impl Shell {
                 })
             };
             use self::Action::*;
-            if create_schema(node, v).is_some() {
+            if table_schema(node, v).is_some() {
                 menu = menu.item(item(crate::designer::messages::create(), CreateTable));
+            }
+            let dialect = v.source.dialect();
+            if db::access::supports(dialect)
+                && matches!(node, Root | Database | DatabaseObjects | ServerObjects)
+            {
+                let label = if dialect.mysql() {
+                    tr::new_database()
+                } else {
+                    tr::new_schema()
+                };
+                menu = menu
+                    .item(item(label, CreateSchema))
+                    .item(item(tr::manage_roles(), ManageRoles));
+            }
+            if privilege_target(node, v).is_some() && !matches!(node, Table(_)) {
+                menu = menu.item(item(tr::manage_privileges(), Privileges));
             }
             if !matches!(node, Table(_) | Group(..) | Member(..))
                 && diagram_scope(node, v).is_some()
@@ -249,6 +311,12 @@ impl Shell {
                     menu = menu
                         .item(item(tr::open_data(), Data))
                         .item(item(tr::open_structure(), Structure));
+                    if alter_target(node, v).is_some() {
+                        menu = menu.item(item(tr::modify_table(), ModifyTable));
+                    }
+                    if privilege_target(node, v).is_some() {
+                        menu = menu.item(item(tr::manage_privileges(), Privileges));
+                    }
                     if diagram_scope(node, v).is_some() {
                         menu = menu.item(item(tr::er_diagram(), Diagram));
                     }
@@ -351,8 +419,20 @@ impl Shell {
             }
             CreateTable => {
                 let view = self.sessions[s].view.read(cx);
-                if let Some(schema) = create_schema(node, view) {
+                if let Some(schema) = table_schema(node, view) {
                     self.create_table(s, schema.to_owned(), w, cx);
+                }
+            }
+            ModifyTable => {
+                if let Some(request) = alter_target(node, self.sessions[s].view.read(cx)) {
+                    self.administer(s, request, w, cx);
+                }
+            }
+            CreateSchema => self.administer(s, Request::Schema, w, cx),
+            ManageRoles => self.administer(s, Request::Roles, w, cx),
+            Privileges => {
+                if let Some(target) = privilege_target(node, self.sessions[s].view.read(cx)) {
+                    self.administer(s, Request::Privileges(target), w, cx);
                 }
             }
             Monitor => {

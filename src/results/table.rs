@@ -37,6 +37,9 @@ impl Workspace {
     // Reuse the catalog request already started when opening a table. PK and FK
     // metadata arrive together. A failed introspection should still allow reading.
     pub fn resume_tables(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.catalog.refreshing() {
+            return;
+        }
         for tab in 0..self.docs.len() {
             let doc = &mut self.docs[tab];
             if doc.busy() || doc.output.pending.is_none() {

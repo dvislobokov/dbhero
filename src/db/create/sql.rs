@@ -3,7 +3,7 @@ use crate::{db::quote, editor::Dialect};
 use anyhow::{Result, bail, ensure};
 use std::{collections::HashSet, fmt::Write};
 
-fn ident(name: &str) -> Result<String> {
+pub(super) fn ident(name: &str) -> Result<String> {
     ensure!(!name.trim().is_empty(), msg::name());
     // PostgreSQL would truncate overlong names and could end up resolving
     // a reference or a grant to another object.

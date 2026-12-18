@@ -16,6 +16,26 @@ mod server_tests;
 mod tests;
 use messages as msg;
 
+pub(super) fn ddl_ident(dialect: Dialect, name: &str) -> Result<String> {
+    if dialect == Dialect::Pg {
+        sql::ident(name)
+    } else {
+        portable::ident(dialect, name)
+    }
+}
+
+pub(super) fn ddl_type(dialect: Dialect, strict: bool, raw: &str) -> Result<String> {
+    if dialect == Dialect::Pg {
+        return fragments::data_type(raw).map(str::to_owned);
+    }
+    let design = Design {
+        dialect,
+        strict,
+        ..Default::default()
+    };
+    portable::column_type(&design, raw, false)
+}
+
 pub fn supports(dialect: Dialect, schema: &str) -> bool {
     if schema.trim().is_empty() {
         return false;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::i18n as tr;
+mod schema_actions;
 mod settings;
 pub(crate) use settings::Preferences;
 mod databases;
@@ -41,6 +42,7 @@ pub struct Shell {
     active: usize,
     manager: Option<Entity<Manager>>,
     designer: Option<Entity<designer::Designer>>,
+    administration: Option<Entity<admin::Dialog>>,
     preferences: settings::Preferences,
     settings: Option<settings::Dialog>,
     dialogs: motion::Layer<Self>,
@@ -63,6 +65,7 @@ impl Shell {
             active: 0,
             manager: None,
             designer: None,
+            administration: None,
             preferences,
             settings: None,
             dialogs: Default::default(),
@@ -130,7 +133,7 @@ impl Shell {
         index
     }
     fn select(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        if self.designer.is_some() {
+        if self.designer.is_some() || self.administration.is_some() {
             return;
         }
         if self.active != index
@@ -146,6 +149,18 @@ impl Shell {
         cx.notify()
     }
     pub fn should_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let admin = self.administration.as_ref().map(|d| d.read(cx));
+        if admin.is_some_and(|d| d.applying()) {
+            let _reply = w.prompt(
+                PromptLevel::Warning,
+                tr::admin_wait(),
+                None,
+                &[tr::back()],
+                cx,
+            );
+            return false;
+        }
+        let admin_draft = admin.is_some_and(|d| d.dirty());
         let designer = self.designer.as_ref().map(|d| d.read(cx));
         if designer.is_some_and(|d| d.applying()) {
             let _reply = w.prompt(
@@ -178,10 +193,13 @@ impl Shell {
             .sessions
             .iter()
             .any(|session| session.view.read(cx).docs.iter().any(|d| d.busy()));
-        if saved && !busy && !pending && !draft {
+        if saved && !busy && !pending && !draft && !admin_draft {
             return true;
         }
         let mut notices = Vec::new();
+        if admin_draft {
+            notices.push(tr::admin_unsaved());
+        }
         if draft {
             notices.push(designer::messages::unsaved());
         }
@@ -274,9 +292,7 @@ impl Shell {
         .detach()
     }
     fn create_table(&mut self, s: usize, schema: String, w: &mut Window, cx: &mut Context<Self>) {
-        if self.manager.is_some()
-            || self.settings.is_some()
-            || self.designer.is_some()
+        if self.has_dialog()
             || !db::create::supports(self.sessions[s].view.read(cx).source.dialect(), &schema)
         {
             return;
@@ -327,7 +343,7 @@ impl Shell {
     }
 
     fn manage(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.manager.is_some() || self.designer.is_some() || self.settings.is_some() {
+        if self.has_dialog() {
             return;
         }
         let previous = w.focused(cx);
@@ -375,9 +391,7 @@ impl Render for Shell {
         let current = &self.sessions[self.active];
         let mut workspace = AnyView::from(current.view.clone());
         // GPUI replays cached paint including its previous inherited opacity.
-        if self.dialogs.settled()
-            && (self.designer.is_some() || self.manager.is_some() || self.settings.is_some())
-        {
+        if self.dialogs.settled() && self.has_dialog() {
             workspace = workspace.cached(StyleRefinement::default().size_full());
         }
         let body = col().relative().size_full().child(
@@ -401,6 +415,8 @@ impl Render for Shell {
             Some(Self::manager_panel(manager, p))
         } else if let Some(dialog) = &self.designer {
             Some(motion::dialog(dialog.clone()))
+        } else if let Some(dialog) = &self.administration {
+            Some(motion::dialog(dialog.clone()))
         } else {
             self.settings
                 .as_ref()
@@ -416,7 +432,7 @@ impl Render for Shell {
             .text_size(px(13.))
             .text_color(p.text)
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
-                if s.designer.is_some() {
+                if s.designer.is_some() || s.administration.is_some() {
                     return;
                 }
                 if s.settings_key(e, w, cx) {

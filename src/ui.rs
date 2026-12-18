@@ -71,6 +71,7 @@ impl AssetSource for Icons {
         }
         let d = match path {
             "pencil" => "M15 5l4 4M4 20l5-1L21 7l-4-4L5 15z",
+            "user" => "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2",
             "trash" => "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
             "undo" => "M3 11l6-6M3 11l6 6M4 11h10a6 6 0 0 1 6 6v2",
             "function" => "M15 4 Q10 1 9 7 L6 18 Q5 22 2 20 M4 10 H13 M14 13 L21 21 M21 13 L14 21",

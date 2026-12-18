@@ -32,7 +32,13 @@ impl Namespace {
         Ok(())
     }
     pub fn label(&self) -> String {
-        match self.current.as_deref() {
+        self.result_label(None)
+    }
+
+    // A table tab reads an explicitly qualified relation. Its schema may
+    // differ from the search path we must preserve for subsequent pages.
+    pub fn result_label(&self, table_schema: Option<&str>) -> String {
+        match table_schema.or(self.current.as_deref()) {
             Some(s) if self.database == s => self.database.clone(),
             schema => format!("{} · {}", self.database, schema.unwrap_or("—")),
         }

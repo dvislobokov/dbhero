@@ -70,6 +70,24 @@ pub struct SavedDiagram {
     expanded: Vec<TableId>,
 }
 impl SavedDiagram {
+    pub fn rename_table(&mut self, before: &TableId, after: &TableId) {
+        if let Scope::Table(id) = &mut self.scope
+            && id == before
+        {
+            id.clone_from(after);
+        }
+        for id in self
+            .positions
+            .iter_mut()
+            .map(|(id, _)| id)
+            .chain(&mut self.expanded)
+        {
+            if id == before {
+                id.clone_from(after);
+            }
+        }
+    }
+
     pub fn title(&self) -> String {
         match &self.scope {
             Scope::Database => tr::er_diagram().to_string(),
@@ -98,6 +116,13 @@ pub struct Diagram {
     saving: bool,
 }
 impl Diagram {
+    pub fn rename_table(&mut self, before: &TableId, after: &TableId) -> String {
+        self.state.rename_table(before, after);
+        self.pending = None;
+        self.revision = None;
+        self.state.title()
+    }
+
     pub fn snapshot(&self) -> SavedDiagram {
         self.state.clone()
     }

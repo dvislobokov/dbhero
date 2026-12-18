@@ -1,4 +1,5 @@
 use crate::i18n as tr;
+mod admin;
 mod browser;
 #[cfg(test)]
 mod caret_tests;

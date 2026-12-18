@@ -6,11 +6,14 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+mod access;
+mod alter;
 mod create;
 mod diagram;
 mod maria;
 mod metadata;
 mod mssql;
+pub(super) use create::{MS_TYPES, MY_TYPES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {

@@ -5,7 +5,7 @@ use Dialect::{Maria, Ms, Sqlite};
 use anyhow::{Result, ensure};
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 
-pub(super) fn column_type(d: &Design, raw: &str, identity: bool) -> Result<String> {
+pub(in crate::db::create) fn column_type(d: &Design, raw: &str, identity: bool) -> Result<String> {
     let input = raw.trim();
     let dialect = d.dialect;
     let invalid = msg::portable_type(dialect.label());

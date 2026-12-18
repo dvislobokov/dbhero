@@ -78,6 +78,27 @@ fn diagram_search_and_column_hits_use_real_indices() {
 }
 
 #[test]
+fn renamed_table_retains_its_diagram_scope_position_and_expansion() {
+    let before = TableId::new("app", "items");
+    let after = TableId::new("app", "stock");
+    let other = TableId::new("archive", "items");
+    let mut state = SavedDiagram {
+        scope: Scope::Table(before.clone()),
+        positions: vec![(other.clone(), (1., 2.)), (before.clone(), (3., 4.))],
+        expanded: vec![before.clone(), other.clone()],
+        ..Default::default()
+    };
+    state.rename_table(&before, &after);
+    assert_eq!(state.scope, Scope::Table(after.clone()));
+    assert_eq!(
+        state.positions,
+        [(other.clone(), (1., 2.)), (after.clone(), (3., 4.))]
+    );
+    assert_eq!(state.expanded, [after, other]);
+    assert_eq!(state.title(), "ER · app.stock");
+}
+
+#[test]
 fn manual_positions_survive_restore_filter_and_refresh_without_covering_new_tables() {
     let g = fixture();
     let state = SavedDiagram {

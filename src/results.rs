@@ -73,6 +73,15 @@ mod tests {
     use super::{db, row_tsv};
 
     #[test]
+    fn table_caption_is_independent_of_the_session_search_path() {
+        let scope = db::Namespace::fixed("shop".into(), "public".into());
+        assert_eq!(scope.result_label(Some("reports")), "shop · reports");
+        assert_eq!(scope.result_label(Some("shop")), "shop");
+        assert_eq!(scope.result_label(None), "shop · public");
+        assert_eq!(scope.label(), "shop · public");
+    }
+
+    #[test]
     fn clipboard_row_keeps_full_values_and_quotes_embedded_separators() {
         let long = "я".repeat(900);
         let row = [long.as_str(), "a\tb", "c\n\"d\"", ""].map(|s| db::Cell {
@@ -155,6 +164,18 @@ pub(super) struct Output {
     preview: RefCell<Option<inspector::Preview>>,
 }
 impl Output {
+    pub fn waiting_for_table(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn reload_after_ddl(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
+        // A previous page, filter or sort can reference a removed column.
+        // Resolve the new primary key before fetching the first page.
+        *self = Self::new(w, cx);
+        self.started = true;
+        self.pending = Some(Browse::default());
+    }
+
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self::empty(input(tr::loaded_rows_only(), "", w, cx), cx.focus_handle())
     }
@@ -499,11 +520,14 @@ impl Workspace {
         }
         let mut bottom_bar = None;
         if let Some(set) = out.sets.get(out.active_set) {
-            let req = &grid.request;
-            let name = req
-                .expected
-                .as_ref()
-                .map(db::Namespace::label)
+            let table_schema = self
+                .doc()
+                .table_index()
+                .and_then(|i| self.tables.get(i))
+                .map(|t| t.schema.as_str());
+            let name = set
+                .namespace()
+                .map(|ns| ns.result_label(table_schema))
                 .unwrap_or_default();
             let mut line = row()
                 .flex_none()

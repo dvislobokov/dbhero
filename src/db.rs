@@ -10,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod access;
+pub mod alter;
 pub mod browse;
 pub mod catalog;
 pub mod create;

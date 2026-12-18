@@ -76,6 +76,50 @@ mod tests {
     }
 
     #[test]
+    fn table_rename_updates_recovery_but_preserves_custom_titles_and_sql() {
+        use crate::{Page, db::diagram::TableId};
+        let before = TableId::new("app", "items");
+        let after = TableId::new("app", "stock");
+        let mut history = History::default();
+        let mut sql = tab(0);
+        let Saved::Sql { text, .. } = &mut sql.content else {
+            unreachable!()
+        };
+        *text = "SELECT * FROM app.items".into();
+        history.remember(sql);
+        for (i, (schema, title)) in [
+            ("app", "app.items"),
+            ("app", "Custom title"),
+            ("archive", "archive.items"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut item = tab(i + 1);
+            item.content = Saved::Table {
+                schema: schema.into(),
+                table: "items".into(),
+                page: Page::Structure,
+            };
+            item.name = title.into();
+            history.remember(item);
+        }
+        let saved = history.closed.clone();
+        history.rename_table(&before, &after);
+        assert_eq!(saved[2].name, "app.items");
+        let closed = &history.closed;
+        assert_eq!(closed[0].name, "archive.items");
+        assert_eq!(closed[1].name, "Custom title");
+        assert_eq!(closed[2].name, "app.stock");
+        assert!(
+            matches!(&closed[1].content,Saved::Table{table,page:Page::Structure,..} if table == "stock")
+        );
+        assert!(
+            matches!(&closed[3].content,Saved::Sql{text,..} if text == "SELECT * FROM app.items")
+        );
+    }
+
+    #[test]
     fn recent_tabs_are_bounded_and_newest_first() {
         let mut history = History::default();
         for i in 0..MAX_CLOSED + 2 {
@@ -329,6 +373,29 @@ pub(super) struct History {
     pub failed: bool,
 }
 impl History {
+    pub fn rename_table(&mut self, before: &db::diagram::TableId, after: &db::diagram::TableId) {
+        for tab in Arc::make_mut(&mut self.closed) {
+            match &mut tab.content {
+                Saved::Table { schema, table, .. }
+                    if schema == &before.schema && table == &before.name =>
+                {
+                    if tab.name == format!("{schema}.{table}") {
+                        tab.name = format!("{}.{}", after.schema, after.name);
+                    }
+                    table.clone_from(&after.name);
+                }
+                Saved::Diagram(diagram) => {
+                    let default_name = tab.name == diagram.title();
+                    diagram.rename_table(before, after);
+                    if default_name {
+                        tab.name = diagram.title();
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+
     pub fn load(source: &Source) -> Self {
         let loaded = profiles::path().and_then(|path| {
             Store::open(
