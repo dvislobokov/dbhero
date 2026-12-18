@@ -21,22 +21,21 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.2](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.2)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/SHA256SUMS.txt)
+**[DB Hero 0.1.3](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.3)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.2/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.3/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.2
+### What's new in 0.1.3
 
-- **SQL consoles now run writes and scripts.** Temporary tables, session settings and transactions survive between runs. Use a read-only database account where writes must be blocked.
-- **[SQL Server](#sql-server)** adds estimated and actual execution plans, object scripts, and support for the login's default database. Windows users can also choose Windows authentication and local Shared Memory.
-- **Results** keep the rows from the original run. Paging and exporting a console result never run the SQL a second time.
-- **[Clipboard shortcuts](#keyboard-shortcuts)** work with English and Russian keyboard layouts.
+- **[Find a column](#find-an-object)** without expanding its table. Refreshing the catalog keeps your branches open.
+- **[Pin a result](#work-with-results)** to keep it beside the next query in the same console.
+- **Read the first page** while the rest of a large result is still loading. Paging and export use the rows from that run.
 
 ## Try it in the demo
 
@@ -62,6 +61,8 @@ Select part of a query to run just that selection. With no selection, DB Hero ru
 
 ### Work with results
 
+- Click the pin beside **Export** to keep a result. When a script returns several results, each tab has its own pin. Unpin a result to replace it on the next run. Closing the console releases all of its results.
+- While **Loading remaining rows** is visible, the first page is a preview. Wait for the run to finish before paging, exporting or pinning.
 - The default page contains up to 200 rows. Search filters the current page. In a table tab, sort a column or right-click a heading to filter the whole table on the server. In a SQL result, sorting works on the current page. Add an explicit `ORDER BY` with a unique tie breaker for reliable paging.
 - Drag across cells or extend a selection with Shift and the arrow keys. Ctrl+C copies the range as tab-separated text. Ctrl+Shift+C includes the headings.
 - Drag a column edge to resize it, or double-click to fit the values. Right-click a heading to pin or hide it. In a query result, double-click a value to inspect JSON, XML, binary data or long text. In a table, right-click a row to follow a foreign key.
@@ -157,7 +158,15 @@ Each SQL console opens a connection on its first run and keeps it until you disc
 | MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
 | SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
 
-Expand a connection to see its databases. Opening another database loads its catalog on demand. Expand a table for columns, keys, indexes, relationships and triggers. Type a table alias followed by a dot to see fields. Hover over a function to see its signature. When you type a call, the editor highlights the current argument. Press **Ctrl+Shift+Space** to see another overload. Double-click a routine in **Objects** to read its definition if your role can see it.
+### Find an object
+
+In the SQLite demo, type `customer_i` in **Objects**. Click `customer_id` under `main.orders` to jump to that column in the table structure. Clear the search to return to the expanded tree.
+
+The database icon beside the field selects prefix search. It sends the prefix to each open database and returns up to 64 matches per page, including tables, views, columns and routines. Click the icon to switch to a local filter that matches any part of a name already loaded in the tree. Neither mode opens other databases.
+
+Expand a table for columns, keys, indexes, relationships and triggers. Refreshing the catalog keeps expanded branches in place. DB Hero cancels stale reads and makes room in the metadata cache by unloading older details. Click **Load structure** to fetch them again.
+
+In the editor, type a table alias followed by a dot to see fields. Hover over a function to see its signature. When you type a call, the editor highlights the current argument. Press **Ctrl+Shift+Space** to see another overload. Double-click a routine in the tree to read its definition if your role can see it.
 
 ### SQL Server
 
@@ -229,4 +238,6 @@ On Ubuntu 24.04, install the packages listed in the [build workflow](.github/wor
 cargo test --locked
 ```
 
-Use `cargo test --locked --features ui-tests` to include GPUI tests for clipboard shortcuts and query execution. Tests that need a live database or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests. The optional **Run workflow** driver check starts four temporary databases on the Linux runner.
+Use `cargo test --locked --features ui-tests` to include GPUI tests for keyboard shortcuts, object search and pinned results. Tests that need a live server or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests.
+
+Release builds and the optional **Run workflow** driver check start four temporary servers on Linux. A separate Windows job tests Windows authentication on SQL Server 2019 Express over Shared Memory with TCP/IP and Named Pipes disabled.
