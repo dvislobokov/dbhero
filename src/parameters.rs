@@ -185,13 +185,10 @@ impl Workspace {
             }
             list = list.child(line.flex_none());
         }
-        let panel = col()
+        let panel = dialog_frame(p)
             .w(px(565.))
             .max_w_full()
             .max_h_full()
-            .border_1()
-            .border_color(p.line)
-            .rounded_lg()
             .bg(panel_tint(p.panel, cx))
             .child(
                 row()

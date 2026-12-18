@@ -199,23 +199,17 @@ impl Workspace {
             Panel::Review(_) => (tr::edit_confirm().to_owned(), tr::edit_apply()),
             Panel::Discard => (tr::edit_discard_question().to_owned(), tr::edit_reset()),
         };
-        let mut box_ui = col()
-            .w(px(704.))
-            .max_w_full()
-            .max_h_full()
-            .rounded_lg()
-            .border_1()
-            .border_color(p.line)
-            .overflow_hidden()
-            .child(
-                row()
-                    .p_3()
-                    .bg(toolbar_tint(p.panel, cx))
-                    .flex_none()
-                    .child(bold(title))
-                    .child(div().flex_1())
-                    .child(div().truncate().text_color(p.muted).child(name)),
-            );
+        let mut box_ui = dialog_frame(p).w(px(704.)).max_w_full().max_h_full().child(
+            row()
+                .p_3()
+                .rounded_tl(DIALOG_INNER)
+                .rounded_tr(DIALOG_INNER)
+                .bg(toolbar_tint(p.panel, cx))
+                .flex_none()
+                .child(bold(title))
+                .child(div().flex_1())
+                .child(div().truncate().text_color(p.muted).child(name)),
+        );
         match modal {
             Panel::Form(form) => {
                 box_ui = box_ui.child(Self::edit_form(form, p, cx)).when_some(
@@ -295,6 +289,8 @@ impl Workspace {
             Panel::Discard => {}
         }
         let foot = row()
+            .rounded_bl(DIALOG_INNER)
+            .rounded_br(DIALOG_INNER)
             .bg(toolbar_tint(p.panel, cx))
             .p_3()
             .gap_2()

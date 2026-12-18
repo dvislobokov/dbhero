@@ -259,6 +259,20 @@ pub fn row() -> Div {
 pub fn col() -> Div {
     div().flex().flex_col().min_h_0().min_w_0()
 }
+// GPUI clips children to a rectangle, even on a rounded parent. The surfaces
+// touching the frame need their own concentric curve inside its 1 px border.
+pub const DIALOG_RADIUS: Pixels = px(10.);
+pub const DIALOG_INNER: Pixels = px(9.);
+
+pub fn dialog_frame(p: Palette) -> Div {
+    col()
+        .relative()
+        .border_1()
+        .border_color(p.line)
+        .rounded(DIALOG_RADIUS)
+        .overflow_hidden()
+        .shadow_lg()
+}
 pub fn glyph(name: &'static str) -> Svg {
     svg()
         .path(name)

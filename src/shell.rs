@@ -359,15 +359,11 @@ impl Shell {
 
     fn manager_panel(manager: &Entity<Manager>, p: Palette) -> Div {
         motion::dialog(
-            div()
+            dialog_frame(p)
                 .w(px(910.))
                 .h(px(660.))
                 .max_w_full()
                 .max_h_full()
-                .border_1()
-                .border_color(p.line)
-                .rounded(px(8.))
-                .overflow_hidden()
                 .child(manager.clone()),
         )
     }

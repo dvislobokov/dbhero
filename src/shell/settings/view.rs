@@ -363,18 +363,16 @@ impl Dialog {
     }
 
     pub(in crate::shell) fn render(&self, p: Palette, cx: &mut Context<Shell>) -> Div {
-        let panel = col()
+        let panel = dialog_frame(p)
             .w(px(990.))
             .h(px(694.))
             .max_w_full()
             .max_h_full()
-            .border_1()
-            .border_color(p.line)
-            .rounded(px(8.))
-            .overflow_hidden()
             .child(
                 row()
                     .h(px(46.))
+                    .rounded_tl(DIALOG_INNER)
+                    .rounded_tr(DIALOG_INNER)
                     .bg(toolbar_tint(p.panel, cx))
                     .flex_none()
                     .px_4()
@@ -411,6 +409,8 @@ impl Dialog {
                 row()
                     .flex_none()
                     .h(px(58.))
+                    .rounded_bl(DIALOG_INNER)
+                    .rounded_br(DIALOG_INNER)
                     .bg(toolbar_tint(p.panel, cx))
                     .border_t_1()
                     .border_color(p.line)

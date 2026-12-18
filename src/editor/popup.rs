@@ -692,6 +692,8 @@ fn description(
             .border_t_1()
             .border_color(p.line)
             .bg(p.bar)
+            .rounded_bl(px(7.))
+            .rounded_br(px(7.))
             .relative()
             .child(
                 div()

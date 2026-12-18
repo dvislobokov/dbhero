@@ -35,6 +35,8 @@ impl Designer {
         let context = format!("{} · {context}", self.design.dialect.label());
         let hint = context.clone();
         p.strip()
+            .rounded_tl(DIALOG_INNER)
+            .rounded_tr(DIALOG_INNER)
             .bg(toolbar_tint(p.bar, cx))
             .h(px(48.))
             .gap_3()
@@ -382,6 +384,8 @@ impl Designer {
         let p = self.palette;
         let status = self.error.as_deref().or(self.validation.as_deref());
         let mut bar = row()
+            .rounded_bl(DIALOG_INNER)
+            .rounded_br(DIALOG_INNER)
             .flex_none()
             .px_4()
             .py_2()
@@ -456,15 +460,11 @@ impl Designer {
 
     pub(super) fn discard_panel(p: Palette, cx: &Context<Self>) -> Div {
         motion::dialog(
-            col()
+            dialog_frame(p)
                 .w(px(520.))
                 .max_w_full()
                 .max_h_full()
                 .bg(panel_tint(p.panel, cx))
-                .border_1()
-                .border_color(p.line)
-                .rounded(px(8.))
-                .shadow_lg()
                 .p_5()
                 .gap_3()
                 .child(bold(msg::discard_title()).text_size(px(16.)))
@@ -584,16 +584,10 @@ impl Render for Designer {
             .child(self.header(cx))
             .child(self.content(cx))
             .child(self.footer(cx));
-        col()
-            .relative()
+        dialog_frame(p)
             .size_full()
             .max_w(px(1340.))
             .max_h(px(950.))
-            .border_1()
-            .border_color(p.line)
-            .rounded(px(8.))
-            .overflow_hidden()
-            .shadow_lg()
             .text_color(p.text)
             .id("create-table-dialog")
             .track_focus(&self.focus)

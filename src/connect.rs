@@ -600,6 +600,8 @@ impl Render for Manager {
             .w(px(224.))
             .h_full()
             .bg(panel_tint(p.panel, cx))
+            .rounded_tl(DIALOG_INNER)
+            .rounded_bl(DIALOG_INNER)
             .border_r_1()
             .border_color(p.line)
             .p_3()
@@ -684,6 +686,8 @@ impl Render for Manager {
             .flex_1()
             .h_full()
             .bg(panel_tint(p.bg, cx))
+            .rounded_tr(DIALOG_INNER)
+            .rounded_br(DIALOG_INNER)
             .p_6()
             .gap_3()
             .child(

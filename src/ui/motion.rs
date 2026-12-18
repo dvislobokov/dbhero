@@ -122,15 +122,13 @@ impl<V: 'static> Layer<V> {
         if !closing {
             self.outgoing = None;
         }
-        // Dim only the underlying document. A solid scrim would mask the native
-        // backdrop, and translucent text from the grid would compete with inputs.
+        // Light dialogs need a light document behind them. Fading the entire
+        // view exposes the desktop and turns white areas black on some backends.
         let prefs = crate::Preferences::current(cx);
-        let dim = if !prefs.translucent && !prefs.editor_translucent {
-            0.
-        } else if prefs.light {
-            0.50 * alpha
-        } else {
+        let dim = if !prefs.light && (prefs.translucent || prefs.editor_translucent) {
             0.82 * alpha
+        } else {
+            0.
         };
         let stack = div().relative().size_full().child(body.opacity(1. - dim));
         let Some(panel) = panel.or_else(|| self.outgoing.as_ref().map(|render| render(cx))) else {
@@ -141,9 +139,9 @@ impl<V: 'static> Layer<V> {
         }
         let offset = lift(alpha, window.scale_factor());
         let scrim = if prefs.light {
-            rgb(0x536479)
+            rgba(0x94a4bb78)
         } else {
-            rgb(0x050a11)
+            rgba(0x050a116b)
         };
         // Move only the inner surface. The dimmer covers all four edges and
         // blocks clicks on the workspace even on the first transparent frame.
@@ -154,7 +152,7 @@ impl<V: 'static> Layer<V> {
                 .overflow_hidden()
                 .occlude()
                 .bg(Rgba {
-                    a: 0.42 * alpha,
+                    a: scrim.a * alpha,
                     ..scrim
                 })
                 .child(panel.top(px(offset)).opacity(1. - (1. - alpha).powi(2)))
