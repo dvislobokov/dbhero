@@ -61,7 +61,9 @@ Select part of a query to run just that selection. With no selection, DB Hero ru
 
 Open **Query builder** in the SQL console toolbar. In the demo, start with `main.orders` and join `main.customers`. The builder uses the foreign key to suggest `orders.customer_id = customers.id`. Pick the columns you want, add a condition on `total` and sort by that column. Check the SQL preview as you go.
 
-**Open in console** puts the statement in a new tab for editing. **Run** opens the tab and executes the query. The builder supports PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server and ClickHouse.
+**Open in console** puts the statement in a new tab for editing. Each join in the builder uses one pair of columns. For a composite foreign key, add the remaining comparisons to `ON` in the console before running the query. **Run** opens the tab and executes the preview immediately.
+
+The builder supports PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server and ClickHouse.
 
 ## Browse and edit
 
@@ -91,7 +93,7 @@ Updates and deletes use the original primary key. Without a key, DB Hero matches
 
 Right-click a table in **Objects** and choose **Generate data…**. This command works on tables in the seven databases supported by the [query builder](#build-a-query). Start with a small row count in a disposable database. Review the suggested generator for each column. For a foreign key such as `orders.customer_id`, you can sample IDs from the referenced table. For a numeric sequence, `auto` starts after the current maximum.
 
-**New values** changes the preview. **Insert rows** opens a console and immediately runs the generated script. You can generate up to 10,000 rows per run in batches of 500. On ClickHouse, batches run without a wrapping transaction, so earlier inserts can remain if you stop the script.
+**New values** changes the preview. Choose **Open in console** to review the generated SQL without writing anything. **Insert rows** opens a console and immediately runs the script. You can generate up to 10,000 rows per run in batches of 500. On ClickHouse, batches run without a wrapping transaction, so earlier inserts can remain if you stop the script.
 
 ### JSON and enums
 
