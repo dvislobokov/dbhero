@@ -17,6 +17,7 @@ pub mod catalog;
 pub mod console;
 pub mod create;
 pub mod drivers;
+pub mod duck;
 pub mod edit;
 mod execution;
 pub mod pg;
@@ -57,6 +58,8 @@ pub const PAGE_SIZES: [usize; 5] = [50, 100, LIMIT, 500, 1000];
 pub enum Source {
     Demo(std::sync::Arc<Demo>),
     File(PathBuf),
+    /// An embedded DuckDB database file. The engine is linked into the executable.
+    DuckDb(PathBuf),
     Postgres(std::sync::Arc<pg::Profile>),
     Server(std::sync::Arc<server::Profile>),
     Driver(std::sync::Arc<drivers::Profile>),
@@ -328,6 +331,7 @@ impl Source {
     pub fn driver(&self) -> usize {
         match self {
             Self::Demo(_) | Self::File(_) => 1,
+            Self::DuckDb(_) => 10,
             Self::Postgres(_) => 2,
             Self::Server(p) => p.engine.id(),
             Self::Driver(p) => p.engine.id(),
@@ -337,6 +341,7 @@ impl Source {
         use crate::editor::Dialect::*;
         match self {
             Self::Demo(_) | Self::File(_) => Sqlite,
+            Self::DuckDb(_) => DuckDb,
             Self::Postgres(_) => Pg,
             Self::Server(p) => p.engine.dialect(),
             Self::Driver(p) => p.engine.dialect(),
@@ -379,7 +384,7 @@ impl Source {
     pub fn endpoint(&self) -> String {
         match self {
             Self::Demo(_) => ":memory:".into(),
-            Self::File(p) => p.display().to_string(),
+            Self::File(p) | Self::DuckDb(p) => p.display().to_string(),
             Self::Postgres(p) => p.endpoint(),
             Self::Server(p) => p.endpoint(),
             Self::Driver(p) => p.endpoint(),
@@ -388,7 +393,7 @@ impl Source {
     pub fn label(&self) -> String {
         match self {
             Self::Demo(_) => "shop_demo".into(),
-            Self::File(path) => path
+            Self::File(path) | Self::DuckDb(path) => path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
@@ -448,6 +453,9 @@ impl Source {
                 if let Self::Driver(p) = self {
                     return p.connect()?.catalog(cancel);
                 }
+                if let Self::DuckDb(path) = self {
+                    return duck::catalog(self, path, cancel);
+                }
                 let db = self.sqlite()?;
                 let _guard = cancel.sqlite(&db)?;
                 let mut list=db.prepare("SELECT name,type='view' FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*' ORDER BY type,name")?;
@@ -490,6 +498,9 @@ impl Source {
                 }
                 if let Self::Driver(p) = self {
                     return p.connect()?.describe(schema, name, cancel);
+                }
+                if let Self::DuckDb(path) = self {
+                    return duck::describe(path, schema, name, cancel);
                 }
                 ensure!(schema == "main", tr::no_schema_change());
                 let db = self.sqlite()?;

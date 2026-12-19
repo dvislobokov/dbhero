@@ -5,6 +5,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod duck;
 mod pg;
 mod sqlite;
 #[cfg(test)]
@@ -137,6 +138,7 @@ pub fn load(source: &Source, scope: &Scope, available: &[TableId]) -> Result<Gra
                 Source::Demo(_) | Source::File(_) => {
                     sqlite::read(source, &mut selected, available)?
                 }
+                Source::DuckDb(path) => duck::read(path, &mut selected, available)?,
                 Source::Postgres(_) => pg::read(source, &mut selected, available)?,
                 Source::Driver(p) => p.connect()?.diagram(&selected.ids)?,
                 Source::Server(profile) => {

@@ -285,3 +285,70 @@ fn sqlite_object_pages() {
     let order = Source::demo().describe("main", "orders").unwrap();
     assert!(order.groups.iter().any(|g| g.title == FK));
 }
+
+#[test]
+fn generated_rows_and_built_queries_run_on_sqlite() {
+    use crate::datagen::{Rule, inserts, plan};
+    use crate::editor::Dialect;
+    let source = Source::demo();
+    let count = |table: &str| -> i64 {
+        source
+            .query(&format!("SELECT COUNT(*) FROM {table}"))
+            .unwrap()
+            .rows[0][0]
+            .parse()
+            .unwrap()
+    };
+    for name in ["customers", "orders"] {
+        let t = source.describe("main", name).unwrap();
+        let mut columns = plan(&t);
+        // SQLite fills INTEGER PRIMARY KEY itself; force the automatic sequence to cover it.
+        for c in columns.iter_mut().filter(|c| t.primary.contains(&c.name)) {
+            c.rule = Rule::Sequence;
+            c.parameter = "auto".into();
+        }
+        let table = source.table_name(&t.schema, &t.name);
+        let before = count(&table);
+        let db = source.sqlite_for_write().unwrap();
+        for sql in inserts(Dialect::Sqlite, &table, &columns, 120, 50, 11) {
+            db.execute_batch(&sql)
+                .unwrap_or_else(|e| panic!("{e:#}\n{sql}"));
+        }
+        assert_eq!(count(&table) - before, 120, "{name}");
+    }
+    let orphans = "orders o WHERE o.customer_id IS NOT NULL AND NOT EXISTS \
+        (SELECT 1 FROM customers c WHERE c.id = o.customer_id)";
+    assert_eq!(count(orphans), 0);
+
+    use crate::query::{Filter, Join, JoinKind, Op, Query, Sort, TableRef};
+    let q = Query {
+        table: Some(TableRef {
+            schema: "main".into(),
+            name: "orders".into(),
+        }),
+        columns: vec!["id".into(), "t1.name".into()],
+        joins: vec![Join {
+            kind: JoinKind::Left,
+            table: TableRef {
+                schema: "main".into(),
+                name: "customers".into(),
+            },
+            left: "customer_id".into(),
+            right: "id".into(),
+        }],
+        filters: vec![Filter {
+            column: "total".into(),
+            op: Op::Ge,
+            value: "0".into(),
+            ..Default::default()
+        }],
+        order: vec![Sort {
+            column: "id".into(),
+            desc: true,
+        }],
+        distinct: false,
+        limit: Some(5),
+    };
+    let grid = source.query(&q.build(Dialect::Sqlite)).unwrap();
+    assert_eq!(grid.rows.len(), 5);
+}

@@ -1,10 +1,12 @@
 use crate::i18n as tr;
 mod admin;
 mod browser;
+mod builder;
 #[cfg(test)]
 mod caret_tests;
 mod catalog;
 mod connect;
+mod datagen;
 mod db;
 mod designer;
 mod diagram;
@@ -13,13 +15,17 @@ mod editor;
 mod explain;
 mod export;
 mod files;
+mod generator;
 mod history;
 mod i18n;
 mod json;
 mod logging;
+mod model_export;
+mod models;
 mod monitor;
 mod parameters;
 mod profiles;
+mod query;
 mod results;
 mod run;
 mod scope;
@@ -63,6 +69,9 @@ struct Workspace {
     compact: bool,
     export: results::ExportStatus,
     parameters: Option<parameters::Dialog>,
+    query_builder: Option<builder::Builder>,
+    model_export: Option<model_export::ModelExport>,
+    generator: Option<generator::Generator>,
     definition: Option<editor::Definition>,
     dialogs: motion::Layer<Self>,
 }
@@ -104,14 +113,7 @@ impl Workspace {
         } else {
             preferred
                 .map(|i| source.select(&tables[i]))
-                .unwrap_or_else(|| match source.dialect() {
-                    editor::Dialect::Mongo => "db.getCollectionNames();".into(),
-                    editor::Dialect::Redis => "SCAN 0 COUNT 100".into(),
-                    editor::Dialect::Cassandra => {
-                        "SELECT release_version, cluster_name FROM system.local;".to_owned()
-                    }
-                    _ => "SELECT 1;".to_owned(),
-                })
+                .unwrap_or_else(|| source.dialect().default_script().to_owned())
         };
         let mut first =
             Document::console(0, tr::console_name(1), sql, source.dialect(), window, cx);
@@ -156,6 +158,9 @@ impl Workspace {
             compact: Preferences::current(cx).compact,
             export: Default::default(),
             parameters: None,
+            query_builder: None,
+            model_export: None,
+            generator: None,
             definition: None,
             dialogs: Default::default(),
         };
@@ -245,6 +250,29 @@ impl Workspace {
                             })
                             .on_click(cx.listener(|s, _, w, cx| s.go_to_object(w, cx))),
                     )
+                    .when(
+                        !matches!(
+                            self.source.dialect(),
+                            editor::Dialect::Mongo
+                                | editor::Dialect::Redis
+                                | editor::Dialect::Cassandra
+                        ),
+                        |bar| {
+                            bar.child(
+                                p.button("query-builder", "diagram", "")
+                                    .px_1()
+                                    .tooltip(|w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(
+                                            tr::query_builder_hint(),
+                                        )
+                                        .build(w, cx)
+                                    })
+                                    .on_click(
+                                        cx.listener(|s, _, w, cx| s.open_query_builder(w, cx)),
+                                    ),
+                            )
+                        },
+                    )
                     .child(
                         p.button("history", "time", tr::history())
                             .when(console.show_history, |d| {
@@ -315,10 +343,15 @@ impl Render for Workspace {
                     .child(page),
             )
         };
+        let builder = self.query_builder_dialog(w, cx);
+        let generator = self.generator_dialog(w, cx);
         let panel = self
             .edit_dialog(cx)
             .or_else(|| self.definition_view(cx))
-            .or_else(|| self.parameter_dialog(cx));
+            .or_else(|| self.parameter_dialog(cx))
+            .or(builder)
+            .or_else(|| self.model_export_dialog(cx))
+            .or(generator);
         let body = col()
             .relative()
             .size_full()

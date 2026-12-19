@@ -9,7 +9,11 @@ use super::{
     *,
 };
 use crate::editor::Dialect;
-use std::sync::Arc;
+use std::{
+    any::{Any, TypeId},
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 use zeroize::Zeroizing;
 
 pub(super) mod cassandra;
@@ -33,6 +37,188 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
     .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
+/// Everything the UI and profile code need to know about a network driver.
+/// Adding a driver means adding its module and one entry to `DRIVERS`.
+pub struct DriverInfo {
+    pub engine: Engine,
+    /// Stable profile and form id; matches the icon index.
+    pub id: usize,
+    pub name: &'static str,
+    pub dialect: Dialect,
+    pub default_port: fn(tls: bool) -> u16,
+    pub default_database: &'static str,
+    pub default_user: &'static str,
+    pub database_label: fn() -> &'static str,
+    pub has_auth_source: bool,
+    pub hint: fn() -> &'static str,
+    /// Position among network drivers in the new connection list.
+    pub order: usize,
+    connect: fn(&Arc<Profile>) -> Result<Box<dyn Connection>>,
+}
+
+pub const DRIVERS: &[DriverInfo] = &[
+    DriverInfo {
+        engine: Engine::ClickHouse,
+        id: 8,
+        name: "ClickHouse",
+        dialect: Dialect::ClickHouse,
+        default_port: |tls| if tls { 8443 } else { 8123 },
+        default_database: "default",
+        default_user: "default",
+        database_label: tr::database,
+        has_auth_source: false,
+        hint: tr::clickhouse_connection,
+        order: 0,
+        connect: |p| Ok(Box::new(clickhouse::Client::new(p.clone())?)),
+    },
+    DriverInfo {
+        engine: Engine::Cassandra,
+        id: 9,
+        name: "Cassandra",
+        dialect: Dialect::Cassandra,
+        default_port: |_| 9042,
+        default_database: "system",
+        default_user: "",
+        database_label: tr::cql_keyspace,
+        has_auth_source: false,
+        hint: tr::cassandra_connection,
+        order: 1,
+        connect: |p| Ok(Box::new(cassandra::Client::new(p.clone()))),
+    },
+    DriverInfo {
+        engine: Engine::Mongo,
+        id: 5,
+        name: "MongoDB",
+        dialect: Dialect::Mongo,
+        default_port: |_| 27017,
+        default_database: "test",
+        default_user: "",
+        database_label: tr::database,
+        has_auth_source: true,
+        hint: tr::mongo_connection,
+        order: 2,
+        connect: |p| Ok(Box::new(mongo::Client::new(p.clone()))),
+    },
+    DriverInfo {
+        engine: Engine::Redis,
+        id: 7,
+        name: "Redis",
+        dialect: Dialect::Redis,
+        default_port: |_| 6379,
+        default_database: "0",
+        default_user: "",
+        database_label: tr::redis_database_index,
+        has_auth_source: false,
+        hint: tr::redis_connection,
+        order: 3,
+        connect: |p| Ok(Box::new(redisdb::Client::new(p.clone()))),
+    },
+];
+
+/// Network drivers in the order they appear in the new connection list.
+pub fn ordered() -> impl Iterator<Item = &'static DriverInfo> {
+    let mut drivers: Vec<_> = DRIVERS.iter().collect();
+    drivers.sort_by_key(|d| d.order);
+    drivers.into_iter()
+}
+
+/// Wire-compatible databases served by an existing driver with their own defaults.
+pub struct Preset {
+    /// Stable key stored in `Profile::preset`.
+    pub slug: &'static str,
+    pub name: &'static str,
+    /// Base driver id: 2 PostgreSQL, 3 MySQL, 5 MongoDB, 9 Cassandra.
+    pub driver: usize,
+    pub port: u16,
+    pub database: &'static str,
+    pub user: &'static str,
+    pub hint: fn() -> &'static str,
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset {
+        slug: "cockroachdb",
+        name: "CockroachDB",
+        driver: 2,
+        port: 26257,
+        database: "defaultdb",
+        user: "root",
+        hint: tr::cockroach_hint,
+    },
+    Preset {
+        slug: "redshift",
+        name: "Redshift",
+        driver: 2,
+        port: 5439,
+        database: "dev",
+        user: "",
+        hint: tr::redshift_hint,
+    },
+    Preset {
+        slug: "greenplum",
+        name: "Greenplum",
+        driver: 2,
+        port: 5432,
+        database: "postgres",
+        user: "gpadmin",
+        hint: tr::greenplum_hint,
+    },
+    Preset {
+        slug: "tidb",
+        name: "TiDB",
+        driver: 3,
+        port: 4000,
+        database: "test",
+        user: "root",
+        hint: tr::tidb_hint,
+    },
+    Preset {
+        slug: "scylladb",
+        name: "ScyllaDB",
+        driver: 9,
+        port: 9042,
+        database: "system",
+        user: "",
+        hint: tr::scylla_hint,
+    },
+    Preset {
+        slug: "aurora-mysql",
+        name: "Aurora MySQL",
+        driver: 3,
+        port: 3306,
+        database: "mysql",
+        user: "admin",
+        hint: tr::aurora_hint,
+    },
+    Preset {
+        slug: "documentdb",
+        name: "Amazon DocumentDB",
+        driver: 5,
+        port: 27017,
+        database: "admin",
+        user: "",
+        hint: tr::documentdb_hint,
+    },
+    Preset {
+        slug: "singlestore",
+        name: "SingleStore",
+        driver: 3,
+        port: 3306,
+        database: "memsql",
+        user: "root",
+        hint: tr::singlestore_hint,
+    },
+    Preset {
+        slug: "yugabytedb",
+        name: "YugabyteDB",
+        driver: 2,
+        port: 5433,
+        database: "yugabyte",
+        user: "yugabyte",
+        hint: tr::yugabytedb_hint,
+    },
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     ClickHouse,
@@ -41,53 +227,29 @@ pub enum Engine {
     Redis,
 }
 impl Engine {
+    pub fn info(self) -> &'static DriverInfo {
+        DRIVERS
+            .iter()
+            .find(|d| d.engine == self)
+            .expect("every engine has a registry entry")
+    }
     pub fn from_id(id: usize) -> Option<Self> {
-        match id {
-            8 => Some(Self::ClickHouse),
-            9 => Some(Self::Cassandra),
-            5 => Some(Self::Mongo),
-            7 => Some(Self::Redis),
-            _ => None,
-        }
+        DRIVERS.iter().find(|d| d.id == id).map(|d| d.engine)
     }
     pub fn id(self) -> usize {
-        match self {
-            Self::ClickHouse => 8,
-            Self::Cassandra => 9,
-            Self::Mongo => 5,
-            Self::Redis => 7,
-        }
+        self.info().id
     }
     pub fn dialect(self) -> Dialect {
-        match self {
-            Self::ClickHouse => Dialect::ClickHouse,
-            Self::Cassandra => Dialect::Cassandra,
-            Self::Mongo => Dialect::Mongo,
-            Self::Redis => Dialect::Redis,
-        }
+        self.info().dialect
     }
     pub fn port(self, tls: bool) -> u16 {
-        match self {
-            Self::ClickHouse if tls => 8443,
-            Self::ClickHouse => 8123,
-            Self::Cassandra => 9042,
-            Self::Mongo => 27017,
-            Self::Redis => 6379,
-        }
+        (self.info().default_port)(tls)
     }
     pub fn database(self) -> &'static str {
-        match self {
-            Self::ClickHouse => "default",
-            Self::Cassandra => "system",
-            Self::Mongo => "test",
-            Self::Redis => "0",
-        }
+        self.info().default_database
     }
     pub fn default_user(self) -> &'static str {
-        match self {
-            Self::ClickHouse => "default",
-            Self::Cassandra | Self::Mongo | Self::Redis => "",
-        }
+        self.info().default_user
     }
     pub fn prepare(self, options: &Options, user: &str, password: &str) -> Result<Source> {
         self.prepare_with_auth(options, user, password, "admin")
@@ -159,9 +321,7 @@ impl Engine {
         }
         Ok(Source::Driver(Arc::new(Profile {
             engine: self,
-            cql: Default::default(),
-            mongo: Default::default(),
-            redis: Default::default(),
+            state: Default::default(),
             auth_source: auth_source.into(),
             options,
             user: Zeroizing::new(user.into()),
@@ -172,21 +332,30 @@ impl Engine {
 
 pub struct Profile {
     pub engine: Engine,
-    cql: cassandra::Pool,
-    mongo: mongo::Pool,
-    redis: redisdb::Cache,
+    /// Pools and caches owned by a driver, keyed by their type, so `Profile`
+    /// does not need a new field for every driver.
+    state: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     pub auth_source: String,
     pub options: Options,
     user: Zeroizing<String>,
     password: Zeroizing<String>,
 }
 impl Profile {
+    pub(super) fn state<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut states = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        states
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(T::default()))
+            .clone()
+            .downcast::<T>()
+            .unwrap_or_else(|_| unreachable!("driver state is keyed by its type"))
+    }
     pub(crate) fn visible_keys(&self, database: Option<&str>) -> Vec<String> {
         // SELECT changes only the console. The browser still scans the profile's database.
         if database.is_some_and(|db| db != self.options.database) {
             return Vec::new();
         }
-        self.redis.loaded()
+        self.state::<redisdb::Cache>().loaded()
     }
     pub(super) fn in_database(&self, database: &str) -> Result<Source> {
         let mut options = self.options.clone();
@@ -222,12 +391,7 @@ impl Profile {
         self.connect()?.check()
     }
     pub(super) fn connect(self: &Arc<Self>) -> Result<Box<dyn Connection>> {
-        match self.engine {
-            Engine::ClickHouse => Ok(Box::new(clickhouse::Client::new(self.clone())?)),
-            Engine::Cassandra => Ok(Box::new(cassandra::Client::new(self.clone()))),
-            Engine::Mongo => Ok(Box::new(mongo::Client::new(self.clone()))),
-            Engine::Redis => Ok(Box::new(redisdb::Client::new(self.clone()))),
-        }
+        (self.engine.info().connect)(self)
     }
 }
 
@@ -273,4 +437,105 @@ pub(super) trait Connection {
         out: &mut Results,
         status: &mut Status,
     ) -> Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn driver_registry_is_consistent() {
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        let mut orders = std::collections::HashSet::new();
+        for d in DRIVERS {
+            assert!(ids.insert(d.id), "duplicate driver id {}", d.id);
+            assert!(names.insert(d.name), "duplicate driver name {}", d.name);
+            assert!(orders.insert(d.order), "duplicate order for {}", d.name);
+            assert!(!d.name.is_empty());
+            assert!(d.id > 0 && d.id < 10);
+            assert!(
+                !matches!(d.id, 1 | 2 | 3 | 4 | 6),
+                "built-in driver id {}",
+                d.id
+            );
+            assert!((d.default_port)(false) > 0 && (d.default_port)(true) > 0);
+            assert_eq!(Engine::from_id(d.id), Some(d.engine));
+            assert_eq!(d.engine.id(), d.id);
+            assert_eq!(d.engine.dialect(), d.dialect);
+            assert_eq!(d.engine.port(false), (d.default_port)(false));
+            assert_eq!(d.engine.port(true), (d.default_port)(true));
+            assert_eq!(d.engine.database(), d.default_database);
+            assert_eq!(d.engine.default_user(), d.default_user);
+            assert_eq!(d.engine.info().name, d.name);
+        }
+        let ids: Vec<_> = DRIVERS.iter().map(|d| d.id).collect();
+        for id in [5, 7, 8, 9] {
+            assert!(
+                ids.contains(&id),
+                "driver id {id} is stored in saved profiles"
+            );
+        }
+        let ordered: Vec<_> = ordered().map(|d| d.id).collect();
+        assert_eq!(ordered, vec![8, 9, 5, 7]);
+        assert_eq!(ordered.len(), DRIVERS.len());
+    }
+
+    #[test]
+    fn preset_registry_is_consistent() {
+        let mut slugs = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for p in PRESETS {
+            assert!(
+                !p.slug.is_empty() && slugs.insert(p.slug),
+                "slug {}",
+                p.slug
+            );
+            assert!(
+                !p.name.is_empty() && names.insert(p.name),
+                "name {}",
+                p.name
+            );
+            assert!(!(p.hint)().is_empty());
+            assert!(p.driver == 2 || p.driver == 3 || Engine::from_id(p.driver).is_some());
+            assert!(p.port > 0);
+            assert!(!p.database.is_empty());
+        }
+        let slugs: Vec<_> = PRESETS.iter().map(|p| p.slug).collect();
+        assert_eq!(
+            slugs,
+            [
+                "cockroachdb",
+                "redshift",
+                "greenplum",
+                "tidb",
+                "scylladb",
+                "aurora-mysql",
+                "documentdb",
+                "singlestore",
+                "yugabytedb"
+            ]
+        );
+        let names: Vec<_> = PRESETS.iter().map(|p| p.name).collect();
+        assert_eq!(
+            names,
+            [
+                "CockroachDB",
+                "Redshift",
+                "Greenplum",
+                "TiDB",
+                "ScyllaDB",
+                "Aurora MySQL",
+                "Amazon DocumentDB",
+                "SingleStore",
+                "YugabyteDB"
+            ]
+        );
+        assert_eq!(PRESETS[2].driver, 2);
+        assert_eq!(PRESETS[4].driver, Engine::Cassandra.id());
+        assert_eq!(PRESETS[5].driver, 3);
+        assert_eq!(PRESETS[6].driver, Engine::Mongo.id());
+        assert_eq!(PRESETS[7].driver, 3);
+        assert_eq!(PRESETS[8].driver, 2);
+    }
 }

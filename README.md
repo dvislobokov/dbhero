@@ -3,12 +3,13 @@
 </p>
 <h1 align="center">DB Hero</h1>
 <p align="center">
-  A desktop database client for PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse, Cassandra, MongoDB and Redis.<br>
+  A desktop database client for PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server, ClickHouse, Cassandra, MongoDB and Redis.<br>
   Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
 </p>
 <p align="center">
   <a href="https://github.com/dvislobokov/dbhero/releases"><strong>Download</strong></a> &nbsp;·&nbsp;
   <a href="#try-it-in-the-demo">Try the demo</a> &nbsp;·&nbsp;
+  <a href="#connecting-to-a-database">Connect</a> &nbsp;·&nbsp;
   <a href="#structure-and-access">Structure and access</a> &nbsp;·&nbsp;
   <a href="#er-diagrams">ER diagrams</a> &nbsp;·&nbsp;
   <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;·&nbsp;
@@ -21,21 +22,25 @@ Keep several databases open in one window. Start a transaction in one console, c
 
 ## Download DB Hero
 
-**[DB Hero 0.1.8](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.8)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/SHA256SUMS.txt)
+**[DB Hero 0.1.9](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.9)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.8/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
-### What's new in 0.1.8
+### What's new in 0.1.9
 
-- **[Connect to Redis](#redis)** and search keys by prefix. Open a string, hash, list, set, sorted set or stream to inspect its contents and check its expiry.
-- Prepare changes from the key's context menu. Review the command in the console before running it.
-- Export a reply to JSON, CSV or Excel without repeating the command.
+- [Open a DuckDB file](#duckdb) and query Parquet or JSON from a local console. DuckDB ships with the app.
+- [Choose a connection preset](#connection-presets) for nine compatible databases, including CockroachDB, Redshift and ScyllaDB.
+- [Build a SELECT](#build-a-query) with joins, filters and sorting, then open the SQL in a console.
+- [Generate test data](#generate-test-data) for an existing table, including values from referenced rows.
+- [Export models](#export-models) for Go, C#, Java, Kotlin, TypeScript, Rust, Python or Prisma.
+
+[Read the release notes](docs/releases/0.1.9.md)
 
 ## Try it in the demo
 
@@ -51,6 +56,12 @@ ORDER BY revenue DESC, c.id;
 ```
 
 Select part of a query to run just that selection. With no selection, DB Hero runs the statement under the cursor. To try a parameter, add `WHERE c.orders >= :minimum` just before `GROUP BY` and enter a number when prompted. The editor and run history keep the placeholder.
+
+### Build a query
+
+Open **Query builder** in the SQL console toolbar. In the demo, start with `main.orders` and join `main.customers`. The builder uses the foreign key to suggest `orders.customer_id = customers.id`. Pick the columns you want, add a condition on `total` and sort by that column. Check the SQL preview as you go.
+
+**Open in console** puts the statement in a new tab for editing. **Run** opens the tab and executes the query. The builder supports PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server and ClickHouse.
 
 ## Browse and edit
 
@@ -76,6 +87,12 @@ Press **Ctrl+S** (**Cmd+S** on macOS) to review the SQL and parameters, then cli
 
 Updates and deletes use the original primary key. Without a key, DB Hero matches all original column values. A missing, changed or ambiguous match rolls back the batch. Grid editing is available for ordinary transactional tables. To open them in inspection mode, enable **Sorting and editing → Open tables as read-only**.
 
+### Generate test data
+
+Right-click a table in **Objects** and choose **Generate data…**. This command works on tables in the seven databases supported by the [query builder](#build-a-query). Start with a small row count in a disposable database. Review the suggested generator for each column. For a foreign key such as `orders.customer_id`, you can sample IDs from the referenced table. For a numeric sequence, `auto` starts after the current maximum.
+
+**New values** changes the preview. **Insert rows** opens a console and immediately runs the generated script. You can generate up to 10,000 rows per run in batches of 500. On ClickHouse, batches run without a wrapping transaction, so earlier inserts can remain if you stop the script.
+
 ### JSON and enums
 
 In the SQLite demo, open `main.orders` and double-click a `details` cell. Search for `sku`, select the match and choose **Copy path** to get `$.items[0].sku`. **Copy SQL** gives you the expression for your database.
@@ -98,6 +115,14 @@ In **Objects**, right-click the target below or its **Tables** folder and choose
 To keep a SQLite table after closing the app, use **Connection → SQLite → Create database file** and connect to the new file. Tables in `shop_demo` disappear when you disconnect.
 
 ## Structure and access
+
+### Export models
+
+Right-click a table, schema or database in **Objects** and choose **Export to models…**. Pick Go, C#, Java (JPA), Kotlin, TypeScript, Rust, Python (dataclasses) or Prisma. Review the generated field types and nullability, then copy the code or save it to a file.
+
+Try exporting the SQLite demo schema to Prisma to see both sides of the relationship between customers and orders. Model export uses catalog metadata and leaves the database unchanged. It is unavailable for MongoDB and Redis.
+
+### Table and permission editors
 
 | [Modify a table](#modify-a-table) | [Manage access](#manage-access) |
 | --- | --- |
@@ -169,12 +194,36 @@ If the server denies access to the table list after login, the console still ope
 | --- | --- | --- |
 | PostgreSQL | Six SSL modes, custom CA, PEM or PKCS#12 client identity | Schemas, routines, types, sequences, extensions and plans |
 | SQLite | Local file or the built-in demo | Tables, views, indexes, triggers, functions and modules |
+| [DuckDB](#duckdb) | Open or create a local `.duckdb` file | Tables, views, indexes, constraints, sequences, functions and types |
 | MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
 | SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
 | ClickHouse | HTTP or HTTPS, optional CA | Tables, views, materialized views, keys, data skipping indexes, functions and types |
 | Apache Cassandra | Native CQL, optional password authentication, TLS and custom CA | Keyspaces, tables, materialized views, partition and clustering keys, indexes, functions, aggregates and user-defined types |
 | MongoDB | Direct connection, optional SCRAM authentication, TLS and custom CA | Collections, views, sampled fields, indexes and validators |
 | Redis | ACL user, password-only or anonymous access, TLS and custom CA | Databases, keys, types, sizes, expiry times and value previews |
+
+### Connection presets
+
+Choose a preset under **Compatible** in the connection dialog. DB Hero fills in the default port and database, then connects through the driver shown below. Catalog and administration features depend on what the server supports and what your account can access.
+
+| Driver | Presets |
+| --- | --- |
+| PostgreSQL | CockroachDB, Redshift, Greenplum, YugabyteDB |
+| MySQL | TiDB, Aurora MySQL, SingleStore |
+| Cassandra | ScyllaDB |
+| MongoDB | Amazon DocumentDB |
+
+### DuckDB
+
+Choose **Connection → DuckDB**. Use **Browse** for an existing file or **Create database file…** to make a new one, then click **Connect**. DuckDB, Parquet and JSON support are bundled with DB Hero.
+
+To preview a local Parquet file, replace the path with one on your machine and run this in a DuckDB console.
+
+```sql
+SELECT * FROM read_parquet('C:/data/events.parquet') LIMIT 10;
+```
+
+Consoles have separate transactions on the same file. You can browse tables and open ER diagrams. Use SQL to create tables and change rows. The table designer and grid editing are unavailable for DuckDB in 0.1.9.
 
 ### ClickHouse
 
@@ -312,7 +361,9 @@ DB Hero stores open tabs and up to 30 recently closed tabs per source in `~/.con
 
 ## Run from source
 
-Use a current stable Rust toolchain. On Windows, use the MSVC toolchain and install the **Desktop development with C++** workload from Visual Studio Build Tools, including the Windows SDK.
+See the [build and test guide](build.md) for native dependencies, driver tests, desktop packaging and troubleshooting.
+
+Use a current stable Rust toolchain. On Windows, use the MSVC toolchain and install the **Desktop development with C++** workload from Visual Studio Build Tools, including the Windows SDK. The first build compiles DuckDB from C++ sources and can take longer than subsequent builds.
 
 ```sh
 git clone https://github.com/dvislobokov/dbhero.git

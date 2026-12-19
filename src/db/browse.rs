@@ -166,6 +166,8 @@ impl Predicate {
                 );
                 if d == Dialect::Ms {
                     format!("0x{hex}")
+                } else if d == Dialect::DuckDb {
+                    format!("unhex('{hex}')")
                 } else {
                     format!("X'{hex}'")
                 }

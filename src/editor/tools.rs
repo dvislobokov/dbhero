@@ -8,7 +8,8 @@ use gpui::{Context, EntityInputHandler, Window};
 use gpui_component::highlighter::{Diagnostic, DiagnosticSeverity};
 use sqlparser::{
     dialect::{
-        Dialect as ParserDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+        Dialect as ParserDialect, DuckDbDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect,
+        SQLiteDialect,
     },
     parser::Parser,
     tokenizer::{Token, Tokenizer, Whitespace},
@@ -20,6 +21,7 @@ fn dialect(d: Dialect) -> &'static dyn ParserDialect {
         Ms => &MsSqlDialect {},
         Mysql | Maria => &MySqlDialect {},
         Sqlite => &SQLiteDialect {},
+        DuckDb => &DuckDbDialect {},
         _ => &PostgreSqlDialect {},
     }
 }
@@ -52,7 +54,7 @@ fn formatted(sql: &str, d: Dialect, indent: u8, uppercase: bool) -> Option<Strin
     let params = placeholders(sql, d);
     let options = FormatOptions {
         dialect: match d {
-            Pg => sqlformat::Dialect::PostgreSql,
+            Pg | DuckDb => sqlformat::Dialect::PostgreSql,
             Ms => sqlformat::Dialect::SQLServer,
             _ => sqlformat::Dialect::Generic,
         },
@@ -150,7 +152,7 @@ fn formatted(sql: &str, d: Dialect, indent: u8, uppercase: bool) -> Option<Strin
 }
 
 fn syntax_errors(text: &str, d: Dialect) -> Vec<(Range<usize>, String)> {
-    if matches!(d, Dialect::Mongo | Dialect::Redis) || text.len() > 128 * 1024 {
+    if !d.checks_syntax() || text.len() > 128 * 1024 {
         return vec![];
     }
     let mut errors = vec![];
@@ -252,7 +254,7 @@ impl Workspace {
         }));
     }
     pub fn format_sql(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.language.native, Dialect::Mongo | Dialect::Redis) {
+        if !self.language.native.can_format() {
             return;
         }
         self.dismiss_completion(cx);

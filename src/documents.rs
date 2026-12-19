@@ -619,6 +619,24 @@ impl Workspace {
             } else {
                 return;
             }
+        } else if self.generator.is_some() {
+            if key == "escape" {
+                self.dismiss_generator(cx);
+            } else {
+                return;
+            }
+        } else if self.model_export.is_some() {
+            if key == "escape" {
+                self.dismiss_model_export(cx);
+            } else {
+                return;
+            }
+        } else if self.query_builder.is_some() {
+            if key == "escape" {
+                self.dismiss_query_builder(w, cx);
+            } else {
+                return;
+            }
         } else if self.parameters.is_some() {
             if key == "escape" {
                 self.dismiss_parameters(w, cx);

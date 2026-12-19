@@ -81,7 +81,7 @@ pub(super) fn write_file(
     Ok(path)
 }
 
-fn report(error: anyhow::Error, w: &mut Window, cx: &mut App) {
+pub(crate) fn report(error: anyhow::Error, w: &mut Window, cx: &mut App) {
     let _reply = w.prompt(
         PromptLevel::Warning,
         tr::file_error(),

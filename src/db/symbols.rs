@@ -79,6 +79,9 @@ impl Source {
                 if let Self::Driver(p) = self {
                     return p.connect()?.symbols();
                 }
+                if let Self::DuckDb(p) = self {
+                    return duck::symbols(p);
+                }
                 let mut out = Symbols::default();
                 if !self.pg() {
                     let db = self.sqlite()?;
@@ -176,6 +179,9 @@ impl Source {
                 }
                 if let Self::Driver(p) = self {
                     return p.connect()?.columns(tables);
+                }
+                if let Self::DuckDb(p) = self {
+                    return duck::editor_columns(p, tables);
                 }
                 if !self.pg() {
                     let db = self.sqlite()?;

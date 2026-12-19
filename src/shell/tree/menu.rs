@@ -8,6 +8,8 @@ enum Action {
     OpenHit,
     CreateTable,
     ModifyTable,
+    Models,
+    Generate,
     CreateSchema,
     ManageRoles,
     Privileges,
@@ -47,6 +49,38 @@ fn table_schema(node: Node, v: &Workspace) -> Option<&str> {
         _ => return None,
     };
     db::create::supports(dialect, target).then_some(target)
+}
+
+// Tables whose columns can become source-code models, with a dialog title.
+fn model_scope(node: Node, v: &Workspace) -> Option<(String, Vec<usize>)> {
+    use crate::editor::Dialect;
+    let dialect = v.source.dialect();
+    if matches!(dialect, Dialect::Mongo | Dialect::Redis) {
+        return None;
+    }
+    let all = |keep: &dyn Fn(&crate::db::Table) -> bool| -> Vec<usize> {
+        (0..v.tables.len())
+            .filter(|&i| keep(&v.tables[i]))
+            .collect()
+    };
+    let (title, tables) = match node {
+        Table(i) => {
+            let t = v.tables.get(i)?;
+            (format!("{}.{}", t.schema, t.name), vec![i])
+        }
+        Schema(i) => {
+            let schema = v.catalog.schemas.get(i)?.0.clone();
+            let tables = all(&|t| t.schema == schema);
+            (schema, tables)
+        }
+        Database | Root
+            if dialect.flat_schema() || matches!(dialect, Dialect::Sqlite | Dialect::DuckDb) =>
+        {
+            (v.source.label(), all(&|_| true))
+        }
+        _ => return None,
+    };
+    (!tables.is_empty()).then_some((title, tables))
 }
 
 fn privilege_target(node: Node, v: &Workspace) -> Option<Target> {
@@ -217,6 +251,9 @@ impl Shell {
             if table_schema(node, v).is_some() {
                 menu = menu.item(item(crate::designer::messages::create(), CreateTable));
             }
+            if !matches!(node, Table(_)) && model_scope(node, v).is_some() {
+                menu = menu.item(item(tr::export_models_menu(), Models));
+            }
             let dialect = v.source.dialect();
             if dialect == crate::editor::Dialect::Redis
                 && matches!(node, Root | Database | Extra(_))
@@ -384,6 +421,19 @@ impl Shell {
                     if diagram_scope(node, v).is_some() {
                         menu = menu.item(item(tr::er_diagram(), Diagram));
                     }
+                    if model_scope(node, v).is_some() {
+                        menu = menu.item(item(tr::export_models_menu(), Models));
+                    }
+                    if !t.view
+                        && !matches!(
+                            dialect,
+                            crate::editor::Dialect::Mongo
+                                | crate::editor::Dialect::Redis
+                                | crate::editor::Dialect::Cassandra
+                        )
+                    {
+                        menu = menu.item(item(tr::gen_menu(), Generate));
+                    }
                     if !t.comment.is_empty() {
                         menu = menu.item(copy(tr::copy_table_comment(), t.comment.clone()));
                     }
@@ -548,6 +598,22 @@ impl Shell {
                 let view = self.sessions[s].view.read(cx);
                 if let Some(schema) = table_schema(node, view) {
                     self.create_table(s, schema.to_owned(), w, cx);
+                }
+            }
+            Generate => {
+                if let Table(i) = node {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.open_generator(i, w, cx));
+                }
+            }
+            Models => {
+                if let Some((title, tables)) = model_scope(node, self.sessions[s].view.read(cx)) {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.open_model_export(title, tables, cx));
                 }
             }
             ModifyTable => {

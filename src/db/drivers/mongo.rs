@@ -54,7 +54,8 @@ impl Client {
 
     fn pool(&self) -> Result<MongoClient> {
         let p = &self.profile;
-        if let Some(client) = p.mongo.get() {
+        let pool = p.state::<Pool>();
+        if let Some(client) = pool.get() {
             return Ok(client.clone());
         }
         let o = &p.options;
@@ -91,7 +92,7 @@ impl Client {
         });
         let _entered = runtime()?.enter();
         let client = MongoClient::with_options(options)?;
-        Ok(p.mongo.get_or_init(|| client).clone())
+        Ok(pool.get_or_init(|| client).clone())
     }
     fn namespace(&self) -> Namespace {
         Namespace::fixed(self.database.clone(), self.database.clone())

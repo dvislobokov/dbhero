@@ -134,6 +134,7 @@ impl Source {
                             })
                             .collect::<Result<Vec<_>>>()?
                     }
+                    Source::DuckDb(p) => duck::search(p, prefix, limit, offset, cancel)?,
                     Source::Postgres(_) => {
                         let mut client = pg::connect(self)?;
                         let _registration = pg::register(self, &client, cancel)?;

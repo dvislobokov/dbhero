@@ -240,9 +240,9 @@ pub(super) fn builtin_arguments(name: &str, d: Dialect) -> Option<&'static str> 
         "CAST" => "expression AS type",
         "LEAD" | "LAG" => "value, offset, default",
         "SUBSTRING" => "text, start, length",
-        "STRING_AGG" if matches!(d, Pg | Ms) => "value, separator",
-        "DATE_TRUNC" | "DATE_PART" if d == Pg => "unit, timestamp",
-        "GENERATE_SERIES" if d == Pg => "start, stop, step",
+        "STRING_AGG" if matches!(d, Pg | Ms | DuckDb) => "value, separator",
+        "DATE_TRUNC" | "DATE_PART" if matches!(d, Pg | DuckDb) => "unit, timestamp",
+        "GENERATE_SERIES" if matches!(d, Pg | DuckDb) => "start, stop, step",
         "PG_TABLE_SIZE" | "PG_TOTAL_RELATION_SIZE" | "PG_RELATION_SIZE" if d == Pg => {
             "relation regclass"
         }

@@ -47,6 +47,7 @@ pub const SQLITE: &[Category] = &[
     Collations,
     Modules,
 ];
+pub const DUCKDB: &[Category] = &[Functions, Aggregates, WindowFunctions, Types, Sequences];
 pub const MS: &[Category] = &[Functions, Procedures, Types, Sequences, Synonyms];
 pub const MYSQL: &[Category] = &[Functions, Procedures, Events];
 pub const MARIA: &[Category] = &[Functions, Procedures, Events, Sequences];
@@ -146,6 +147,8 @@ impl Source {
                     p.objects(schema, kind, offset, cancel)?
                 } else if let Self::Driver(p) = self {
                     p.connect()?.objects(schema, kind, offset, cancel)?
+                } else if let Self::DuckDb(p) = self {
+                    duck::items(p, schema, kind, offset, cancel)?
                 } else if self.pg() {
                     postgres_items(self, schema, kind, offset, &mut routine_ids, cancel)?
                 } else {

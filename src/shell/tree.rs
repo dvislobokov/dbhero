@@ -21,15 +21,7 @@ mod menu;
 mod search;
 
 fn flat_schema(v: &Workspace) -> bool {
-    matches!(
-        v.source.dialect(),
-        crate::editor::Dialect::Mysql
-            | crate::editor::Dialect::Maria
-            | crate::editor::Dialect::ClickHouse
-            | crate::editor::Dialect::Cassandra
-            | crate::editor::Dialect::Mongo
-            | crate::editor::Dialect::Redis
-    )
+    v.source.dialect().flat_schema()
 }
 fn scope_level(scope: Scope, v: &Workspace) -> usize {
     match scope {
@@ -395,18 +387,7 @@ impl Rows {
         if remote && !b.database && q.is_empty() {
             return;
         }
-        use crate::editor::Dialect;
-        let kinds = match v.source.dialect() {
-            Dialect::Pg => db::catalog::PG,
-            Dialect::Maria => db::catalog::MARIA,
-            Dialect::Mysql => db::catalog::MYSQL,
-            Dialect::Ms => db::catalog::MS,
-            Dialect::ClickHouse => db::catalog::CLICKHOUSE,
-            Dialect::Cassandra => db::catalog::CASSANDRA,
-            Dialect::Mongo => &[],
-            Dialect::Redis => &[Category::RedisKeys],
-            _ => db::catalog::SQLITE,
-        };
+        let kinds = v.source.dialect().catalog_kinds();
         let flat = flat_schema(v);
         for (i, (schema, _)) in v.catalog.schemas.iter().enumerate() {
             if !flat {

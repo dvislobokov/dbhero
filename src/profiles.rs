@@ -29,6 +29,9 @@ pub enum Settings {
     Sqlite {
         file: PathBuf,
     },
+    Duckdb {
+        file: PathBuf,
+    },
     Postgres {
         host: String,
         port: u16,
@@ -44,6 +47,57 @@ pub enum Settings {
         keepalive: u32,
         channel_binding: Binding,
     },
+}
+impl Settings {
+    pub fn driver_id(&self) -> usize {
+        use crate::db::drivers::Engine as Net;
+        match self {
+            Settings::Sqlite { .. } => 1,
+            Settings::Duckdb { .. } => 10,
+            Settings::Postgres { .. } => 2,
+            Settings::Mysql(_) => 3,
+            Settings::Mssql(_) => 4,
+            Settings::Mariadb(_) => 6,
+            Settings::Clickhouse(_) => Net::ClickHouse.id(),
+            Settings::Cassandra(_) => Net::Cassandra.id(),
+            Settings::Redis(_) => Net::Redis.id(),
+            Settings::Mongodb { .. } => Net::Mongo.id(),
+        }
+    }
+    pub fn network(&self) -> Option<(&ServerOptions, Option<&str>)> {
+        match self {
+            Settings::Mysql(o)
+            | Settings::Mssql(o)
+            | Settings::Mariadb(o)
+            | Settings::Clickhouse(o)
+            | Settings::Cassandra(o)
+            | Settings::Redis(o) => Some((o, None)),
+            Settings::Mongodb {
+                options,
+                auth_source,
+            } => Some((options, Some(auth_source.as_str()))),
+            Settings::Sqlite { .. } | Settings::Duckdb { .. } | Settings::Postgres { .. } => None,
+        }
+    }
+    pub fn from_network(driver: usize, options: ServerOptions, auth_source: &str) -> Result<Self> {
+        use crate::db::drivers::Engine as Net;
+        match Engine::from_id(driver) {
+            Some(Engine::Mysql) => return Ok(Settings::Mysql(options)),
+            Some(Engine::Maria) => return Ok(Settings::Mariadb(options)),
+            Some(Engine::Ms) => return Ok(Settings::Mssql(options)),
+            None => {}
+        }
+        let engine = Net::from_id(driver).context(tr::driver_unavailable())?;
+        Ok(match engine {
+            Net::ClickHouse => Settings::Clickhouse(options),
+            Net::Cassandra => Settings::Cassandra(options),
+            Net::Redis => Settings::Redis(options),
+            Net::Mongo => Settings::Mongodb {
+                options,
+                auth_source: auth_source.into(),
+            },
+        })
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
@@ -65,6 +119,9 @@ pub enum Binding {
 pub struct Profile {
     pub id: Uuid,
     pub name: String,
+    // Omit when absent to keep the JSON of existing profiles unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
     pub settings: Settings,
 }
 
@@ -141,26 +198,18 @@ impl Profile {
         Self {
             id: Uuid::new_v4(),
             name,
+            preset: None,
             settings,
         }
     }
     pub fn driver(&self) -> usize {
-        match self.settings {
-            Settings::Sqlite { .. } => 1,
-            Settings::Postgres { .. } => 2,
-            Settings::Mysql(_) => 3,
-            Settings::Mssql(_) => 4,
-            Settings::Mariadb(_) => 6,
-            Settings::Clickhouse(_) => crate::db::drivers::Engine::ClickHouse.id(),
-            Settings::Cassandra(_) => crate::db::drivers::Engine::Cassandra.id(),
-            Settings::Redis(_) => crate::db::drivers::Engine::Redis.id(),
-            Settings::Mongodb { .. } => crate::db::drivers::Engine::Mongo.id(),
-        }
+        self.settings.driver_id()
     }
     fn needs_credentials(&self) -> bool {
         !matches!(
             &self.settings,
             Settings::Sqlite { .. }
+                | Settings::Duckdb { .. }
                 | Settings::Mssql(ServerOptions {
                     windows_auth: true,
                     ..
@@ -262,27 +311,29 @@ impl Profile {
         use postgres::config::ChannelBinding;
         match &self.settings {
             Settings::Sqlite { file } => Ok(Source::File(file.clone())),
-            Settings::Mongodb {
-                options,
-                auth_source,
-            } => crate::db::drivers::Engine::Mongo.prepare_with_auth(
-                options,
-                &secrets.user,
-                &secrets.password,
-                auth_source,
-            ),
-            Settings::Redis(o) => {
-                crate::db::drivers::Engine::Redis.prepare(o, &secrets.user, &secrets.password)
+            Settings::Duckdb { file } => Ok(Source::DuckDb(file.clone())),
+            settings @ (Settings::Mongodb { .. }
+            | Settings::Redis(_)
+            | Settings::Cassandra(_)
+            | Settings::Clickhouse(_)) => {
+                let (options, auth_source) = settings.network().expect("network settings");
+                let engine = crate::db::drivers::Engine::from_id(settings.driver_id())
+                    .expect("network driver id");
+                match auth_source {
+                    Some(auth_source) => engine.prepare_with_auth(
+                        options,
+                        &secrets.user,
+                        &secrets.password,
+                        auth_source,
+                    ),
+                    None => engine.prepare(options, &secrets.user, &secrets.password),
+                }
             }
-            Settings::Cassandra(o) => {
-                crate::db::drivers::Engine::Cassandra.prepare(o, &secrets.user, &secrets.password)
+            settings @ (Settings::Mariadb(_) | Settings::Mysql(_) | Settings::Mssql(_)) => {
+                let (options, _) = settings.network().expect("server settings");
+                let engine = Engine::from_id(settings.driver_id()).expect("server driver id");
+                options.prepare(engine, &secrets.user, &secrets.password)
             }
-            Settings::Mariadb(o) => o.prepare(Engine::Maria, &secrets.user, &secrets.password),
-            Settings::Clickhouse(o) => {
-                crate::db::drivers::Engine::ClickHouse.prepare(o, &secrets.user, &secrets.password)
-            }
-            Settings::Mysql(o) => o.prepare(Engine::Mysql, &secrets.user, &secrets.password),
-            Settings::Mssql(o) => o.prepare(Engine::Ms, &secrets.user, &secrets.password),
             Settings::Postgres {
                 host,
                 port,
@@ -360,6 +411,164 @@ mod tests {
                 channel_binding: Binding::Prefer,
             },
         )
+    }
+
+    #[test]
+    fn profile_preset_roundtrip() -> Result<()> {
+        let mut profile = lab();
+        profile.preset = Some("cockroachdb".into());
+        let json = serde_json::to_string(&profile)?;
+        assert!(json.contains("\"preset\":\"cockroachdb\""));
+        let back: Profile = serde_json::from_str(&json)?;
+        assert_eq!(back.preset.as_deref(), Some("cockroachdb"));
+
+        let plain = serde_json::to_value(lab())?;
+        assert!(plain.get("preset").is_none());
+        let legacy: Profile = serde_json::from_value(plain)?;
+        assert_eq!(legacy.preset, None);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_driver_ids_and_network_roundtrip() {
+        use crate::db::server::Tls;
+        let o = ServerOptions {
+            host: "db.test".into(),
+            database: "app".into(),
+            port: 1234,
+            tls: Tls::VerifyFull,
+            ca: None,
+            connect_timeout: 6,
+            statement_timeout: 8000,
+            windows_auth: false,
+            shared_memory: false,
+        };
+        for id in [3, 4, 6, 8, 9, 5, 7] {
+            let settings = Settings::from_network(id, o.clone(), "admin").unwrap();
+            assert_eq!(settings.driver_id(), id);
+            let (got, auth) = settings.network().unwrap();
+            assert_eq!(got.host, o.host);
+            assert_eq!(got.port, o.port);
+            assert_eq!(got.database, o.database);
+            if id == 5 {
+                assert_eq!(auth, Some("admin"));
+            }
+        }
+        assert!(Settings::from_network(1, o.clone(), "").is_err());
+        assert!(Settings::from_network(2, o.clone(), "").is_err());
+        assert!(Settings::from_network(10, o, "").is_err());
+        assert!(Settings::Sqlite { file: "x".into() }.network().is_none());
+        let duck = Settings::Duckdb { file: "x".into() };
+        assert_eq!(duck.driver_id(), 10);
+        assert!(duck.network().is_none());
+    }
+
+    #[test]
+    fn profile_json_shape_is_stable() -> Result<()> {
+        use crate::db::server::Tls;
+        let o = ServerOptions {
+            host: "db.test".into(),
+            database: "app".into(),
+            port: 1234,
+            tls: Tls::VerifyFull,
+            ca: None,
+            connect_timeout: 6,
+            statement_timeout: 8000,
+            windows_auth: false,
+            shared_memory: false,
+        };
+        let server = serde_json::json!({
+            "host": "db.test",
+            "port": 1234,
+            "database": "app",
+            "tls": "verify-full",
+            "ca": null,
+            "connect_timeout": 6,
+            "statement_timeout": 8000
+        });
+        let flat = |driver: &str| {
+            let mut value = server.clone();
+            value
+                .as_object_mut()
+                .unwrap()
+                .insert("driver".into(), driver.into());
+            value
+        };
+        let cases = [
+            (Settings::Mysql(o.clone()), flat("mysql")),
+            (Settings::Mssql(o.clone()), flat("mssql")),
+            (Settings::Mariadb(o.clone()), flat("mariadb")),
+            (Settings::Clickhouse(o.clone()), flat("clickhouse")),
+            (Settings::Cassandra(o.clone()), flat("cassandra")),
+            (Settings::Redis(o.clone()), flat("redis")),
+            (
+                Settings::Mongodb {
+                    options: o.clone(),
+                    auth_source: "admin".into(),
+                },
+                serde_json::json!({
+                    "driver": "mongodb",
+                    "options": server,
+                    "auth_source": "admin"
+                }),
+            ),
+            (
+                Settings::Sqlite {
+                    file: "shop.sqlite".into(),
+                },
+                serde_json::json!({"driver": "sqlite", "file": "shop.sqlite"}),
+            ),
+            (
+                Settings::Duckdb {
+                    file: "analytics.duckdb".into(),
+                },
+                serde_json::json!({"driver": "duckdb", "file": "analytics.duckdb"}),
+            ),
+            (
+                Settings::Postgres {
+                    host: "pg.test".into(),
+                    port: 5432,
+                    database: "shop".into(),
+                    ssl_mode: Mode::Disable,
+                    ca: None,
+                    client: Client::None,
+                    sni: true,
+                    hostaddr: None,
+                    application: "DB Hero".into(),
+                    connect_timeout: 5,
+                    statement_timeout: 10000,
+                    keepalive: 300,
+                    channel_binding: Binding::Prefer,
+                },
+                serde_json::json!({
+                    "driver": "postgres",
+                    "host": "pg.test",
+                    "port": 5432,
+                    "database": "shop",
+                    "ssl_mode": "disable",
+                    "ca": null,
+                    "client": {"type": "none"},
+                    "sni": true,
+                    "hostaddr": null,
+                    "application": "DB Hero",
+                    "connect_timeout": 5,
+                    "statement_timeout": 10000,
+                    "keepalive": 300,
+                    "channel_binding": "prefer"
+                }),
+            ),
+        ];
+        for (settings, expected) in cases {
+            assert_eq!(serde_json::to_value(&settings)?, expected);
+            let roundtrip: Settings = serde_json::from_value(expected.clone())?;
+            assert_eq!(serde_json::to_value(&roundtrip)?, expected);
+        }
+        let profile = Profile::new("One".into(), Settings::Redis(o));
+        assert_eq!(
+            serde_json::to_value(&profile)?,
+            serde_json::json!({"id": profile.id, "name": "One", "settings": flat("redis")})
+        );
+        Ok(())
     }
 
     #[test]
@@ -473,6 +682,30 @@ mod tests {
                 ..
             })
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn duckdb_profile_is_a_file_source_with_its_own_history() -> Result<()> {
+        use crate::db::Source;
+        let p = Profile::new(
+            "analytics".into(),
+            Settings::Duckdb {
+                file: "analytics.duckdb".into(),
+            },
+        );
+        assert!(!p.needs_credentials());
+        let json = serde_json::to_value(&p)?;
+        assert_eq!(json["settings"]["driver"], "duckdb");
+        let copy: Profile = serde_json::from_value(json)?;
+        assert_eq!(copy.driver(), 10);
+        let src = copy.prepare(&Secrets::default())?;
+        assert!(matches!(&src, Source::DuckDb(file) if file.ends_with("analytics.duckdb")));
+        assert_eq!(src.driver(), 10);
+        assert_ne!(
+            crate::history::source_key(&src),
+            crate::history::source_key(&Source::File("analytics.duckdb".into()))
+        );
         Ok(())
     }
 

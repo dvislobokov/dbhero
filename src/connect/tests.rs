@@ -1,4 +1,4 @@
-use super::{Manager, Port, Profile, Root, Settings, Source, Start, Tls};
+use super::{Database, File, Manager, Port, Profile, Root, Settings, Source, Start, Tls, User};
 use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 
 fn setup(cx: &mut TestAppContext) -> (Entity<Manager>, &mut VisualTestContext) {
@@ -137,6 +137,86 @@ fn cassandra_keyspace_and_tls(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn compatible_presets_fill_defaults(cx: &mut TestAppContext) {
+    let (manager, cx) = setup(cx);
+    click("preset-cockroachdb", cx);
+    let src = draft(&manager, cx);
+    assert_eq!(src.dialect(), crate::editor::Dialect::Pg);
+    assert_eq!(src.endpoint(), "localhost:26257");
+    manager.read_with(cx, |m, cx| {
+        let value = |key| m.form.field(key).read(cx).value().to_string();
+        assert_eq!(m.form.driver, 2);
+        assert_eq!(m.form.preset, Some(0));
+        assert_eq!(m.form.title(), "CockroachDB");
+        assert_eq!(value(Port), "26257");
+        assert_eq!(value(Database), "defaultdb");
+        assert_eq!(value(User), "root");
+    });
+    click("driver-2", cx);
+    manager.read_with(cx, |m, cx| {
+        assert!(m.form.preset.is_none());
+        assert_eq!(m.form.field(Port).read(cx).value().to_string(), "5432");
+    });
+    click("preset-greenplum", cx);
+    let src = draft(&manager, cx);
+    assert_eq!(src.endpoint(), "localhost:5432");
+    manager.read_with(cx, |m, cx| {
+        let value = |key| m.form.field(key).read(cx).value().to_string();
+        assert_eq!(m.form.driver, 2);
+        assert_eq!(m.form.preset, Some(2));
+        assert_eq!(m.form.title(), "Greenplum");
+        assert_eq!(value(Port), "5432");
+        assert_eq!(value(Database), "postgres");
+        assert_eq!(value(User), "gpadmin");
+    });
+    click("preset-tidb", cx);
+    let src = draft(&manager, cx);
+    assert_eq!(src.endpoint(), "localhost:4000");
+    assert_eq!(src.label(), "test");
+    manager.read_with(cx, |m, _| {
+        assert_eq!(m.form.driver, 3);
+        assert_eq!(m.form.preset, Some(3));
+    });
+    click("preset-scylladb", cx);
+    assert_eq!(draft(&manager, cx).endpoint(), "localhost:9042");
+    manager.read_with(cx, |m, cx| {
+        assert_eq!(m.form.driver, 9);
+        assert_eq!(m.form.preset, Some(4));
+        let (profile, _) = m.form.draft(cx).unwrap().unwrap();
+        assert_eq!(profile.preset.as_deref(), Some("scylladb"));
+    });
+    // The last presets can be laid out below the scroll viewport. Scroll
+    // from a visible row before using the lower rows' hit-test bounds.
+    let position = cx.debug_bounds("preset-scylladb").unwrap().center();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    click("preset-documentdb", cx);
+    assert_eq!(draft(&manager, cx).endpoint(), "localhost:27017");
+    manager.read_with(cx, |m, cx| {
+        let value = |key| m.form.field(key).read(cx).value().to_string();
+        assert_eq!(m.form.driver, 5);
+        assert_eq!(m.form.preset, Some(6));
+        assert_eq!(m.form.title(), "Amazon DocumentDB");
+        assert_eq!(value(Database), "admin");
+    });
+    click("preset-yugabytedb", cx);
+    assert_eq!(draft(&manager, cx).endpoint(), "localhost:5433");
+    manager.read_with(cx, |m, cx| {
+        let value = |key| m.form.field(key).read(cx).value().to_string();
+        assert_eq!(m.form.driver, 2);
+        assert_eq!(m.form.preset, Some(8));
+        assert_eq!(m.form.title(), "YugabyteDB");
+        assert_eq!(value(Port), "5433");
+        assert_eq!(value(Database), "yugabyte");
+        assert_eq!(value(User), "yugabyte");
+    });
+}
+
+#[gpui::test]
 fn clickhouse_uses_https_and_preserves_a_custom_port(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-8", cx);
@@ -158,4 +238,51 @@ fn clickhouse_uses_https_and_preserves_a_custom_port(cx: &mut TestAppContext) {
     let src = draft(&manager, cx);
     assert_eq!(src.endpoint(), "localhost:28123");
     assert!(matches!(src, Source::Driver(p) if p.options.tls == Tls::VerifyFull));
+}
+
+#[gpui::test]
+fn duckdb_is_a_file_profile(cx: &mut TestAppContext) {
+    let (manager, cx) = setup(cx);
+    click("driver-10", cx);
+    manager.read_with(cx, |m, cx| {
+        assert_eq!(m.form.driver, 10);
+        assert_eq!(m.form.title(), "DuckDB");
+        assert!(m.form.draft(cx).is_err());
+    });
+    cx.update(|w, cx| {
+        manager.update(cx, |v, cx| {
+            v.form.field(File).update(cx, |field, cx| {
+                field.set_value("data/analytics.duckdb", w, cx)
+            });
+        })
+    });
+    manager.read_with(cx, |m, cx| {
+        let (profile, secrets) = m.form.draft(cx).unwrap().unwrap();
+        assert_eq!(profile.name, "analytics.duckdb");
+        assert_eq!(profile.driver(), 10);
+        assert!(
+            matches!(&profile.settings, Settings::Duckdb { file } if file.ends_with("analytics.duckdb"))
+        );
+        let src = profile.prepare(&secrets).unwrap();
+        assert!(matches!(src, Source::DuckDb(_)));
+        assert_eq!(src.dialect(), crate::editor::Dialect::DuckDb);
+    });
+}
+
+#[gpui::test]
+fn saved_duckdb_profile_fills_the_file_form(cx: &mut TestAppContext) {
+    let (manager, cx) = window_with_profiles(
+        cx,
+        vec![Profile::new(
+            "Analytics".into(),
+            Settings::Duckdb {
+                file: "a.duckdb".into(),
+            },
+        )],
+    );
+    click("connection-profile-0", cx);
+    manager.read_with(cx, |m, cx| {
+        assert_eq!(m.form.driver, 10);
+        assert_eq!(m.form.field(File).read(cx).value().to_string(), "a.duckdb");
+    });
 }

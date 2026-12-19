@@ -118,6 +118,7 @@ pub fn operation<T>(
     let engine = match source {
         Source::Demo(_) => "sqlite-demo",
         Source::File(_) => "sqlite",
+        Source::DuckDb(_) => "duckdb",
         Source::Postgres(_) => "postgres",
         Source::Server(p) => p.engine.dialect().label(),
         Source::Driver(p) => p.engine.dialect().label(),

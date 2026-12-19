@@ -37,7 +37,7 @@ pub(super) fn ddl_type(dialect: Dialect, strict: bool, raw: &str) -> Result<Stri
 }
 
 pub fn supports(dialect: Dialect, schema: &str) -> bool {
-    if schema.trim().is_empty() {
+    if schema.trim().is_empty() || !dialect.supports_table_design() {
         return false;
     }
     match dialect {
@@ -51,7 +51,7 @@ pub fn supports(dialect: Dialect, schema: &str) -> bool {
             schema.to_ascii_lowercase().as_str(),
             "sys" | "information_schema" | "guest"
         ),
-        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo | Dialect::Redis => false,
+        _ => false,
     }
 }
 
@@ -186,7 +186,9 @@ impl Design {
             || match source {
                 Source::Demo(_) | Source::File(_) => sqlite::apply(source, &statements),
                 Source::Server(profile) => profile.create_table(&self.schema, &statements),
-                Source::Driver(_) => anyhow::bail!(msg::no_create(&self.schema)),
+                Source::Driver(_) | Source::DuckDb(_) => {
+                    anyhow::bail!(msg::no_create(&self.schema))
+                }
                 Source::Postgres(_) => self.apply_pg(source, &statements),
             },
             |_| statements.len(),
@@ -239,7 +241,7 @@ impl Options {
             || match source {
                 Source::Demo(_) | Source::File(_) => sqlite::options(source),
                 Source::Server(profile) => profile.create_options(schema),
-                Source::Driver(_) => Ok(Self::default()),
+                Source::Driver(_) | Source::DuckDb(_) => Ok(Self::default()),
                 Source::Postgres(_) => Self::pg_options(source, schema),
             },
             |options| options.types.len(),

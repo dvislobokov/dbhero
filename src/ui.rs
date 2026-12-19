@@ -66,7 +66,12 @@ impl AssetSource for Icons {
         Assets.list(path)
     }
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some((_, bytes)) = LOGOS.iter().find(|(name, _)| *name == path) {
+        if let Some((_, bytes)) = LOGOS
+            .iter()
+            .chain(PRESET_LOGOS.iter())
+            .chain(std::iter::once(&TITLE))
+            .find(|(name, _)| *name == path)
+        {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         let d = match path {
@@ -164,7 +169,44 @@ const LOGOS: &[(&str, &[u8])] = &[
         "cassandra.svg",
         include_bytes!("../design/icons/cassandra.svg"),
     ),
-    ("title.png", include_bytes!("../assets/app/title.png")),
+    ("duckdb.svg", include_bytes!("../design/icons/duckdb.svg")),
+];
+// The application icon is not a driver logo. Keep it out of the driver id range.
+static TITLE: (&str, &[u8]) = ("title.png", include_bytes!("../assets/app/title.png"));
+const PRESET_LOGOS: &[(&str, &[u8])] = &[
+    (
+        "cockroachdb.svg",
+        include_bytes!("../design/icons/cockroachdb.svg"),
+    ),
+    (
+        "redshift.svg",
+        include_bytes!("../design/icons/redshift.svg"),
+    ),
+    (
+        "greenplum.svg",
+        include_bytes!("../design/icons/greenplum.svg"),
+    ),
+    ("tidb.svg", include_bytes!("../design/icons/tidb.svg")),
+    (
+        "scylladb.svg",
+        include_bytes!("../design/icons/scylladb.svg"),
+    ),
+    (
+        "aurora-mysql.svg",
+        include_bytes!("../design/icons/aurora-mysql.svg"),
+    ),
+    (
+        "documentdb.svg",
+        include_bytes!("../design/icons/documentdb.svg"),
+    ),
+    (
+        "singlestore.svg",
+        include_bytes!("../design/icons/singlestore.svg"),
+    ),
+    (
+        "yugabytedb.svg",
+        include_bytes!("../design/icons/yugabytedb.svg"),
+    ),
 ];
 pub fn app_icon() -> Img {
     img(ImageSource::Resource(Resource::Embedded(
@@ -179,6 +221,15 @@ pub fn logo(index: usize, side: f32) -> Img {
     )))
     .size(px(side))
     .flex_none()
+}
+pub fn preset_logo(slug: &str, side: f32) -> Img {
+    let name = PRESET_LOGOS
+        .iter()
+        .find(|(name, _)| name.strip_suffix(".svg") == Some(slug))
+        .map_or(LOGOS[1].0, |(name, _)| *name);
+    img(ImageSource::Resource(Resource::Embedded(name.into())))
+        .size(px(side))
+        .flex_none()
 }
 #[derive(Copy, Clone)]
 pub struct Palette {
@@ -398,6 +449,33 @@ pub fn syntax_colors(s: &mut gpui_component::highlighter::SyntaxColors, light: b
 mod tests {
     use super::{Palette, WindowBackgroundAppearance, backdrop};
     use crate::Preferences;
+
+    #[test]
+    fn every_driver_id_has_its_own_logo() {
+        for (id, name) in [(1, "sqlite.svg"), (9, "cassandra.svg"), (10, "duckdb.svg")] {
+            assert_eq!(super::LOGOS[id - 1].0, name);
+        }
+        for (name, bytes) in super::LOGOS {
+            assert!(name.ends_with(".svg"), "{name}");
+            let svg = std::str::from_utf8(bytes).unwrap();
+            assert!(svg.starts_with("<svg") && !svg.contains("script"), "{name}");
+        }
+        assert_eq!(super::TITLE.0, "title.png");
+    }
+
+    #[test]
+    fn every_preset_has_a_logo() {
+        for preset in crate::db::drivers::PRESETS {
+            let (_, bytes) = super::PRESET_LOGOS
+                .iter()
+                .find(|(name, _)| name.strip_suffix(".svg") == Some(preset.slug))
+                .unwrap_or_else(|| panic!("missing logo for {}", preset.slug));
+            let svg = std::str::from_utf8(bytes).unwrap();
+            assert!(svg.starts_with("<svg"));
+            assert!(!svg.contains("script"));
+        }
+        assert_eq!(super::PRESET_LOGOS.len(), crate::db::drivers::PRESETS.len());
+    }
 
     #[test]
     fn backdrop_follows_each_surface_and_blur_setting() {

@@ -35,6 +35,7 @@ pub enum Dialect {
     #[default]
     Pg,
     Sqlite,
+    DuckDb,
     Ms,
     Mysql,
     Maria,
@@ -70,6 +71,61 @@ impl Dialect {
         }
     }
 
+    pub fn default_script(self) -> &'static str {
+        match self {
+            Self::Mongo => "db.getCollectionNames();",
+            Self::Redis => "SCAN 0 COUNT 100",
+            Self::Cassandra => "SELECT release_version, cluster_name FROM system.local;",
+            _ => "SELECT 1;",
+        }
+    }
+
+    pub fn has_placeholders(self) -> bool {
+        !matches!(self, Self::Mongo | Self::Redis)
+    }
+
+    pub fn checks_syntax(self) -> bool {
+        !matches!(self, Self::Mongo | Self::Redis)
+    }
+
+    pub fn can_format(self) -> bool {
+        !matches!(self, Self::Mongo | Self::Redis)
+    }
+
+    pub fn flat_schema(self) -> bool {
+        matches!(
+            self,
+            Self::Mysql
+                | Self::Maria
+                | Self::ClickHouse
+                | Self::Cassandra
+                | Self::Mongo
+                | Self::Redis
+        )
+    }
+
+    pub fn catalog_kinds(self) -> &'static [db::catalog::Category] {
+        match self {
+            Pg => db::catalog::PG,
+            Maria => db::catalog::MARIA,
+            Mysql => db::catalog::MYSQL,
+            Ms => db::catalog::MS,
+            ClickHouse => db::catalog::CLICKHOUSE,
+            Cassandra => db::catalog::CASSANDRA,
+            Mongo => &[],
+            Redis => &[db::catalog::Category::RedisKeys],
+            Sqlite => db::catalog::SQLITE,
+            DuckDb => db::catalog::DUCKDB,
+        }
+    }
+
+    pub fn supports_table_design(self) -> bool {
+        !matches!(
+            self,
+            Self::DuckDb | Self::ClickHouse | Self::Cassandra | Self::Mongo | Self::Redis
+        )
+    }
+
     pub(crate) fn mysql(self) -> bool {
         matches!(self, Mysql | Maria)
     }
@@ -77,6 +133,7 @@ impl Dialect {
         match self {
             Pg => "PostgreSQL",
             Sqlite => "SQLite",
+            DuckDb => "DuckDB",
             Ms => "SQL Server",
             Mysql => "MySQL",
             Maria => "MariaDB",
@@ -464,7 +521,7 @@ impl Index {
             && d == Pg
             && !q.prefix.is_empty()
             && matches!(q.clause(), "FROM" | "JOIN");
-        if mode == Mode::Table && d != Sqlite && !from_function {
+        if mode == Mode::Table && !matches!(d, Sqlite | DuckDb) && !from_function {
             return out.items;
         }
         let clause = q.clause();

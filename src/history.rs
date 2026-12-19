@@ -311,8 +311,12 @@ pub(super) fn source_key(source: &Source) -> String {
     let mut hash = Sha256::new();
     match source {
         Source::Demo(_) => hash.update(b"demo"),
-        Source::File(path) => {
-            hash.update(b"sqlite");
+        Source::File(path) | Source::DuckDb(path) => {
+            hash.update(if matches!(source, Source::DuckDb(_)) {
+                b"duckdb".as_slice()
+            } else {
+                b"sqlite".as_slice()
+            });
             hash.update(
                 fs::canonicalize(path)
                     .as_deref()

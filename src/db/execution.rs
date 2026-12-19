@@ -211,6 +211,7 @@ impl Source {
             Self::Server(profile) => profile.scan(read, preview, cancel, sink),
             Self::Driver(p) => p.connect()?.scan(read, preview, cancel, sink),
             Self::Demo(_) | Self::File(_) => self.sqlite_scan(read, preview, cancel, sink),
+            Self::DuckDb(path) => duck::scan(self, path, read, preview, cancel, sink),
         };
         cancel.check()?;
         result

@@ -319,12 +319,15 @@ pub(super) fn quick_id(d: &mut Design) -> Option<Item> {
     {
         return None;
     }
+    if !d.dialect.supports_table_design() {
+        return None;
+    }
     let (data_type, identity) = match d.dialect {
         Dialect::Pg => ("bigint", "BY DEFAULT"),
         Dialect::Sqlite => ("INTEGER", ""),
         Dialect::Ms => ("BIGINT", "IDENTITY"),
         Dialect::Mysql | Dialect::Maria => ("BIGINT", "AUTO_INCREMENT"),
-        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo | Dialect::Redis => return None,
+        _ => return None,
     };
     d.columns.insert(
         0,

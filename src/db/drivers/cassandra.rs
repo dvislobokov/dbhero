@@ -131,7 +131,7 @@ impl Client {
         if let Some(session) = &self.console {
             return Ok(session.clone());
         }
-        let pool = &self.profile.cql;
+        let pool = self.profile.state::<Pool>();
         Ok(runtime()?
             .block_on(pool.get_or_try_init(|| Self::open(&self.profile)))?
             .clone())

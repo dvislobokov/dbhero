@@ -288,7 +288,10 @@ pub(crate) fn tokenize(sql: &str, pos: usize, d: Dialect, script: bool) -> Optio
         let mut name = None;
         let key;
         if c == b'$'
-            && matches!(d, Dialect::Pg | Dialect::ClickHouse | Dialect::Cassandra)
+            && matches!(
+                d,
+                Dialect::Pg | Dialect::DuckDb | Dialect::ClickHouse | Dialect::Cassandra
+            )
             && let Some(n) = rest[1..].find('$')
             && rest[1..1 + n]
                 .chars()

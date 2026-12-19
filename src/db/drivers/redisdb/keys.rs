@@ -110,7 +110,8 @@ impl Client {
     ) -> Result<Vec<(String, String)>> {
         let offset = usize::try_from(offset)?;
         let mut socket = self.open(cancel)?;
-        let (mut index, mut at) = self.profile.redis.resume(prefix, offset);
+        let cache = self.profile.state::<Cache>();
+        let (mut index, mut at) = cache.resume(prefix, offset);
         let wildcard = pattern(prefix);
         let work = async {
             let mut keys = Vec::new();
@@ -144,13 +145,11 @@ impl Client {
                 }
                 keys.push(key);
                 if keys.len() == PAGE {
-                    self.profile
-                        .redis
-                        .remember(prefix, offset + PAGE, at.clone());
+                    cache.remember(prefix, offset + PAGE, at.clone());
                 }
             }
             if keys.is_empty() {
-                self.profile.redis.visible.lock().unwrap().clear();
+                cache.visible.lock().unwrap().clear();
                 return Ok::<_, anyhow::Error>(Vec::new());
             }
             let mut metadata = redis::pipe();
@@ -217,7 +216,7 @@ impl Client {
                     (syntax::argument(&raw), detail)
                 })
                 .collect::<Vec<_>>();
-            *self.profile.redis.visible.lock().unwrap() = rows
+            *cache.visible.lock().unwrap() = rows
                 .iter()
                 .take(PAGE)
                 .filter(|(k, _)| k.len() <= 1024)

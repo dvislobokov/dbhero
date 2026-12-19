@@ -1,6 +1,6 @@
 [package]
 name = "db-hero"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 
 [features]
@@ -51,6 +51,7 @@ p12-keystore = "0.4"
 pkcs8 = { version = "0.11", features = ["encryption", "pem"] }
 zeroize = "1"
 rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits", "functions"] }
+duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet", "json"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"] }

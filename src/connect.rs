@@ -47,6 +47,8 @@ enum ClientCert {
 }
 struct Form {
     driver: usize,
+    /// Index into `db::drivers::PRESETS` when a compatible database is selected.
+    preset: Option<usize>,
     windows_auth: bool,
     shared_memory: bool,
     fields: Vec<Entity<InputState>>,
@@ -58,19 +60,17 @@ struct Form {
     pub message: String,
     error: bool,
 }
-fn names() -> [&'static str; 10] {
-    [
-        tr::demo(),
-        "SQLite",
-        "PostgreSQL",
-        "MySQL",
-        "SQL Server",
-        "MongoDB",
-        "MariaDB",
-        "Redis",
-        "ClickHouse",
-        "Cassandra",
-    ]
+fn driver_name(id: usize) -> &'static str {
+    match id {
+        0 => tr::demo(),
+        1 => "SQLite",
+        2 => "PostgreSQL",
+        3 => "MySQL",
+        4 => "SQL Server",
+        6 => "MariaDB",
+        10 => "DuckDB",
+        _ => Driver::from_id(id).map_or("", |d| d.info().name),
+    }
 }
 
 impl Form {
@@ -124,6 +124,7 @@ impl Form {
         Self {
             fields,
             driver: 2,
+            preset: None,
             windows_auth: false,
             shared_memory: false,
             tab: Tab::General,
@@ -135,6 +136,12 @@ impl Form {
             error: false,
         }
     }
+    fn title(&self) -> &'static str {
+        self.preset.map_or_else(
+            || driver_name(self.driver),
+            |i| db::drivers::PRESETS[i].name,
+        )
+    }
     fn field(&self, key: Field) -> &Entity<InputState> {
         &self.fields[key as usize]
     }
@@ -145,9 +152,16 @@ impl Form {
         let mut secrets = Secrets::default();
         let settings = match self.driver {
             0 => return Ok(None),
-            1 => {
+            driver @ (1 | 10) => {
                 let file = std::path::PathBuf::from(text(File));
-                anyhow::ensure!(!file.as_os_str().is_empty(), tr::choose_sqlite());
+                anyhow::ensure!(
+                    !file.as_os_str().is_empty(),
+                    if driver == 1 {
+                        tr::choose_sqlite()
+                    } else {
+                        tr::choose_duckdb()
+                    }
+                );
                 if name.is_empty() {
                     name = file
                         .file_name()
@@ -155,7 +169,11 @@ impl Form {
                         .to_string_lossy()
                         .to_string();
                 }
-                Settings::Sqlite { file }
+                if driver == 1 {
+                    Settings::Sqlite { file }
+                } else {
+                    Settings::Duckdb { file }
+                }
             }
             2 => {
                 secrets.user = text(User);
@@ -242,22 +260,12 @@ impl Form {
                     connect_timeout: text(ConnectTimeout).parse().context(tr::check_timeout())?,
                     statement_timeout: text(Statement).parse().context(tr::check_query_timeout())?,
                 };
-                match (engine, external) {
-                    (Some(Engine::Ms), _) => Settings::Mssql(options),
-                    (Some(Engine::Maria), _) => Settings::Mariadb(options),
-                    (Some(Engine::Mysql), _) => Settings::Mysql(options),
-                    (_, Some(Driver::ClickHouse)) => Settings::Clickhouse(options),
-                    (_, Some(Driver::Cassandra)) => Settings::Cassandra(options),
-                    (_, Some(Driver::Redis)) => Settings::Redis(options),
-                    (_, Some(Driver::Mongo)) => Settings::Mongodb {
-                        options,
-                        auth_source: text(AuthSource),
-                    },
-                    _ => anyhow::bail!(tr::driver_unavailable()),
-                }
+                Settings::from_network(driver, options, &text(AuthSource))?
             }
         };
-        Ok(Some((Profile::new(name, settings), secrets)))
+        let mut profile = Profile::new(name, settings);
+        profile.preset = self.preset.map(|i| db::drivers::PRESETS[i].slug.to_owned());
+        Ok(Some((profile, secrets)))
     }
 
     fn from_profile(
@@ -272,38 +280,43 @@ impl Form {
         };
         set(Name, profile.name.clone());
         f.driver = profile.driver();
-        match &profile.settings {
-            Settings::Mysql(o)
-            | Settings::Mssql(o)
-            | Settings::Mariadb(o)
-            | Settings::Clickhouse(o)
-            | Settings::Cassandra(o)
-            | Settings::Redis(o)
-            | Settings::Mongodb { options: o, .. } => {
-                if let Settings::Mongodb { auth_source, .. } = &profile.settings {
-                    set(AuthSource, auth_source.clone());
-                }
-                f.windows_auth = o.windows_auth;
-                f.shared_memory = o.shared_memory;
-                set(Host, o.host.clone());
-                set(Port, o.port.to_string());
-                set(Database, o.database.clone());
-                set(User, secrets.user.clone());
-                set(Password, secrets.password.clone());
-                set(ConnectTimeout, o.connect_timeout.to_string());
-                set(Statement, o.statement_timeout.to_string());
-                if let Some(path) = &o.ca {
-                    set(Ca, path.to_string_lossy().into_owned());
-                }
-                f.mode = match o.tls {
-                    _ if o.shared_memory => Mode::VerifyFull,
-                    Tls::Disable => Mode::Disable,
-                    Tls::Require => Mode::Require,
-                    Tls::VerifyFull => Mode::VerifyFull,
-                };
+        f.preset = profile
+            .preset
+            .as_deref()
+            .and_then(|slug| db::drivers::PRESETS.iter().position(|p| p.slug == slug));
+        if let Some(i) = f.preset {
+            f.driver = db::drivers::PRESETS[i].driver;
+        }
+        if let Some((o, auth_source)) = profile.settings.network() {
+            if let Some(auth_source) = auth_source {
+                set(AuthSource, auth_source.to_owned());
             }
+            f.windows_auth = o.windows_auth;
+            f.shared_memory = o.shared_memory;
+            set(Host, o.host.clone());
+            set(Port, o.port.to_string());
+            set(Database, o.database.clone());
+            set(User, secrets.user.clone());
+            set(Password, secrets.password.clone());
+            set(ConnectTimeout, o.connect_timeout.to_string());
+            set(Statement, o.statement_timeout.to_string());
+            if let Some(path) = &o.ca {
+                set(Ca, path.to_string_lossy().into_owned());
+            }
+            f.mode = match o.tls {
+                _ if o.shared_memory => Mode::VerifyFull,
+                Tls::Disable => Mode::Disable,
+                Tls::Require => Mode::Require,
+                Tls::VerifyFull => Mode::VerifyFull,
+            };
+        }
+        match &profile.settings {
             Settings::Sqlite { file } => {
                 f.driver = 1;
+                set(File, file.to_string_lossy().into_owned());
+            }
+            Settings::Duckdb { file } => {
+                f.driver = 10;
                 set(File, file.to_string_lossy().into_owned());
             }
             Settings::Postgres {
@@ -357,6 +370,7 @@ impl Form {
                     }
                 };
             }
+            _ => {}
         }
         if f.driver == Engine::Ms.id() {
             f.field(Database)
@@ -535,11 +549,19 @@ impl Manager {
         })
         .detach()
     }
-    fn new_sqlite_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.form.driver != 1 || self.editing.is_some() {
+    fn new_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let duck = self.form.driver == 10;
+        if self.busy || !matches!(self.form.driver, 1 | 10) || self.editing.is_some() {
             return;
         }
-        let dialog = cx.prompt_for_new_path(std::path::Path::new(""), Some("database.sqlite"));
+        let dialog = cx.prompt_for_new_path(
+            std::path::Path::new(""),
+            Some(if duck {
+                "database.duckdb"
+            } else {
+                "database.sqlite"
+            }),
+        );
         self.busy = true;
         self.form.message.clear();
         cx.spawn_in(w, async move |this, cx| {
@@ -547,7 +569,11 @@ impl Manager {
                 Ok(Ok(Some(path))) => {
                     cx.background_executor()
                         .spawn(async move {
-                            db::create::new_file(&path)?;
+                            if duck {
+                                db::duck::create(&path)?;
+                            } else {
+                                db::create::new_file(&path)?;
+                            }
                             Ok(Some(path))
                         })
                         .await
@@ -564,7 +590,12 @@ impl Manager {
                             s.form
                                 .field(File)
                                 .update(cx, |v, cx| v.set_value(path.display().to_string(), w, cx));
-                            s.form.message = tr::sqlite_file_created().into();
+                            s.form.message = if duck {
+                                tr::duckdb_file_created()
+                            } else {
+                                tr::sqlite_file_created()
+                            }
+                            .into();
                         }
                         Ok(None) => {}
                         Err(err) => s.form.message = format!("{err:#}"),
@@ -591,11 +622,7 @@ impl Manager {
                 return;
             }
         };
-        tracing::info!(
-            apply,
-            driver = names()[self.form.driver],
-            "Проверка соединения"
-        );
+        tracing::info!(apply, driver = self.form.title(), "Проверка соединения");
         self.busy = true;
         self.form.error = false;
         self.form.message = tr::testing().into();
@@ -689,7 +716,11 @@ impl Manager {
                                     .truncate()
                                     .child(profile.name.clone()),
                             )
-                            .child(div().text_color(p.muted).child(names()[profile.driver()]))
+                            .child(
+                                div()
+                                    .text_color(p.muted)
+                                    .child(driver_name(profile.driver())),
+                            )
                             .child(glyph("right").text_color(p.muted))
                             .on_click(cx.listener(move |s, _, w, cx| s.select(i, w, cx)))
                     })
@@ -754,66 +785,133 @@ impl Render for Manager {
             .id("drivers")
             .overflow_y_scroll();
         side = side.child(bold(tr::new_connection()).p_2());
-        for i in [0, 1, 2, 3, 6, 4, 8, 9, 5, 7] {
-            let name = &names()[i];
+        let order = [0, 1, 10, 2, 3, 6, 4]
+            .into_iter()
+            .chain(db::drivers::ordered().map(|d| d.id));
+        for i in order {
+            let name = driver_name(i);
             let item = row()
                 .h(px(40.))
                 .flex_none()
                 .rounded(px(4.))
                 .px_3()
                 .child(logo(i, 24.))
-                .child(*name);
-            side = if i < 3 || Engine::from_id(i).is_some() || Driver::from_id(i).is_some() {
-                side.child(
-                    item.id(("driver", i))
-                        .debug_selector(move || format!("driver-{i}"))
-                        .cursor_pointer()
-                        .hover(move |d| d.bg(p.hover))
-                        .when(f.driver == i && self.editing.is_none(), |d| {
-                            d.bg(p.selected)
-                        })
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            if !s.busy {
-                                tracing::debug!(driver = names()[i], "Выбор драйвера");
-                                if s.editing.is_some() || s.form.driver != i {
-                                    s.form = Form::new(w, cx);
-                                    if let Some(driver) = Driver::from_id(i) {
-                                        s.form.mode = Mode::VerifyFull;
-                                        for (field, value) in [
-                                            (Port, driver.port(true).to_string()),
-                                            (Database, driver.database().into()),
-                                            (User, driver.default_user().into()),
-                                        ] {
-                                            s.form
-                                                .field(field)
-                                                .update(cx, |v, cx| v.set_value(value, w, cx));
-                                        }
-                                    }
-                                    if let Some(engine) = Engine::from_id(i) {
-                                        s.form.field(Port).update(cx, |v, cx| {
-                                            v.set_value(engine.port().to_string(), w, cx)
-                                        });
-                                        s.form.field(Database).update(cx, |v, cx| {
-                                            v.set_value("", w, cx);
-                                            if engine == Engine::Ms {
-                                                v.set_placeholder(tr::ms_default_db(), w, cx);
+                .child(name);
+            side =
+                if i < 3 || i == 10 || Engine::from_id(i).is_some() || Driver::from_id(i).is_some()
+                {
+                    side.child(
+                        item.id(("driver", i))
+                            .debug_selector(move || format!("driver-{i}"))
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(p.hover))
+                            .when(
+                                f.driver == i && f.preset.is_none() && self.editing.is_none(),
+                                |d| d.bg(p.selected),
+                            )
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                if !s.busy {
+                                    tracing::debug!(driver = driver_name(i), "Выбор драйвера");
+                                    if s.editing.is_some()
+                                        || s.form.driver != i
+                                        || s.form.preset.is_some()
+                                    {
+                                        s.form = Form::new(w, cx);
+                                        if let Some(driver) = Driver::from_id(i) {
+                                            s.form.mode = Mode::VerifyFull;
+                                            for (field, value) in [
+                                                (Port, driver.port(true).to_string()),
+                                                (Database, driver.database().into()),
+                                                (User, driver.default_user().into()),
+                                            ] {
+                                                s.form
+                                                    .field(field)
+                                                    .update(cx, |v, cx| v.set_value(value, w, cx));
                                             }
-                                        });
+                                        }
+                                        if let Some(engine) = Engine::from_id(i) {
+                                            s.form.field(Port).update(cx, |v, cx| {
+                                                v.set_value(engine.port().to_string(), w, cx)
+                                            });
+                                            s.form.field(Database).update(cx, |v, cx| {
+                                                v.set_value("", w, cx);
+                                                if engine == Engine::Ms {
+                                                    v.set_placeholder(tr::ms_default_db(), w, cx);
+                                                }
+                                            });
+                                        }
+                                        // Switching drivers starts a new profile, never an edit.
+                                        s.profiles.clear();
+                                        s.editing = None;
+                                        s.remember = true;
                                     }
-                                    // Switching drivers starts a new profile, never an edit.
-                                    s.profiles.clear();
-                                    s.editing = None;
-                                    s.remember = true;
+                                    s.form.driver = i;
+                                    s.form.message.clear();
+                                    cx.notify()
                                 }
-                                s.form.driver = i;
-                                s.form.message.clear();
-                                cx.notify()
+                            })),
+                    )
+                } else {
+                    side.child(item.text_color(p.muted))
+                }
+        }
+        side = side.child(
+            div()
+                .flex_none()
+                .px_3()
+                .pt_2()
+                .text_color(p.muted)
+                .child(tr::compatible()),
+        );
+        for (idx, preset) in db::drivers::PRESETS.iter().enumerate() {
+            side = side.child(
+                row()
+                    .h(px(40.))
+                    .flex_none()
+                    .rounded(px(4.))
+                    .px_3()
+                    .child(preset_logo(preset.slug, 24.))
+                    .child(preset.name)
+                    .id(("preset", idx))
+                    .debug_selector(move || format!("preset-{}", preset.slug))
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(p.hover))
+                    .when(f.preset == Some(idx) && self.editing.is_none(), |d| {
+                        d.bg(p.selected)
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        if !s.busy {
+                            tracing::debug!(driver = preset.name, "Выбор драйвера");
+                            if s.editing.is_some()
+                                || s.form.preset != Some(idx)
+                                || s.form.driver != preset.driver
+                            {
+                                s.form = Form::new(w, cx);
+                                s.form.driver = preset.driver;
+                                s.form.preset = Some(idx);
+                                if Driver::from_id(preset.driver).is_some() {
+                                    s.form.mode = Mode::VerifyFull;
+                                }
+                                for (field, value) in [
+                                    (Name, preset.name.to_owned()),
+                                    (Port, preset.port.to_string()),
+                                    (Database, preset.database.to_owned()),
+                                    (User, preset.user.to_owned()),
+                                ] {
+                                    s.form
+                                        .field(field)
+                                        .update(cx, |v, cx| v.set_value(value, w, cx));
+                                }
+                                // Switching presets starts a new profile, never an edit.
+                                s.profiles.clear();
+                                s.editing = None;
+                                s.remember = true;
                             }
-                        })),
-                )
-            } else {
-                side.child(item.text_color(p.muted))
-            }
+                            s.form.message.clear();
+                            cx.notify()
+                        }
+                    })),
+            );
         }
         let mut body = col()
             .flex_1()
@@ -827,8 +925,11 @@ impl Render for Manager {
                 row()
                     .gap_3()
                     .mb_0()
-                    .child(logo(f.driver, 36.))
-                    .child(bold(names()[f.driver]).text_lg())
+                    .child(f.preset.map_or_else(
+                        || logo(f.driver, 36.),
+                        |i| preset_logo(db::drivers::PRESETS[i].slug, 36.),
+                    ))
+                    .child(bold(f.title()).text_lg())
                     .child(div().flex_1())
                     .when(self.editing.is_some(), |d| {
                         d.child(
@@ -908,21 +1009,34 @@ impl Render for Manager {
                     .child(tr::demo_sqlite())
                     .child(tip(tr::demo_description()))
             }
-            1 => {
+            driver @ (1 | 10) => {
+                let duck = driver == 10;
                 panel = panel
                     .child(field(Name, tr::name()))
                     .child(field(File, tr::file()))
                     .when(self.editing.is_none(), |panel| {
                         panel.child(
                             row().pl(px(154.)).child(
-                                p.button("sqlite-new-file", "plus", tr::sqlite_new_file())
-                                    .text_color(p.blue)
-                                    .when(self.busy, |button| button.opacity(0.5))
-                                    .on_click(cx.listener(|s, _, w, cx| s.new_sqlite_file(w, cx))),
+                                p.button(
+                                    "file-new",
+                                    "plus",
+                                    if duck {
+                                        tr::duckdb_new_file()
+                                    } else {
+                                        tr::sqlite_new_file()
+                                    },
+                                )
+                                .text_color(p.blue)
+                                .when(self.busy, |button| button.opacity(0.5))
+                                .on_click(cx.listener(|s, _, w, cx| s.new_file(w, cx))),
                             ),
                         )
                     })
-                    .child(tip(tr::sqlite_file_hint()))
+                    .child(tip(if duck {
+                        tr::duckdb_file_hint()
+                    } else {
+                        tr::sqlite_file_hint()
+                    }))
             }
             _ => match f.tab {
                 Tab::General => {
@@ -961,17 +1075,12 @@ impl Render for Manager {
                     } else {
                         panel = panel.child(field(Port, tr::port()));
                     }
+                    let network = Driver::from_id(f.driver);
                     panel = panel.child(field(
                         Database,
-                        if f.driver == Driver::Cassandra.id() {
-                            tr::cql_keyspace()
-                        } else if f.driver == Driver::Redis.id() {
-                            tr::redis_database_index()
-                        } else {
-                            tr::database()
-                        },
+                        network.map_or_else(tr::database, |d| (d.info().database_label)()),
                     ));
-                    if f.driver == Driver::Mongo.id() {
+                    if network.is_some_and(|d| d.info().has_auth_source) {
                         panel = panel.child(field(AuthSource, tr::mongo_auth_source()));
                     }
                     if mssql && (cfg!(windows) || f.windows_auth) {
@@ -1006,19 +1115,17 @@ impl Render for Manager {
                         panel = panel
                             .child(field(User, tr::username()))
                             .child(field(Password, tr::password()))
-                            .child(tip(if f.driver == 2 {
-                                tr::credentials_hint()
-                            } else if f.driver == Driver::ClickHouse.id() {
-                                tr::clickhouse_connection()
-                            } else if f.driver == Driver::Cassandra.id() {
-                                tr::cassandra_connection()
-                            } else if f.driver == Driver::Mongo.id() {
-                                tr::mongo_connection()
-                            } else if f.driver == Driver::Redis.id() {
-                                tr::redis_connection()
-                            } else {
-                                tr::server_access_hint()
-                            }));
+                            .child(tip(
+                                if let Some(preset) = f.preset.map(|i| &db::drivers::PRESETS[i]) {
+                                    (preset.hint)()
+                                } else if f.driver == 2 {
+                                    tr::credentials_hint()
+                                } else if let Some(driver) = Driver::from_id(f.driver) {
+                                    (driver.info().hint)()
+                                } else {
+                                    tr::server_access_hint()
+                                },
+                            ));
                     }
                 }
                 Tab::Tls => {

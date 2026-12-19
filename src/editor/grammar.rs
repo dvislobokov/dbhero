@@ -28,7 +28,7 @@ impl Suggestions {
     }
     fn conditions(&mut self) {
         self.words("AND|OR|IS NULL|IS NOT NULL|IN|NOT IN|BETWEEN|LIKE|NOT LIKE");
-        if self.d == Pg {
+        if matches!(self.d, Pg | DuckDb) {
             self.words("ILIKE|IS DISTINCT FROM|SIMILAR TO");
         }
         if self.d.mysql() {
@@ -126,6 +126,9 @@ impl Suggestions {
                 Pg => self.words("EXPLAIN|EXPLAIN ANALYZE|CALL|VALUES|SHOW|BEGIN|COMMIT|ROLLBACK"),
                 Sqlite => self
                     .words("EXPLAIN QUERY PLAN|PRAGMA|VALUES|REPLACE INTO|BEGIN|COMMIT|ROLLBACK"),
+                DuckDb => self.words(
+                    "EXPLAIN|EXPLAIN ANALYZE|DESCRIBE|SUMMARIZE|PRAGMA|VALUES|COPY|ATTACH|SET|BEGIN|COMMIT|ROLLBACK",
+                ),
                 Ms => self.words("EXEC|DECLARE|SET|MERGE INTO|BEGIN TRANSACTION|COMMIT|ROLLBACK"),
                 _ => self.words(
                     "SHOW|DESCRIBE|EXPLAIN|CALL|REPLACE INTO|START TRANSACTION|COMMIT|ROLLBACK",
@@ -262,7 +265,7 @@ impl Suggestions {
                 }
                 if k == ")" {
                     self.words("OVER");
-                    if matches!(self.d, Pg | Sqlite) {
+                    if matches!(self.d, Pg | Sqlite | DuckDb) {
                         self.words("FILTER");
                     }
                 }
@@ -311,7 +314,7 @@ impl Suggestions {
                 if !matches!(k, "ASC" | "DESC") {
                     self.words("ASC|DESC");
                 }
-                if matches!(self.d, Pg | Sqlite) {
+                if matches!(self.d, Pg | Sqlite | DuckDb) {
                     self.words("NULLS FIRST|NULLS LAST");
                 }
                 if self.d == Ms {
@@ -328,7 +331,7 @@ impl Suggestions {
                 if clause == "SET" {
                     self.words("WHERE");
                 }
-                if matches!(self.d, Pg | Sqlite | Maria) {
+                if matches!(self.d, Pg | Sqlite | Maria | DuckDb) {
                     self.words("RETURNING");
                 }
             }
@@ -353,6 +356,9 @@ impl Suggestions {
                     "integer bigint smallint numeric decimal real boolean text varchar char bytea uuid date time timestamp timestamptz interval json jsonb inet xml"
                 }
                 Sqlite => "INTEGER REAL TEXT BLOB NUMERIC",
+                DuckDb => {
+                    "INTEGER BIGINT SMALLINT TINYINT HUGEINT UBIGINT DECIMAL DOUBLE REAL BOOLEAN VARCHAR BLOB DATE TIME TIMESTAMP TIMESTAMPTZ INTERVAL UUID JSON LIST STRUCT MAP UNION ENUM BIT"
+                }
                 Ms => {
                     "int bigint bit tinyint decimal numeric float money varchar nvarchar nchar varbinary datetime datetime2 date time uniqueidentifier xml"
                 }
@@ -380,6 +386,9 @@ impl Suggestions {
             }
             Sqlite => {
                 "strftime datetime julianday ifnull group_concat json_extract json_object json_array typeof instr hex"
+            }
+            DuckDb => {
+                "strftime strptime date_trunc date_part date_diff epoch_ms list_aggregate list_transform unnest generate_series string_agg regexp_matches struct_pack read_csv read_parquet read_json"
             }
             Ms => {
                 "GETDATE GETUTCDATE DATEADD DATEDIFF DATENAME DATEPART ISNULL IIF CONVERT TRY_CONVERT TRY_CAST NEWID LEN CHARINDEX STRING_AGG STRING_SPLIT JSON_VALUE JSON_QUERY ROW_NUMBER"

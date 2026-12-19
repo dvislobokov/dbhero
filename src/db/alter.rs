@@ -93,6 +93,9 @@ impl Script {
 const STRICT: &[&str] = &["INTEGER", "TEXT", "REAL", "BLOB", "INT", "ANY"];
 
 pub fn types(dialect: Dialect) -> &'static [&'static str] {
+    if !dialect.supports_table_design() {
+        return &[];
+    }
     match dialect {
         Dialect::Pg => &[
             "integer",
@@ -130,7 +133,7 @@ pub fn types(dialect: Dialect) -> &'static [&'static str] {
         ],
         Dialect::Mysql | Dialect::Maria => server::MY_TYPES,
         Dialect::Ms => server::MS_TYPES,
-        Dialect::ClickHouse | Dialect::Cassandra | Dialect::Mongo | Dialect::Redis => &[],
+        _ => &[],
     }
 }
 
@@ -139,6 +142,10 @@ fn target(source: &Source, id: &TableId) -> [u8; 32] {
     match source {
         Source::Demo(demo) => hash.update(&demo.uri),
         Source::File(path) => hash.update(path.as_os_str().as_encoded_bytes()),
+        Source::DuckDb(path) => {
+            hash.update(b"duckdb");
+            hash.update(path.as_os_str().as_encoded_bytes())
+        }
         Source::Postgres(profile) => profile.hash_source(&mut hash),
         Source::Server(profile) => profile.hash_source(&mut hash),
         Source::Driver(profile) => profile.hash_source(&mut hash),
@@ -232,7 +239,7 @@ impl Draft {
                     Source::Demo(_) | Source::File(_) => sqlite::load(source, id)?,
                     Source::Postgres(_) => pg::load(source, id)?,
                     Source::Server(profile) => profile.load_alter(id)?,
-                    Source::Driver(_) => anyhow::bail!(msg::unsupported()),
+                    Source::Driver(_) | Source::DuckDb(_) => anyhow::bail!(msg::unsupported()),
                 }
                 .finish();
                 Ok(Self {
@@ -296,7 +303,7 @@ impl Draft {
                 Source::Demo(_) | Source::File(_) => sqlite::apply(source, &self.original, &script),
                 Source::Postgres(_) => pg::apply(source, &self.original, &script),
                 Source::Server(profile) => profile.apply_alter(&self.original, &script),
-                Source::Driver(_) => anyhow::bail!(msg::unsupported()),
+                Source::Driver(_) | Source::DuckDb(_) => anyhow::bail!(msg::unsupported()),
             },
             |_| script.preview.changes,
         )

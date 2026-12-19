@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 mod snapshot;
 pub(super) use snapshot::Results;
 pub(crate) use snapshot::Snapshot;
+mod duck;
 mod sqlite;
 #[cfg(test)]
 mod tests;
@@ -227,6 +228,7 @@ fn worker(source: Source, jobs: mpsc::Receiver<Job>, status: Arc<Mutex<Option<St
 
 enum Driver {
     Sqlite(Connection),
+    Duck(super::duck::Handle),
     Pg(Box<pg::Console>),
     Server(Box<server::Console>),
     External(Box<dyn drivers::Connection>),
@@ -245,6 +247,10 @@ impl Live {
                     Namespace::fixed(source.label(), "main".into()),
                 )
             }
+            Source::DuckDb(path) => (
+                Driver::Duck(super::duck::connect(path)?),
+                Namespace::fixed(source.label(), "main".into()),
+            ),
             Source::Postgres(p) => {
                 let (driver, ns) = pg::Console::open(p)?;
                 (Driver::Pg(Box::new(driver)), ns)
@@ -267,7 +273,7 @@ impl Live {
 
     fn closed(&self) -> bool {
         match &self.driver {
-            Driver::Sqlite(_) => false,
+            Driver::Sqlite(_) | Driver::Duck(_) => false,
             Driver::Pg(pg) => pg.closed(),
             Driver::Server(server) => server.closed(),
             Driver::External(driver) => driver.closed(),
@@ -284,7 +290,9 @@ impl Live {
         let status = &mut self.status;
         if let Some(analyze) = *analyze {
             let plan = match &mut self.driver {
-                Driver::Sqlite(_) | Driver::External(_) => bail!(tr::driver_unavailable()),
+                Driver::Sqlite(_) | Driver::Duck(_) | Driver::External(_) => {
+                    bail!(tr::driver_unavailable())
+                }
                 Driver::Pg(pg) => Plan::Postgres(pg.plan(read, analyze, cancel, status)?),
                 Driver::Server(server) => {
                     Plan::SqlServer(server.plan(read, analyze, cancel, status)?)
@@ -298,6 +306,14 @@ impl Live {
             Driver::Sqlite(db) => {
                 let result = sqlite::run(db, read, cancel, &mut out);
                 status.transaction = !db.is_autocommit();
+                result?;
+            }
+            Driver::Duck(db) => {
+                let result = duck::run(db, read, cancel, &mut out);
+                // duckdb-rs reports autocommit as always on, so track BEGIN/COMMIT from the SQL.
+                if result.is_ok() {
+                    status.observe(read.text(), crate::editor::Dialect::DuckDb);
+                }
                 result?;
             }
             Driver::Pg(pg) => pg.run(read, cancel, &mut out, status)?,
