@@ -68,10 +68,11 @@ xdotool mousemove --window "$window" 90 101 click 1 key --clearmodifiers ctrl+a 
 sleep 0.5
 echo "Catalog search found both customer_id columns and opened audit"
 
-# At 96 dpi the demo connection is the first row in Objects.
+# The demo connection is the first row in Objects. Its first three actions
+# are Create table, Export to models and ER diagram (26 px + 2 px gap).
 xdotool mousemove --window "$window" 94 134 click 3
 sleep 0.5
-xdotool mousemove --window "$window" 155 181 click 1
+xdotool mousemove --window "$window" 155 209 click 1
 wait_for_log 'engine="sqlite-demo" action="diagram".*count=4$'
 sleep 1
 xdotool key --clearmodifiers ctrl+f
