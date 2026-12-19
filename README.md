@@ -1,386 +1,65 @@
+<h1 align="center"><img src="assets/app/title.png" width="44" height="44" alt="" align="absmiddle"> DB Hero</h1>
+
 <p align="center">
-  <img src="assets/app/title.png" width="64" height="64" alt="">
-</p>
-<h1 align="center">DB Hero</h1>
-<p align="center">
-  A desktop database client for PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server, ClickHouse, Cassandra, MongoDB and Redis.<br>
-  Built with Rust and <a href="https://www.gpui.rs/">GPUI</a> for Windows, Linux and macOS.
-</p>
-<p align="center">
-  <a href="https://github.com/dvislobokov/dbhero/releases"><strong>Download</strong></a> &nbsp;·&nbsp;
-  <a href="#try-it-in-the-demo">Try the demo</a> &nbsp;·&nbsp;
-  <a href="#connecting-to-a-database">Connect</a> &nbsp;·&nbsp;
-  <a href="#structure-and-access">Structure and access</a> &nbsp;·&nbsp;
-  <a href="#er-diagrams">ER diagrams</a> &nbsp;·&nbsp;
-  <a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;·&nbsp;
-  <a href="#run-from-source">Build from source</a>
+  A native database client for Windows, Linux and macOS, built with Rust and <a href="https://www.gpui.rs/">GPUI</a>.<br>
+  All connections share one window. Each SQL console has its own session.
 </p>
 
-![DB Hero showing the SQLite catalog, a query and customer revenue by city](docs/screenshots/workspace.png)
-
-Keep several databases open in one window. Start a transaction in one console, check the data in another, then switch back to commit or roll back. Each console keeps its own database session.
-
-## Download DB Hero
-
-**[DB Hero 0.1.9](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.9)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/SHA256SUMS.txt)
-
-| Download | Start DB Hero |
-| --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
-
-New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
-
-### What's new in 0.1.9
-
-- [Open a DuckDB file](#duckdb) and query Parquet or JSON from a local console. DuckDB ships with the app.
-- [Choose a connection preset](#connection-presets) for nine compatible databases, including CockroachDB, Redshift and ScyllaDB.
-- [Build a SELECT](#build-a-query) with joins, filters and sorting, then open the SQL in a console.
-- [Generate test data](#generate-test-data) for an existing table, including values from referenced rows.
-- [Export models](#export-models) for Go, C#, Java, Kotlin, TypeScript, Rust, Python or Prisma.
-
-[Read the release notes](docs/releases/0.1.9.md)
-
-## Try it in the demo
-
-Open the built-in SQLite shop, `shop_demo`. It runs in memory and needs no credentials. Open a console with **Ctrl+T** and run this query with **Ctrl+Enter**. It reproduces the customer totals in the first screenshot.
-
-```sql
-SELECT c.name, c.city, COUNT(o.id) AS orders,
-       SUM(o.total) AS revenue, ROUND(AVG(o.total), 2) AS avg_order
-FROM customers AS c
-JOIN orders AS o ON o.customer_id = c.id
-GROUP BY c.id, c.name, c.city
-ORDER BY revenue DESC, c.id;
-```
-
-Select part of a query to run just that selection. With no selection, DB Hero runs the statement under the cursor. To try a parameter, add `WHERE c.orders >= :minimum` just before `GROUP BY` and enter a number when prompted. The editor and run history keep the placeholder.
-
-### Build a query
-
-Open **Query builder** in the SQL console toolbar. In the demo, start with `main.orders` and join `main.customers`. The builder uses the foreign key to suggest `orders.customer_id = customers.id`. Pick the columns you want, add a condition on `total` and sort by that column. Check the SQL preview as you go.
-
-**Open in console** puts the statement in a new tab for editing. Each join in the builder uses one pair of columns. For a composite foreign key, add the remaining comparisons to `ON` in the console before running the query. **Run** opens the tab and executes the preview immediately.
-
-The builder supports PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server and ClickHouse.
-
-## Browse and edit
-
-| [Edit rows](#edit-rows) | [Create a table](#create-a-table) |
-| --- | --- |
-| [![Two pending customer edits](docs/screenshots/edit-rows.png)](docs/screenshots/edit-rows.png) | [![Table designer with live SQLite DDL](docs/screenshots/create-table.png)](docs/screenshots/create-table.png) |
-| Double-click a cell, review the batch and commit it in one transaction. | Define columns, keys, checks and indexes as you read the generated SQL. |
-
-### Work with results
-
-- Click the pin beside **Export** to keep a result. When a script returns several results, each tab has its own pin. Unpin a result to replace it on the next run. Closing the console releases all of its results.
-- While **Loading remaining rows** is visible, the first page is a preview. Wait for the run to finish before paging, exporting or pinning.
-- The default page contains up to 200 rows. Search filters the current page. In a table tab, sort a column or right-click a heading to filter the whole table on the server. In a SQL result, sorting works on the current page. Add an explicit `ORDER BY` with a unique tie breaker for reliable paging.
-- Drag across cells or extend a selection with Shift and the arrow keys. Ctrl+C copies the range as tab-separated text. Ctrl+Shift+C includes the headings.
-- Drag a column edge to resize it, or double-click to fit the values. Right-click a heading to pin or hide it. In a query result, double-click a value to inspect JSON, XML, binary data or long text. In a table, right-click a row to follow a foreign key.
-- Open **Export**, choose the visible rows or the full result, then pick CSV, JSON or Excel. A page export uses the visible columns in display order. A full export from the SQL console uses the rows captured during the run. A full export from a table reads the database again with the current server-side filters.
-
-### Edit rows
-
-Open a table from **Objects**. Click **+** or press **Insert** to add a draft row, even in an empty table. Leave generated columns at `DEFAULT` to let the database fill them in. Double-click a cell or press **F2** to edit it. **Shift+F2** opens the whole row. Click **−** to remove a draft or mark a saved row for deletion.
-
-Press **Ctrl+S** (**Cmd+S** on macOS) to review the SQL and parameters, then click **Commit**. DB Hero applies the batch in one transaction. If the database rejects a value or denies permission, the grid shows the error and keeps the drafts. If the connection drops during commit, check the database before retrying.
-
-Updates and deletes use the original primary key. Without a key, DB Hero matches all original column values. A missing, changed or ambiguous match rolls back the batch. Grid editing is available for ordinary transactional tables. To open them in inspection mode, enable **Sorting and editing → Open tables as read-only**.
-
-### Generate test data
-
-Right-click a table in **Objects** and choose **Generate data…**. This command works on tables in the seven databases supported by the [query builder](#build-a-query). Start with a small row count in a disposable database. Review the suggested generator for each column. For a foreign key such as `orders.customer_id`, you can sample IDs from the referenced table. For a numeric sequence, `auto` starts after the current maximum.
-
-**New values** changes the preview. Choose **Open in console** to review the generated SQL without writing anything. **Insert rows** opens a console and immediately runs the script. You can generate up to 10,000 rows per run in batches of 500. On ClickHouse, batches run without a wrapping transaction, so earlier inserts can remain if you stop the script.
-
-### JSON and enums
-
-In the SQLite demo, open `main.orders` and double-click a `details` cell. Search for `sku`, select the match and choose **Copy path** to get `$.items[0].sku`. **Copy SQL** gives you the expression for your database.
-
-Edit the source and click **Apply to draft** to include the document in your next commit. Use **Set SQL NULL** to clear the cell, or type `null` to store a JSON value. Query results open in a read-only viewer.
-
-For PostgreSQL enums and MySQL or MariaDB `ENUM` columns, double-click a cell and choose a value from the list. Labels appear in their declared order.
-
-### Create a table
-
-In **Objects**, right-click the target below or its **Tables** folder and choose **Create table**. Add columns, defaults, keys, foreign keys, checks and indexes. The SQL preview changes as you work. Choose **Review SQL**, check the database and statements, then click **Create table**.
-
-| Engine | Where to start | Options |
-| --- | --- | --- |
-| SQLite | Connection or `main` | `STRICT`, `WITHOUT ROWID`, `AUTOINCREMENT` and partial indexes |
-| PostgreSQL | Schema, e.g. `workbench` in the sample database | Comments, storage, partitioning, tablespaces, owner and grants |
-| MySQL and MariaDB | Database | InnoDB, `AUTO_INCREMENT`, generated columns and inline indexes |
-| SQL Server | Schema | `IDENTITY`, computed columns, included columns and filtered indexes |
-
-To keep a SQLite table after closing the app, use **Connection → SQLite → Create database file** and connect to the new file. Tables in `shop_demo` disappear when you disconnect.
-
-## Structure and access
-
-### Export models
-
-Right-click a table, schema or database in **Objects** and choose **Export to models…**. Pick Go, C#, Java (JPA), Kotlin, TypeScript, Rust, Python (dataclasses) or Prisma. Review the generated field types and nullability, then copy the code or save it to a file.
-
-Try exporting the SQLite demo schema to Prisma to see both sides of the relationship between customers and orders. Model export uses catalog metadata and leaves the database unchanged. It is unavailable for MongoDB and Redis.
-
-### Table and permission editors
-
-| [Modify a table](#modify-a-table) | [Manage access](#manage-access) |
-| --- | --- |
-| [![Adding a status column and an index to the SQLite orders table](docs/screenshots/modify-table.png)](docs/screenshots/modify-table.png) | [![Previewing a PostgreSQL GRANT SELECT for the analysts role](docs/screenshots/object-privileges.png)](docs/screenshots/object-privileges.png) |
-
-### Modify a table
-
-In the demo, right-click `main.orders` and choose **Modify table**. Add a `status` column of type `TEXT`, enter `'pending'` as its default and check **Required (NOT NULL)**. Add an index named `idx_orders_status` and select `status`. Click **Review SQL** to compare the changes with the current table. **Apply changes** runs the statements and reloads the open table.
-
-On the five engines listed in the table designer section you can rename tables, add or drop indexes, and add, rename or drop columns. Select a column to see its indexes. SQLite uses native operations and disables changes that require rebuilding the table. MySQL and MariaDB combine the changes into one `ALTER TABLE` statement.
-
-DB Hero checks the table definition again before applying your changes. If another client changed it, copy the draft SQL and reopen the editor to review the new structure.
-
-### Manage access
-
-- **Create schema** on a PostgreSQL or SQL Server database lets you pick an owner and grant initial privileges. On MySQL and MariaDB, choose **Create database** and grant access separately.
-- **Roles and members** lists the accounts and roles visible to your connection. Create a role or select a member and choose a role to grant. Choosing a role the member already holds prepares a revocation.
-- **Object privileges** shows direct grants on a schema, table or view. In MySQL and MariaDB you can also open it on the database. For example, choose `analysts` on `public.customers`, check **SELECT** and review the generated `GRANT`. Revoking a direct grant can leave access through another role.
-
-DB Hero checks your permissions again when you apply the change. SQLite has no role management in DB Hero.
-
-## ER diagrams
-
-Right-click a database, schema or table in **Objects** and choose **ER diagram**. In the demo, try `main.customers`. Its diagram shows the foreign key to `cities` and the incoming reference from `orders`. A table diagram follows direct relationships in both directions. A schema diagram stays within that schema.
-
-![The sales schema in PostgreSQL. Selecting orders highlights the customer, payment, shipment and line item relationships.](docs/screenshots/er-diagram.png)
-
-- Select a line to see the constraint and column pairs. Click **JOIN** to draft a query in a new console. Check it before pressing **Ctrl+Enter**.
-- Search for a table or column with **Ctrl+F**. Press **Enter** to step through matches. Double-click a table to open its rows.
-- Drag tables or the background, scroll to zoom and press **0** to fit the diagram. **Keys only** hides fields outside primary and foreign keys. **SVG** exports the whole diagram with the current layout and field visibility.
-
-The diagram reads catalog metadata on demand. A tab keeps your layout and reloads the relationships when you reopen it. Each diagram has a limit of 120 tables, 8,192 columns and 4,096 relationships. If the catalog is larger, search for a table by its exact name or open it from **Objects** to see its immediate neighbors.
-
-## PostgreSQL monitoring
-
-Right-click the database in **Objects** and choose **Statistics**. Start with long transactions or waiting sessions. Click a counter to see the matching rows, inspect a process by PID or open the report SQL in a new console. Automatic refresh pauses while you read a report. Use **F5** for a fresh result.
-
-DB Hero checks access to the [PostgreSQL statistics views](https://www.postgresql.org/docs/16/monitoring-stats.html). The dashboard labels the visible scope and limits the session list to your role unless it has access to all statistics. Refresh the catalog after a permission change. The menu item is hidden if both activity and database counters are unavailable.
-
-![PostgreSQL dashboard with two long transactions and one session waiting for a lock](docs/screenshots/postgres-statistics.png)
-
-<details>
-<summary><strong>Compare an index scan and a sequential scan with EXPLAIN</strong></summary>
-
-The [indexed query](dev/explain-index.sql) and the [sequential scan query](dev/explain-scan.sql) calculate the same customer rankings on the [sample database](dev/seed.sql). They differ in one expression.
-
-```sql
-WHERE c.id = o.customer_id
-WHERE c.id + 0 = o.customer_id
-```
-
-On the sample database, the first version used `customers_pkey`. The second scanned `customers` for each of the 21 qualifying orders. Look under **Nested Loop → Limit** in the plan. With only three customers, the useful comparison is the scan type and loop count. Timings on this dataset tell you very little.
-
-Choose **Plan → EXPLAIN** for an estimate. **Plan → EXPLAIN ANALYZE** asks for confirmation because it executes the statement, including any writes. Click a node to inspect it or copy the plan as JSON. If you type `EXPLAIN` or `EXPLAIN ANALYZE` and press **Ctrl+Enter**, PostgreSQL runs the command directly with your options and returns the plan in the grid.
-
-</details>
-
-## Connecting to a database
-
-Each SQL console opens a connection on its first run and keeps it until you disconnect or close the tab. Temporary tables, session settings and open transactions stay in that tab. A second console gets a separate connection.
-
-**Run executes SQL with your database permissions.** This includes writes, schema changes and stored procedures. The grid's read-only setting only affects edits made in the grid.
-
-If DB Hero interprets part of your SQL as a named parameter, choose **Run as written** to send it without substitutions.
-
-If the server denies access to the table list after login, the console still opens. Use **Refresh catalog** in **Objects** to retry. PostgreSQL `COPY TO STDOUT` displays the output in the grid. The editor has no input stream for `COPY FROM STDIN`, so that command returns an error and leaves the session available for the next command.
-
-| Driver | Connection | Catalog highlights |
-| --- | --- | --- |
-| PostgreSQL | Six SSL modes, custom CA, PEM or PKCS#12 client identity | Schemas, routines, types, sequences, extensions and plans |
-| SQLite | Local file or the built-in demo | Tables, views, indexes, triggers, functions and modules |
-| [DuckDB](#duckdb) | Open or create a local `.duckdb` file | Tables, views, indexes, constraints, sequences, functions and types |
-| MariaDB and MySQL | Username and password, TLS, optional CA | Tables, views, routines, events and MariaDB sequences |
-| SQL Server | SQL login over TCP/IP with optional TLS and CA. Windows also supports integrated authentication and local Shared Memory. | Schemas, routines, types, synonyms, sequences, object scripts and execution plans |
-| ClickHouse | HTTP or HTTPS, optional CA | Tables, views, materialized views, keys, data skipping indexes, functions and types |
-| Apache Cassandra | Native CQL, optional password authentication, TLS and custom CA | Keyspaces, tables, materialized views, partition and clustering keys, indexes, functions, aggregates and user-defined types |
-| MongoDB | Direct connection, optional SCRAM authentication, TLS and custom CA | Collections, views, sampled fields, indexes and validators |
-| Redis | ACL user, password-only or anonymous access, TLS and custom CA | Databases, keys, types, sizes, expiry times and value previews |
-
-### Connection presets
-
-Choose a preset under **Compatible** in the connection dialog. DB Hero fills in the default port and database, then connects through the driver shown below. Catalog and administration features depend on what the server supports and what your account can access.
-
-| Driver | Presets |
-| --- | --- |
-| PostgreSQL | CockroachDB, Redshift, Greenplum, YugabyteDB |
-| MySQL | TiDB, Aurora MySQL, SingleStore |
-| Cassandra | ScyllaDB |
-| MongoDB | Amazon DocumentDB |
-
-### DuckDB
-
-Choose **Connection → DuckDB**. Use **Browse** for an existing file or **Create database file…** to make a new one, then click **Connect**. DuckDB, Parquet and JSON support are bundled with DB Hero.
-
-To preview a local Parquet file, replace the path with one on your machine and run this in a DuckDB console.
-
-```sql
-SELECT * FROM read_parquet('C:/data/events.parquet') LIMIT 10;
-```
-
-Consoles have separate transactions on the same file. You can browse tables and open ER diagrams. Use SQL to create tables and change rows. The table designer and grid editing are unavailable for DuckDB in 0.1.9.
-
-### ClickHouse
-
-Choose **Connection → ClickHouse**. Enter the host without a URL scheme and use the server's HTTP interface. HTTPS defaults to port `8443`. For a local server with plain HTTP, select **disable** in **SSL / TLS** to switch to `8123`. A custom port stays in place. The database and username default to `default`.
-
-Try this without creating a table.
-
-```sql
-SELECT number % 4 AS bucket, count() AS rows_in_bucket
-FROM numbers(10000)
-GROUP BY bucket
-ORDER BY bucket;
-```
-
-Each console keeps its own current database, settings and temporary tables. Run `USE system` in one tab and `SELECT currentDatabase()` in another to check the scope. The grid is read-only. Use the console for `INSERT`, mutations and schema changes. The **Copy SQL** action in the JSON viewer generates `JSONExtractRaw` with one-based array positions.
-
-### Cassandra
-
-Choose **Connection → Cassandra** and enter a native CQL endpoint. The default port is `9042`. Set **Keyspace** to your application keyspace or leave it empty to start in `system`. Use **verify-full** with the server name and a trusted CA. If a local development node only accepts plain CQL, choose **disable**. Leave both credentials empty for anonymous access.
-
-Open a **CQL** console and try these statements.
-
-```sql
-SELECT release_version, cluster_name, data_center FROM system.local;
-SELECT keyspace_name FROM system_schema.keyspaces;
-```
-
-Open another console and run `USE` with a different keyspace. Each console keeps its own selection. You can open and save `.cql` scripts. The editor treats a batch ending in `APPLY BATCH` as one statement.
-
-The grid uses the server's paging tokens. Filter by a partition key before sorting a clustering column. DB Hero leaves `ALLOW FILTERING` up to you. Use the console for writes and schema changes. The grid displays lists, maps, tuples and user-defined values as JSON. Maps with non-text keys use an array of key-value pairs.
-
-### MongoDB
-
-Choose **Connection → MongoDB**. Enter the server name and port (default `27017`). Set **Database** to the database you want to open and **Auth database** to the one where your user was created. It defaults to `admin`. For the [local lab](dev/README.md#mongodb), use `127.0.0.1:27027`, database `shop` and TLS `disable`. For a TLS endpoint, select `verify-full` and supply the CA file if needed.
-
-Open a collection to browse documents. The tree infers field types from up to 16 documents. The last column holds the complete document even when the fields differ between rows. Double-click it to read the JSON. Right-click a row to prepare an update or deletion by scalar `_id` or ObjectId. Review it in the console and run it explicitly.
-
-```javascript
-db.orders.find({status: "paid"}).sort({placed: -1}).limit(20);
-db.orders.aggregate([
-  {$unwind: "$items"},
-  {$group: {_id: "$items.sku", units: {$sum: "$items.qty"}}},
-  {$sort: {units: -1}}
-]);
-```
-
-The editor accepts common shell calls, Extended JSON command documents and `db.runCommand({...})`. It can open and save `.js` files. Separate commands with semicolons. Use `use shop;` to switch databases in one tab. On a replica set, `session.startTransaction()`, `session.commitTransaction()` and `session.abortTransaction()` operate on that tab's session.
-
-DB Hero connects to a single host. SRV discovery, automatic failover and general-purpose JavaScript execution are outside this release. Cancelling stops the client from reading more results. A write already sent to the server may still finish.
-
-### Redis
-
-Choose **Connection → Redis** and enter the host, port (usually `6379`) and database number (default `0`). For an ACL account, enter both username and password. Leave the username empty for password-only access or clear both fields for anonymous access. Use `verify-full` for TLS with host verification. A private CA can be supplied as a file.
-
-Open **Keys** to browse the current database. Search matches a literal prefix. For each key, DB Hero shows the type, size and time to live when the server allows it. The size is measured in bytes for strings and in entries for collections. The browser uses `SCAN`, so a changing database can produce duplicate or missing entries during a scan.
-
-Open a key to preview its value. Right-click it to prepare a full read, a write, an expiry change or a deletion in the console. Write commands wait for you to run them.
-
-Run a command at the cursor or select several lines and press **Ctrl+Enter**. Try this in a test database.
-
-```redis
-SET dbhero:example "hello world" NX EX 60
-GET dbhero:example
-TTL dbhero:example
-```
-
-Each tab has its own connection. `SELECT`, `WATCH` and transactions stay in that tab. Cancelling a blocking command drops the connection. The next command reconnects to the database in the profile.
-
-Export uses the captured reply, so exporting an `INCR` result won't increment the counter again. A single reply must fit in memory. Prefer `GETRANGE`, `LRANGE` and cursor-based commands for large values. DB Hero connects to one endpoint and doesn't route requests across a cluster or discover a primary through Sentinel.
-
-### Find an object
-
-In the SQLite demo, type `customer_i` in **Objects**. Click `customer_id` under `main.orders` to jump to that column in the table structure. Clear the search to return to the expanded tree.
-
-The database icon beside the field selects prefix search. It sends the prefix to each open database and returns up to 64 matches per page, including tables, views, columns and routines. Click the icon to switch to a local filter that matches any part of a name already loaded in the tree. Neither mode opens other databases.
-
-Expand a table for columns, keys, indexes, relationships and triggers. Refreshing the catalog keeps expanded branches in place. DB Hero cancels stale reads and makes room in the metadata cache by unloading older details. Click **Load structure** to fetch them again.
-
-In the editor, type a table alias followed by a dot to see fields. Hover over a function to see its signature. When you type a call, the editor highlights the current argument. Press **Ctrl+Shift+Space** to see another overload. Double-click a routine in the tree to read its definition if your role can see it.
-
-### SQL Server
-
-Leave **Database** blank to use the login's default database. On Windows, choose **Windows** under **Authentication** to connect as the signed-in user. For a local instance without TCP/IP, choose **Shared memory** and enter `.` or `.\SQLEXPRESS`. This option requires Microsoft ODBC Driver 17 or 18 for SQL Server (x64).
-
-Right-click a table, view or routine in **Objects** and choose **Open script in new console** to inspect its definition. DB Hero leaves the script in the editor for review. Your account needs access to the definition.
-
-Choose **Plan → Estimated plan** to inspect a batch without executing it. **Actual plan** runs the batch after confirmation, including any writes. Both views let you inspect individual operations and copy the plan XML.
-
-### Choose a schema
-
-In PostgreSQL, **Auto** shows the first schema on the server's search path. The menu shows the configured path and the order in which the server resolves names. Choose a schema for one console, or right-click a schema in **Objects** to create a console there. Browsing the tree leaves the current console unchanged.
-
-The grid records the database, schema and time of execution. Changing schemas leaves the previous result intact. Console results larger than one page spill to a temporary file. Paging and exporting read that snapshot without executing the SQL again.
-
-## Keyboard shortcuts
-
-| Action | Shortcut |
-| --- | --- |
-| New console in the active database | Ctrl+T |
-| Reopen the last closed tab | Ctrl+Shift+T |
-| Run selection or current statement | Ctrl+Enter |
-| Run selection or the whole script | Ctrl+Shift+Enter |
-| Add a row in a table | Insert |
-| Edit the selected cell or row | F2 / Shift+F2 |
-| Review pending table changes | Ctrl+S |
-| Copy, cut, paste and select all | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A |
-| Copy, cut and paste on Windows and Linux | Ctrl+Insert, Shift+Delete, Shift+Insert |
-| Move to the start or end of the document (hold Shift to select) | Ctrl+Home / Ctrl+End on Windows and Linux, Cmd+↑ / Cmd+↓ on macOS |
-| Stop the running query after closing any suggestions | Esc |
-| Suggest names and SQL clauses | Ctrl+Space |
-| Accept a suggestion | Tab |
-| Show function arguments or cycle through overloads | Ctrl+Shift+Space |
-| Format selection or document | Ctrl+Alt+L |
-| Go to a table, column or routine | F12 or Ctrl+click |
-| Search recent runs in this console | Ctrl+Alt+H |
-
-On macOS use Command for the primary modifier. A script runs in the current console session. In SQL Server, put `GO` on its own line between batches. DB Hero stops submitting batches at the first error. The grid keeps the last 64 results from a run, with their original numbers. Click a diagnostic to jump to the reported position when the driver supplies one.
-
-## Settings
-
-Open **Settings** with the sliders next to **Objects**. Search in English or Russian.
-
-- **General** controls how many recent runs each console keeps in memory.
-- **Appearance** lets you preview light and dark themes, adjust panel and editor transparency independently and turn off blur or interface animations. The desktop compositor determines which background effects are visible.
-- **Editor** controls font size, completion, diagnostics and SQL formatting.
-- The four grid sections cover pagination, row spacing, grid lines, fonts, NULL and Boolean values, date and number formats, sorting and editing. Formatting affects the display. Editing and export use the original values.
-
-Changes apply to all open connections and persist in `~/.config/dbhero/settings.json`. Existing tab names, SQL text and results stay as they are.
-
-### Local files
-
-Connection settings live in `~/.config/dbhero/databases.json`. Saved usernames and passwords go to Windows Credential Manager, macOS Keychain, or a Linux Secret Service provider.
-
-DB Hero stores open tabs and up to 30 recently closed tabs per source in `~/.config/dbhero/workspaces/`. **SQL drafts are plain text.** Any secrets typed into a query will be in the draft too. Restoring a workspace doesn't run its SQL or reload result rows.
-
-## Run from source
-
-See the [build and test guide](build.md) for native dependencies, driver tests, desktop packaging and troubleshooting.
-
-Use a current stable Rust toolchain. On Windows, use the MSVC toolchain and install the **Desktop development with C++** workload from Visual Studio Build Tools, including the Windows SDK. The first build compiles DuckDB from C++ sources and can take longer than subsequent builds.
-
-```sh
-git clone https://github.com/dvislobokov/dbhero.git
-cd dbhero
-cargo run --locked
-```
-
-On Ubuntu 24.04, install the packages listed in the [build workflow](.github/workflows/build.yml) before running Cargo. The [desktop packaging script](dev/package-desktop.sh) also supports macOS.
-
-## Tests
-
-```sh
-cargo test --locked
-```
-
-Use `cargo test --locked --features ui-tests` to include GPUI tests for keyboard shortcuts, object search and pinned results. Tests that need a live server or the OS credential store are skipped by default. See the [development notes](dev/README.md) for the Compose setup and isolated driver tests.
-
-Release builds and the optional **Run workflow** driver check run live database tests in isolated containers on Linux. A separate Windows job tests Windows authentication on SQL Server 2019 Express over Shared Memory with TCP/IP and Named Pipes disabled.
+<p align="center">
+  <strong><a href="https://github.com/dvislobokov/dbhero/releases">Download</a></strong> &nbsp;·&nbsp;
+  <a href="docs/guide.md#try-it-in-the-demo">Demo</a> &nbsp;·&nbsp;
+  <a href="docs/guide.md">Guide</a> &nbsp;·&nbsp;
+  <a href="build.md">Build</a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/workspace.png"><img src="docs/screenshots/workspace.png" width="720" alt="DB Hero with the SQLite object tree, a SQL console and customer revenue by city"></a>
+</p>
+
+## New in [0.1.9](docs/releases/0.1.9.md)
+
+- **[DuckDB](docs/guide.md#duckdb)** — query local Parquet and JSON files without a server.
+- **[Visual query builder](docs/guide.md#build-a-query)** — pick columns, follow foreign keys and preview the SQL.
+- **[Test data generator](docs/guide.md#generate-test-data)** — generate up to 10,000 rows using existing keys, sequences and sample values.
+- **[Model export](docs/guide.md#export-models)** — turn tables into Go, C#, Java, Kotlin, TypeScript, Rust, Python or Prisma models.
+
+## Databases
+
+<table>
+  <tr>
+    <td width="420"><a href="docs/guide.md#choose-a-schema"><img src="design/icons/postgresql.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;PostgreSQL</a></td>
+    <td width="420"><a href="docs/guide.md#sql-server"><img src="design/icons/microsoftsqlserver.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;SQL&nbsp;Server</a></td>
+  </tr>
+  <tr>
+    <td width="420"><a href="docs/guide.md#connecting-to-a-database"><img src="design/icons/mysql.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;MySQL</a></td>
+    <td width="420"><a href="docs/guide.md#connecting-to-a-database"><img src="design/icons/mariadb.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;MariaDB</a></td>
+  </tr>
+  <tr>
+    <td width="420"><a href="docs/guide.md#try-it-in-the-demo"><img src="design/icons/sqlite.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;SQLite</a></td>
+    <td width="420"><a href="docs/guide.md#duckdb"><img src="design/icons/duckdb.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;DuckDB</a></td>
+  </tr>
+  <tr>
+    <td width="420"><a href="docs/guide.md#clickhouse"><img src="design/icons/clickhouse.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;ClickHouse</a></td>
+    <td width="420"><a href="docs/guide.md#cassandra"><img src="design/icons/cassandra.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;Cassandra</a></td>
+  </tr>
+  <tr>
+    <td width="420"><a href="docs/guide.md#mongodb"><img src="design/icons/mongodb.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;MongoDB</a></td>
+    <td width="420"><a href="docs/guide.md#redis"><img src="design/icons/redis.svg" width="26" height="26" alt="" align="absmiddle">&nbsp;&nbsp;Redis</a></td>
+  </tr>
+</table>
+
+**[Nine new presets in 0.1.9](docs/guide.md#connection-presets)** use the PostgreSQL, MySQL, Cassandra and MongoDB drivers.
+
+<img src="design/icons/cockroachdb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;CockroachDB &nbsp; <img src="design/icons/redshift.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Redshift &nbsp; <img src="design/icons/greenplum.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Greenplum &nbsp; <img src="design/icons/yugabytedb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;YugabyteDB<br>
+<img src="design/icons/tidb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;TiDB &nbsp; <img src="design/icons/aurora-mysql.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Aurora&nbsp;MySQL &nbsp; <img src="design/icons/singlestore.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;SingleStore<br>
+<img src="design/icons/scylladb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;ScyllaDB &nbsp; <img src="design/icons/documentdb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Amazon&nbsp;DocumentDB
+
+## Features
+
+- **[Consoles](docs/guide.md#keyboard-shortcuts)** — schema-aware completion, query history, pinned results and restored tabs.
+- **[Data editor](docs/guide.md#edit-rows)** — edit rows, JSON and enums, review the SQL and commit a batch together.
+- **[Schema tools](docs/guide.md#structure-and-access)** — design tables, preview DDL, manage roles and explore [ER diagrams](docs/guide.md#er-diagrams).
+- **[Query analysis](docs/guide.md#postgresql-monitoring)** — inspect PostgreSQL and SQL Server plans and track PostgreSQL locks and long transactions.
+- **[Export](docs/guide.md#work-with-results)** — save a page or the full result as CSV, JSON or Excel.
+
+[Driver capabilities](docs/guide.md#connecting-to-a-database) · [Keyboard shortcuts](docs/guide.md#keyboard-shortcuts) · [Release notes](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.9)
