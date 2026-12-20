@@ -1,6 +1,6 @@
 //! Visual SELECT builder. Widgets hold the state; the SQL preview is rebuilt on every render.
 use super::*;
-use crate::query::{Filter, Join, JoinKind, Op, Query, Sort, TableRef};
+use dbhero_sql::query::{Filter, Join, JoinKind, Op, Query, Sort, TableRef};
 use gpui_component::{
     IndexPath,
     checkbox::Checkbox,
@@ -446,7 +446,13 @@ impl Workspace {
             let p = self.palette();
             let label = self.source.label();
             self.dialogs.close(cx, move |cx| {
-                Self::builder_frame(p, label.clone(), div(), div(), ui::panel_tint(p.panel, cx))
+                Self::builder_frame(
+                    p,
+                    label.clone(),
+                    div(),
+                    div(),
+                    dbhero_ui::panel_tint(p.panel, cx),
+                )
             });
         }
     }
@@ -718,8 +724,8 @@ impl Workspace {
         let preview = div()
             .p_2()
             .rounded_md()
-            .bg(ui::editor_tint(p.bg, cx))
-            .font_family(crate::ui::code_font())
+            .bg(dbhero_ui::editor_tint(p.bg, cx))
+            .font_family(dbhero_ui::code_font())
             .text_sm()
             .whitespace_normal()
             .children(
@@ -747,7 +753,7 @@ impl Workspace {
             self.source.label(),
             body,
             col().gap_2().child(preview).child(actions),
-            ui::panel_tint(p.panel, cx),
+            dbhero_ui::panel_tint(p.panel, cx),
         ))
     }
 

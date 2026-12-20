@@ -1,7 +1,7 @@
 //! A monitoring tab owns its timer. The overview samples small counters only.
 //! Drilling into a report pauses sampling and uses the standard result grid.
 use super::*;
-use db::stats::{self, Report, Snapshot};
+use dbhero_engine::stats::{self, Report, Snapshot};
 use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
@@ -235,7 +235,7 @@ impl Workspace {
         view.pause();
         view.detail = detail;
         let threshold = view.threshold;
-        self.doc_mut().output = results::Output::new(w, cx);
+        self.doc_mut().output = dbhero_grid::Output::new(w, cx);
         w.focus(&self.doc().output.grid_focus);
         if let Some(detail) = detail {
             if let Some(sql) = self
@@ -243,7 +243,7 @@ impl Workspace {
                 .monitoring
                 .sql(detail.report, threshold, detail.pid)
             {
-                let read = db::Read {
+                let read = dbhero_engine::Read {
                     sql,
                     limit: Preferences::current(cx).page_size,
                     schema: Some("pg_catalog".to_owned()),
@@ -251,14 +251,14 @@ impl Workspace {
                 };
                 self.execute(
                     self.active,
-                    vec![editor::Statement::plain(read)],
+                    vec![dbhero_editor::Statement::plain(read)],
                     false,
                     w,
                     cx,
                 );
             } else {
                 self.doc_mut().output.error =
-                    Some(editor::Problem::message(tr::stats_permissions()));
+                    Some(dbhero_editor::Problem::message(tr::stats_permissions()));
             }
         } else {
             self.resume_monitor(cx);

@@ -3,7 +3,7 @@ use super::{
     model::join_sql,
     model::{Column, Edge, Node},
 };
-use crate::editor::Dialect;
+use dbhero_editor::Dialect;
 use std::sync::Arc;
 
 fn fixture() -> Arc<Graph> {

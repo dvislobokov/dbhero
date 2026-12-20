@@ -51,12 +51,12 @@ fn index_label(i: &alter::Index) -> String {
 impl TableEditor {
     pub(super) fn new(draft: alter::Draft, member: Option<(&'static str, String)>) -> Self {
         let selected = match member {
-            Some((crate::db::COL, name)) => draft
+            Some((dbhero_engine::COL, name)) => draft
                 .columns
                 .iter()
                 .position(|c| c.name == name)
                 .map(Part::Column),
-            Some((crate::db::IDX, name)) => draft
+            Some((dbhero_engine::IDX, name)) => draft
                 .indexes
                 .iter()
                 .position(|i| i.name == name)

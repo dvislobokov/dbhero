@@ -1,6 +1,6 @@
 //! Dialog that fills a table with generated rows through a console script.
 use super::*;
-use crate::datagen::{self, Rule};
+use dbhero_sql::datagen::Rule;
 use gpui_component::{
     IndexPath,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
@@ -69,10 +69,10 @@ pub struct Generator {
 }
 
 impl Generator {
-    fn columns(&self, cx: &App) -> Vec<datagen::Column> {
+    fn columns(&self, cx: &App) -> Vec<dbhero_sql::datagen::Column> {
         self.columns
             .iter()
-            .map(|r| datagen::Column {
+            .map(|r| dbhero_sql::datagen::Column {
                 name: r.name.clone(),
                 ty: r.ty.clone(),
                 nullable: r.nullable,
@@ -132,7 +132,7 @@ impl Workspace {
         if !g.columns.is_empty() || !t.loaded {
             return;
         }
-        let specs = datagen::plan(t);
+        let specs = dbhero_sql::datagen::plan(t);
         let items: Vec<RuleItem> = Rule::ALL
             .into_iter()
             .map(|r| RuleItem {
@@ -143,7 +143,7 @@ impl Workspace {
         let rows: Vec<Row> = specs
             .into_iter()
             .map(|c| {
-                let datagen::Column {
+                let dbhero_sql::datagen::Column {
                     name,
                     ty,
                     nullable,
@@ -185,8 +185,9 @@ impl Workspace {
             return None;
         }
         let table = self.source.table_name(&t.schema, &t.name);
-        let statements = datagen::inserts(dialect, &table, &g.columns(cx), rows, BATCH, g.seed);
-        Some(datagen::script(dialect, &statements))
+        let statements =
+            dbhero_sql::datagen::inserts(dialect, &table, &g.columns(cx), rows, BATCH, g.seed);
+        Some(dbhero_sql::datagen::script(dialect, &statements))
     }
 
     fn accept_generator(&mut self, run: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -299,8 +300,8 @@ impl Workspace {
                 div()
                     .p_2()
                     .rounded_md()
-                    .bg(ui::editor_tint(p.bg, cx))
-                    .font_family(crate::ui::code_font())
+                    .bg(dbhero_ui::editor_tint(p.bg, cx))
+                    .font_family(dbhero_ui::code_font())
                     .text_xs()
                     .children(
                         preview

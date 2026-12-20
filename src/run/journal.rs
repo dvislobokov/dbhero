@@ -49,7 +49,7 @@ impl Entry {
 
     fn finish(
         &mut self,
-        actual: Option<&db::Namespace>,
+        actual: Option<&dbhero_engine::Namespace>,
         failed: bool,
         cancelled: bool,
         elapsed: Duration,
@@ -126,7 +126,7 @@ impl Journal {
 }
 
 impl Document {
-    pub fn finish_job(&mut self, ns: Option<&db::Namespace>, failed: bool) {
+    pub fn finish_job(&mut self, ns: Option<&dbhero_engine::Namespace>, failed: bool) {
         let Some(mut job) = self.job.take() else {
             return;
         };
@@ -225,7 +225,7 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .font_family(crate::ui::code_font())
+                            .font_family(dbhero_ui::code_font())
                             .text_size(px(14.))
                             .w_full()
                             .h(px(21.))
@@ -308,15 +308,13 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Batch, Draft, Duration, Entry, Journal, MAX_RUNS, Mode, Outcome, SharedString, db, editor,
-    };
+    use super::{Batch, Draft, Duration, Entry, Journal, MAX_RUNS, Mode, Outcome, SharedString};
     fn batch(sql: &str, mode: Mode) -> Batch {
         Batch {
             draft: Draft {
                 text: SharedString::from(sql.to_owned()),
                 range: 0..sql.len(),
-                dialect: editor::Dialect::Pg,
+                dialect: dbhero_editor::Dialect::Pg,
             },
             mode,
             schema: Some("archive".into()),
@@ -328,7 +326,7 @@ mod tests {
     fn history_uses_original_template_and_actual_scope() {
         let run = batch("SELECT :n, 'пример'", Mode::Plan(true));
         let mut entry = Entry::new(&run, "shop");
-        let ns = db::Namespace {
+        let ns = dbhero_engine::Namespace {
             database: "shop".into(),
             current: Some("archive".into()),
             configured: "archive".into(),

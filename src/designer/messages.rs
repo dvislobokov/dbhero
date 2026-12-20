@@ -1,4 +1,4 @@
-use crate::i18n::Language;
+use dbhero_core::i18n::Language;
 
 macro_rules! captions {
     ($($name:ident => $en:literal, $ru:literal;)*) => {

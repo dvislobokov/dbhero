@@ -1,40 +1,38 @@
-use crate::i18n as tr;
+use dbhero_core::i18n as tr;
 mod admin;
 mod browser;
 mod builder;
 #[cfg(test)]
 mod caret_tests;
 mod catalog;
+mod commands;
 mod connect;
-mod datagen;
-mod db;
 mod designer;
 mod diagram;
 mod documents;
-mod editor;
+mod editor_glue;
+#[cfg(test)]
+mod engine_tests;
 mod explain;
-mod export;
 mod files;
 mod generator;
+mod grid_glue;
 mod history;
-mod i18n;
-mod json;
-mod logging;
 mod model_export;
-mod models;
 mod monitor;
 mod parameters;
 mod profiles;
-mod query;
-mod results;
 mod run;
 mod scope;
 mod shell;
-mod ui {
-    pub use dbhero_ui::*;
-}
-mod commands;
-use db::{Source, Table};
+use dbhero_editor::{CompletionHost, DefinitionHost, RedisHost, ToolsHost};
+use dbhero_engine::{Source, Table};
+#[allow(unused_imports)]
+use dbhero_grid::{
+    ColumnsHost, DialogHost, EditingHost, ExportHost, ExportMenuHost, InlineHost, InspectorHost,
+    JsonEditorHost, PagingHost, PlanHost, ResultsHost, SelectionHost, TableHost, TabsHost,
+};
+use dbhero_ui::*;
 use documents::{Content, Document};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -45,7 +43,6 @@ use gpui_component::{
 };
 use shell::Preferences;
 use std::time::Instant;
-use ui::*;
 
 #[derive(PartialEq, Eq, Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Page {
@@ -57,8 +54,8 @@ struct Workspace {
     source: Source,
     tables: Vec<Table>,
     catalog: catalog::State,
-    language: std::sync::Arc<editor::Index>,
-    completion: editor::Completion,
+    language: std::sync::Arc<dbhero_editor::Index>,
+    completion: dbhero_editor::Completion,
     current: Option<usize>,
     docs: Vec<Document>,
     history: history::History,
@@ -70,12 +67,12 @@ struct Workspace {
     tree_focus: FocusHandle,
     light: bool,
     compact: bool,
-    export: results::ExportStatus,
+    export: dbhero_grid::ExportStatus,
     parameters: Option<parameters::Dialog>,
     query_builder: Option<builder::Builder>,
     model_export: Option<model_export::ModelExport>,
     generator: Option<generator::Generator>,
-    definition: Option<editor::Definition>,
+    definition: Option<dbhero_editor::Definition>,
     command_palette: Option<Entity<dbhero_palette::PaletteView>>,
     dialogs: motion::Layer<Self>,
 }
@@ -113,7 +110,7 @@ impl Workspace {
             preferred,
         } = catalog;
         let sql = if demo {
-            db::SAMPLE.to_owned()
+            dbhero_engine::SAMPLE.to_owned()
         } else {
             preferred
                 .map(|i| source.select(&tables[i]))
@@ -125,17 +122,17 @@ impl Workspace {
             let start = Instant::now();
             // A sample is a pinnable snapshot, but should not start a live
             // console session until the user actually submits a statement.
-            if let Ok(sets) = db::console::Session::default().execute(
+            if let Ok(sets) = dbhero_engine::console::Session::default().execute(
                 &source,
-                &db::Read {
+                &dbhero_engine::Read {
                     limit: Preferences::current(cx).page_size,
-                    ..db::SAMPLE.into()
+                    ..dbhero_engine::SAMPLE.into()
                 },
-                &db::Cancel::default(),
+                &dbhero_engine::Cancel::default(),
             ) {
                 first.output.publish(
                     sets.into_iter()
-                        .map(|grid| results::Set::new(grid, start))
+                        .map(|grid| dbhero_grid::Set::new(grid, start))
                         .collect(),
                     false,
                     window,
@@ -186,7 +183,7 @@ impl Workspace {
             .size_full()
             .child(
                 p.strip()
-                    .bg(ui::toolbar_tint(p.bar, cx))
+                    .bg(dbhero_ui::toolbar_tint(p.bar, cx))
                     .gap_1()
                     .px_1()
                     .child(self.scope_control(console, cx))
@@ -211,13 +208,13 @@ impl Workspace {
                         )
                     })
                     .when(
-                        self.source.pg() || self.source.dialect() == editor::Dialect::Ms,
+                        self.source.pg() || self.source.dialect() == dbhero_editor::Dialect::Ms,
                         |bar| bar.child(self.explain_button(cx)),
                     )
                     .when(
                         !matches!(
                             self.source.dialect(),
-                            editor::Dialect::Mongo | editor::Dialect::Redis
+                            dbhero_editor::Dialect::Mongo | dbhero_editor::Dialect::Redis
                         ),
                         |bar| {
                             bar.child(
@@ -258,9 +255,9 @@ impl Workspace {
                     .when(
                         !matches!(
                             self.source.dialect(),
-                            editor::Dialect::Mongo
-                                | editor::Dialect::Redis
-                                | editor::Dialect::Cassandra
+                            dbhero_editor::Dialect::Mongo
+                                | dbhero_editor::Dialect::Redis
+                                | dbhero_editor::Dialect::Cassandra
                         ),
                         |bar| {
                             bar.child(
@@ -366,7 +363,7 @@ impl Render for Workspace {
                 row()
                     .h(px(28.))
                     .flex_none()
-                    .bg(ui::panel_tint(p.panel, cx))
+                    .bg(dbhero_ui::panel_tint(p.panel, cx))
                     .border_t_1()
                     .border_color(p.line)
                     .px_3()
@@ -438,8 +435,8 @@ fn set_theme(light: bool, font_size: u8, cx: &mut App) {
         cx,
     );
     let p = Palette::new(light);
-    let family = ui::system_font(cx);
-    let popover = ui::popup_tint(p.panel, cx);
+    let family = dbhero_ui::system_font(cx);
+    let popover = dbhero_ui::popup_tint(p.panel, cx);
     let t = Theme::global_mut(cx);
     t.font_family = family;
     t.colors.background = p.bg.into();
@@ -464,7 +461,7 @@ fn set_theme(light: bool, font_size: u8, cx: &mut App) {
     t.colors.secondary_hover = p.hover.into();
     t.colors.secondary_active = p.selected.into();
     let style = &mut std::sync::Arc::make_mut(&mut t.highlight_theme).style;
-    ui::syntax_colors(&mut style.syntax, light);
+    dbhero_ui::syntax_colors(&mut style.syntax, light);
     style.editor_background = Some(p.bg.into());
     style.editor_active_line = Some(
         if light {
@@ -474,7 +471,7 @@ fn set_theme(light: bool, font_size: u8, cx: &mut App) {
         }
         .into(),
     );
-    t.mono_font_family = crate::ui::code_font().into();
+    t.mono_font_family = dbhero_ui::code_font().into();
     t.mono_font_size = px(font_size.into());
 }
 fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
@@ -505,11 +502,11 @@ fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
 
 fn init_components(cx: &mut App) {
     gpui_component::init(cx);
-    editor::init(cx);
+    dbhero_editor::init(cx);
     designer::init(cx);
-    results::init(cx);
+    dbhero_grid::init(cx);
     #[cfg(target_os = "linux")]
-    ui::select_code_font(cx);
+    dbhero_ui::select_code_font(cx);
     LanguageRegistry::singleton().register(
         "sql",
         &LanguageConfig::new(
@@ -554,8 +551,8 @@ fn main() {
         println!("DB Hero {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    logging::init();
-    db::tls::init();
+    dbhero_engine::logging::init();
+    dbhero_engine::tls::init();
     Application::new().with_assets(Icons).run(|cx| {
         init_components(cx);
         cx.on_window_closed(|cx| {

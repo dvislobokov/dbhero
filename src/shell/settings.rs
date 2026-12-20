@@ -1,7 +1,7 @@
 use super::*;
-use crate::i18n::Language;
-use crate::results::presentation::GridOptions;
 use anyhow::{Context as _, Result};
+use dbhero_core::i18n::Language;
+use dbhero_grid::presentation::GridOptions;
 use gpui_component::input::InputEvent;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -46,7 +46,7 @@ impl Default for Preferences {
             font_size: 15,
             compact: false,
             grid: GridOptions::default(),
-            page_size: db::LIMIT,
+            page_size: dbhero_engine::LIMIT,
             indent: 2,
             auto_suggest: true,
             uppercase: true,
@@ -79,7 +79,7 @@ impl Preferences {
             prefs.translucency = Self::default().translucency;
         }
         if !(1..=10_000).contains(&prefs.page_size) {
-            prefs.page_size = db::LIMIT;
+            prefs.page_size = dbhero_engine::LIMIT;
         }
         if ![2, 4].contains(&prefs.indent) {
             prefs.indent = 2;
@@ -114,7 +114,8 @@ impl Preferences {
     pub(super) fn apply(self, cx: &mut App) {
         cx.set_global(self);
         cx.set_global(self.surface());
-        self.language.activate();
+        self.language.select();
+        gpui_component::set_locale(self.language.code());
         set_theme(self.light, self.font_size, cx);
     }
 }
@@ -314,7 +315,7 @@ impl Shell {
         if draft.show_saved_connections != old.show_saved_connections {
             self.reload_saved(cx);
         }
-        crate::ui::apply_backdrop(draft.surface(), w, cx);
+        dbhero_ui::apply_backdrop(draft.surface(), w, cx);
         for session in &self.sessions {
             session.view.update(cx, |v, cx| {
                 v.light = draft.light;
@@ -426,7 +427,7 @@ mod tests {
 
     #[test]
     fn old_preferences_keep_sensible_styles_and_new_values_round_trip() -> Result<()> {
-        use crate::results::presentation::{DateStyle, EnterAction, Grouping, TimeZone};
+        use dbhero_grid::presentation::{DateStyle, EnterAction, Grouping, TimeZone};
         let tmp = tempfile::tempdir()?;
         let path = tmp.path().join("settings.json");
         fs::write(

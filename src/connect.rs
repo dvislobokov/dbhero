@@ -1,9 +1,9 @@
 use super::*;
-use crate::i18n as tr;
 use anyhow::Context as _;
-use db::drivers::Engine as Driver;
-use db::pg::{self, Mode};
-use db::server::{Engine, Options as ServerOptions, Tls};
+use dbhero_core::i18n as tr;
+use dbhero_engine::drivers::Engine as Driver;
+use dbhero_engine::pg::{self, Mode};
+use dbhero_engine::server::{Engine, Options as ServerOptions, Tls};
 use gpui_component::input::InputEvent;
 use postgres::config::ChannelBinding;
 use profiles::{Binding, Client, Profile, Secrets, Settings};
@@ -47,7 +47,7 @@ enum ClientCert {
 }
 struct Form {
     driver: usize,
-    /// Index into `db::drivers::PRESETS` when a compatible database is selected.
+    /// Index into `dbhero_engine::drivers::PRESETS` when a compatible database is selected.
     preset: Option<usize>,
     windows_auth: bool,
     shared_memory: bool,
@@ -139,7 +139,7 @@ impl Form {
     fn title(&self) -> &'static str {
         self.preset.map_or_else(
             || driver_name(self.driver),
-            |i| db::drivers::PRESETS[i].name,
+            |i| dbhero_engine::drivers::PRESETS[i].name,
         )
     }
     fn field(&self, key: Field) -> &Entity<InputState> {
@@ -264,7 +264,9 @@ impl Form {
             }
         };
         let mut profile = Profile::new(name, settings);
-        profile.preset = self.preset.map(|i| db::drivers::PRESETS[i].slug.to_owned());
+        profile.preset = self
+            .preset
+            .map(|i| dbhero_engine::drivers::PRESETS[i].slug.to_owned());
         Ok(Some((profile, secrets)))
     }
 
@@ -280,12 +282,13 @@ impl Form {
         };
         set(Name, profile.name.clone());
         f.driver = profile.driver();
-        f.preset = profile
-            .preset
-            .as_deref()
-            .and_then(|slug| db::drivers::PRESETS.iter().position(|p| p.slug == slug));
+        f.preset = profile.preset.as_deref().and_then(|slug| {
+            dbhero_engine::drivers::PRESETS
+                .iter()
+                .position(|p| p.slug == slug)
+        });
         if let Some(i) = f.preset {
-            f.driver = db::drivers::PRESETS[i].driver;
+            f.driver = dbhero_engine::drivers::PRESETS[i].driver;
         }
         if let Some((o, auth_source)) = profile.settings.network() {
             if let Some(auth_source) = auth_source {
@@ -570,9 +573,9 @@ impl Manager {
                     cx.background_executor()
                         .spawn(async move {
                             if duck {
-                                db::duck::create(&path)?;
+                                dbhero_engine::duck::create(&path)?;
                             } else {
-                                db::create::new_file(&path)?;
+                                dbhero_engine::create::new_file(&path)?;
                             }
                             Ok(Some(path))
                         })
@@ -647,7 +650,7 @@ impl Manager {
                     history::History::default(),
                 ));
             }
-            let prepared = catalog::Prepared::open(&src, &crate::db::Cancel::default())?;
+            let prepared = catalog::Prepared::open(&src, &dbhero_engine::Cancel::default())?;
             let text = if apply {
                 if let Some((profile, secrets)) = draft {
                     if remember {
@@ -674,7 +677,7 @@ impl Manager {
                     s.busy = false;
                     match result {
                         Err(e) => {
-                            tracing::warn!(error=%crate::logging::kind(&e),"Ошибка подключения");
+                            tracing::warn!(error=%dbhero_engine::logging::kind(&e),"Ошибка подключения");
                             s.form.error = true;
                             s.form.message = format!("{e:#}")
                         }
@@ -787,7 +790,7 @@ impl Render for Manager {
         side = side.child(bold(tr::new_connection()).p_2());
         let order = [0, 1, 10, 2, 3, 6, 4]
             .into_iter()
-            .chain(db::drivers::ordered().map(|d| d.id));
+            .chain(dbhero_engine::drivers::ordered().map(|d| d.id));
         for i in order {
             let name = driver_name(i);
             let item = row()
@@ -863,7 +866,7 @@ impl Render for Manager {
                 .text_color(p.muted)
                 .child(tr::compatible()),
         );
-        for (idx, preset) in db::drivers::PRESETS.iter().enumerate() {
+        for (idx, preset) in dbhero_engine::drivers::PRESETS.iter().enumerate() {
             side = side.child(
                 row()
                     .h(px(40.))
@@ -927,7 +930,7 @@ impl Render for Manager {
                     .mb_0()
                     .child(f.preset.map_or_else(
                         || logo(f.driver, 36.),
-                        |i| preset_logo(db::drivers::PRESETS[i].slug, 36.),
+                        |i| preset_logo(dbhero_engine::drivers::PRESETS[i].slug, 36.),
                     ))
                     .child(bold(f.title()).text_lg())
                     .child(div().flex_1())
@@ -993,7 +996,7 @@ impl Render for Manager {
             body = body.child(
                 tabs.child(div().flex_1()).child(
                     div()
-                        .font_family(crate::ui::code_font())
+                        .font_family(dbhero_ui::code_font())
                         .text_color(p.muted)
                         .child(if f.shared_memory {
                             "LPC"
@@ -1116,7 +1119,9 @@ impl Render for Manager {
                             .child(field(User, tr::username()))
                             .child(field(Password, tr::password()))
                             .child(tip(
-                                if let Some(preset) = f.preset.map(|i| &db::drivers::PRESETS[i]) {
+                                if let Some(preset) =
+                                    f.preset.map(|i| &dbhero_engine::drivers::PRESETS[i])
+                                {
                                     (preset.hint)()
                                 } else if f.driver == 2 {
                                     tr::credentials_hint()

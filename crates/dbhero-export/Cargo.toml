@@ -1,0 +1,19 @@
+[package]
+name = "dbhero-export"
+version = "0.1.9"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+csv = "1.4"
+dbhero-core = { path = "../dbhero-core" }
+dbhero-engine = { path = "../dbhero-engine" }
+dbhero-sql = { path = "../dbhero-sql" }
+rust_xlsxwriter = { version = "0.106", features = ["constant_memory"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+tempfile = "3"
+
+[dev-dependencies]
+dbhero-engine = { path = "../dbhero-engine", features = ["test-support"] }
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "9.9", default-features = false }

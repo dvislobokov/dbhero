@@ -1,6 +1,6 @@
 use super::messages as msg;
-use crate::db::create::{Check, Column, Design, ForeignKey, Grant, Index, Key};
-use crate::editor::Dialect;
+use dbhero_editor::Dialect;
+use dbhero_engine::create::{Check, Column, Design, ForeignKey, Grant, Index, Key};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(super) enum Group {

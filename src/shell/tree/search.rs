@@ -1,7 +1,9 @@
 //! Prefix search reads one page per open database. A new search never opens
 //! a connection to a sibling database or changes the expanded tree.
 use super::*;
-use db::search::{Hit as Match, Kind};
+use dbhero_editor::{DefinitionHost, RedisHost};
+use dbhero_engine::search::{Hit as Match, Kind};
+
 use std::time::Duration;
 
 impl Rows {
@@ -289,7 +291,8 @@ impl Shell {
             } else if let Some(i) = hit.table_index(&v.tables) {
                 if matches!(hit.kind, Kind::Column(_)) {
                     v.open_table(i, Some(Page::Structure), w, cx);
-                    v.doc_mut().focus_member(Some((db::COL, hit.name)));
+                    v.doc_mut()
+                        .focus_member(Some((dbhero_engine::COL, hit.name)));
                 } else {
                     v.open_table(i, None, w, cx);
                 }
@@ -325,22 +328,22 @@ impl Shell {
 
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests {
-    use super::{Duration, Hit, Page, Shell, Workspace, catalog, db};
+    use super::{Duration, Hit, Page, Shell, Workspace, catalog};
     use crate::{Content, Root};
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 
     fn shell(
         cx: &mut TestAppContext,
     ) -> (Entity<Shell>, Entity<Workspace>, &mut VisualTestContext) {
-        let source = db::Source::demo();
+        let source = dbhero_engine::Source::demo();
         let data = source.catalog().unwrap();
         shell_with_catalog(cx, source, data)
     }
 
     fn shell_with_catalog(
         cx: &mut TestAppContext,
-        source: db::Source,
-        data: db::Catalog,
+        source: dbhero_engine::Source,
+        data: dbhero_engine::Catalog,
     ) -> (Entity<Shell>, Entity<Workspace>, &mut VisualTestContext) {
         cx.update(crate::init_components);
         let mut fixture = None;
@@ -365,7 +368,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use super::super::{Category, Node, Scope};
-        use db::server::{Options, Tls};
+        use dbhero_engine::server::{Options, Tls};
 
         let options = Options {
             host: "127.0.0.1".into(),
@@ -378,12 +381,12 @@ mod tests {
             windows_auth: false,
             shared_memory: false,
         };
-        let source = db::drivers::Engine::Redis
+        let source = dbhero_engine::drivers::Engine::Redis
             .prepare(&options, "", "")
             .unwrap();
-        let data = db::Catalog {
+        let data = dbhero_engine::Catalog {
             schemas: vec!["3".into()],
-            namespace: db::Namespace::fixed("3".into(), "3".into()),
+            namespace: dbhero_engine::Namespace::fixed("3".into(), "3".into()),
             siblings: vec!["4".into()],
             ..Default::default()
         };
@@ -398,7 +401,7 @@ mod tests {
 
         cx.update(|w, cx| {
             view.update(cx, |v, _| {
-                let mut entries = db::catalog::Entries::default();
+                let mut entries = dbhero_engine::catalog::Entries::default();
                 entries
                     .items
                     .push(("cart:42".into(), "hash · 7 · TTL 30 s".into()));
@@ -460,7 +463,7 @@ mod tests {
             let v = view.read(cx);
             assert_eq!(
                 v.doc().member_focus,
-                Some((db::COL, "changed_at".to_owned()))
+                Some((dbhero_engine::COL, "changed_at".to_owned()))
             );
             assert_eq!(v.docs.len(), 2);
         });
@@ -470,8 +473,8 @@ mod tests {
     fn collapsing_cancels_passive_sibling_reads_only(cx: &mut TestAppContext) {
         use super::{Intent, Opening};
         let (shell, view, cx) = shell(cx);
-        let passive = db::Cancel::default();
-        let explicit = db::Cancel::default();
+        let passive = dbhero_engine::Cancel::default();
+        let explicit = dbhero_engine::Cancel::default();
         let id = view.entity_id();
         cx.update(|_, cx| {
             shell.update(cx, |s, cx| {
@@ -529,7 +532,10 @@ mod tests {
             };
             assert_eq!(v.tables[index].name, "audit");
             assert!(v.tables[index].loaded);
-            assert_eq!(v.doc().member_focus, Some((db::COL, "customer_id".into())));
+            assert_eq!(
+                v.doc().member_focus,
+                Some((dbhero_engine::COL, "customer_id".into()))
+            );
         });
         type_prefix(&shell, "", cx);
         settle(cx);
@@ -539,7 +545,7 @@ mod tests {
                 .branches
                 .groups
                 .iter()
-                .any(|(_, g)| *g == db::COL)
+                .any(|(_, g)| *g == dbhero_engine::COL)
         }));
     }
 
@@ -547,11 +553,11 @@ mod tests {
     fn refresh_after_external_ddl_remaps_existing_and_new_objects(cx: &mut TestAppContext) {
         let (shell, view, cx) = shell(cx);
         let source = view.read_with(cx, |v, _| v.source.clone());
-        db::console::Session::default()
+        dbhero_engine::console::Session::default()
             .execute(
                 &source,
                 &"CREATE TABLE aaa_new(unloaded_key INTEGER);".into(),
-                &db::Cancel::default(),
+                &dbhero_engine::Cancel::default(),
             )
             .unwrap();
         type_prefix(&shell, "unloaded", cx);
@@ -571,7 +577,7 @@ mod tests {
                 s.sessions[0]
                     .branches
                     .groups
-                    .contains(&(customers, db::COL))
+                    .contains(&(customers, dbhero_engine::COL))
             );
             assert!(v.tables[customers].loaded);
             assert!(s.tree.pending.is_none());

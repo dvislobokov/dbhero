@@ -335,7 +335,7 @@ mod tests {
         p.grid.pager_bottom = true;
         p.grid.read_only = true;
         Tab::Layout.reset(&mut p);
-        assert_eq!(p.page_size, crate::db::LIMIT);
+        assert_eq!(p.page_size, dbhero_engine::LIMIT);
         assert!(!p.compact && !p.grid.pager_bottom);
         assert!(p.light && p.grid.read_only);
         assert!(p.show_saved_connections);

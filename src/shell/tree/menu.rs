@@ -1,6 +1,8 @@
 use super::*;
-use crate::i18n as tr;
-use crate::{Document, Source, admin::Request, db::access::Target};
+use crate::{Document, Source, admin::Request};
+use dbhero_core::i18n as tr;
+use dbhero_editor::DefinitionHost;
+use dbhero_engine::access::Target;
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -36,7 +38,7 @@ enum Action {
 fn table_schema(node: Node, v: &Workspace) -> Option<&str> {
     let dialect = v.source.dialect();
     let target = match node {
-        Root if dialect == crate::editor::Dialect::Sqlite => "main",
+        Root if dialect == dbhero_editor::Dialect::Sqlite => "main",
         Database if dialect.mysql() => v.catalog.namespace.database.as_str(),
         Schema(i) => &v.catalog.schemas.get(i)?.0,
         Folder(i, _) => {
@@ -48,17 +50,17 @@ fn table_schema(node: Node, v: &Workspace) -> Option<&str> {
         }
         _ => return None,
     };
-    db::create::supports(dialect, target).then_some(target)
+    dbhero_engine::create::supports(dialect, target).then_some(target)
 }
 
 // Tables whose columns can become source-code models, with a dialog title.
 fn model_scope(node: Node, v: &Workspace) -> Option<(String, Vec<usize>)> {
-    use crate::editor::Dialect;
+    use dbhero_editor::Dialect;
     let dialect = v.source.dialect();
     if matches!(dialect, Dialect::Mongo | Dialect::Redis) {
         return None;
     }
-    let all = |keep: &dyn Fn(&crate::db::Table) -> bool| -> Vec<usize> {
+    let all = |keep: &dyn Fn(&dbhero_engine::Table) -> bool| -> Vec<usize> {
         (0..v.tables.len())
             .filter(|&i| keep(&v.tables[i]))
             .collect()
@@ -85,7 +87,7 @@ fn model_scope(node: Node, v: &Workspace) -> Option<(String, Vec<usize>)> {
 
 fn privilege_target(node: Node, v: &Workspace) -> Option<Target> {
     let d = v.source.dialect();
-    if !db::access::supports(d) {
+    if !dbhero_engine::access::supports(d) {
         return None;
     }
     match node {
@@ -110,24 +112,27 @@ fn alter_target(node: Node, v: &Workspace) -> Option<Request> {
     let table = v.tables.get(i)?;
     if table.view
         || table.relation != "Tables"
-        || !db::create::supports(v.source.dialect(), &table.schema)
+        || !dbhero_engine::create::supports(v.source.dialect(), &table.schema)
     {
         return None;
     }
     if let Group(_, g) | Member(_, g, ..) = node
-        && !matches!(table.groups.get(g)?.title, db::COL | db::IDX)
+        && !matches!(
+            table.groups.get(g)?.title,
+            dbhero_engine::COL | dbhero_engine::IDX
+        )
     {
         return None;
     }
     Some(Request::Table(
-        db::diagram::TableId::new(&table.schema, &table.name),
+        dbhero_engine::diagram::TableId::new(&table.schema, &table.name),
         node.member(table),
     ))
 }
 
-fn diagram_scope(node: Node, v: &Workspace) -> Option<db::diagram::Scope> {
-    use db::diagram::{Scope as DiagramScope, TableId};
-    if v.source.dialect() == crate::editor::Dialect::Redis {
+fn diagram_scope(node: Node, v: &Workspace) -> Option<dbhero_engine::diagram::Scope> {
+    use dbhero_engine::diagram::{Scope as DiagramScope, TableId};
+    if v.source.dialect() == dbhero_editor::Dialect::Redis {
         return None;
     }
     match node {
@@ -139,7 +144,10 @@ fn diagram_scope(node: Node, v: &Workspace) -> Option<db::diagram::Scope> {
         Table(i) | Group(i, _) | Member(i, ..) if !v.tables.get(i)?.view => {
             let t = &v.tables[i];
             if let Group(_, g) | Member(_, g, ..) = node
-                && !matches!(t.groups.get(g)?.title, db::KEY | db::FK | db::REFS)
+                && !matches!(
+                    t.groups.get(g)?.title,
+                    dbhero_engine::KEY | dbhero_engine::FK | dbhero_engine::REFS
+                )
             {
                 return None;
             }
@@ -173,7 +181,10 @@ impl Shell {
             // Resolve table matches lazily, only when opening a context menu.
             let node = if let Hit(i) = node
                 && let Some(hit) = v.catalog.hit(i)
-                && matches!(hit.kind, db::search::Kind::Table | db::search::Kind::View)
+                && matches!(
+                    hit.kind,
+                    dbhero_engine::search::Kind::Table | dbhero_engine::search::Kind::View
+                )
                 && let Some(table) = hit.table_index(&v.tables)
             {
                 Table(table)
@@ -255,7 +266,7 @@ impl Shell {
                 menu = menu.item(item(tr::export_models_menu(), Models));
             }
             let dialect = v.source.dialect();
-            if dialect == crate::editor::Dialect::Redis
+            if dialect == dbhero_editor::Dialect::Redis
                 && matches!(node, Root | Database | Extra(_))
             {
                 menu = menu.item(sql(
@@ -265,7 +276,7 @@ impl Shell {
                 ));
             }
             let redis_key = |mut menu: PopupMenu, name: &str, detail: &str, action| {
-                let key = crate::editor::redis::Key::new(name, detail);
+                let key = dbhero_editor::redis::Key::new(name, detail);
                 let template = |title, text| sql(title, name.to_owned(), text);
                 menu = menu
                     .item(item(tr::redis_open(), action))
@@ -278,7 +289,7 @@ impl Shell {
                     .item(template(tr::redis_remove(), format!("UNLINK {name}")))
                     .item(copy(tr::copy_name(), name.to_owned()))
             };
-            if db::access::supports(dialect)
+            if dbhero_engine::access::supports(dialect)
                 && matches!(node, Root | Database | DatabaseObjects | ServerObjects)
             {
                 let label = if dialect.mysql() {
@@ -312,7 +323,10 @@ impl Shell {
                         .item(item(tr::database_console(), New))
                         .item(item(tr::refresh_catalog(), Reload))
                         .item(copy(tr::copy_database(), v.source.label()));
-                    if v.catalog.monitoring.has(db::stats::Report::Sessions) {
+                    if v.catalog
+                        .monitoring
+                        .has(dbhero_engine::stats::Report::Sessions)
+                    {
                         menu = menu.item(item(tr::open_sessions(), Definition));
                     }
                 }
@@ -331,7 +345,7 @@ impl Shell {
                         tr::copy_select(),
                         v.catalog
                             .monitoring
-                            .sql(db::stats::Report::Sessions, 60, None)
+                            .sql(dbhero_engine::stats::Report::Sessions, 60, None)
                             .unwrap_or_default(),
                     ));
                 }
@@ -379,12 +393,18 @@ impl Shell {
                         let (member, detail) = &group.items[n];
                         name = member.clone();
                         target = format!("{full}.{}", v.source.ident(member));
-                        if group.title == db::COL {
+                        if group.title == dbhero_engine::COL {
                             let ident = v.source.ident(member);
-                            select = if dialect == crate::editor::Dialect::Mongo {
-                                format!("{full}.find({{}}, {{{ident}: 1}}).limit({});", db::LIMIT)
-                            } else if dialect == crate::editor::Dialect::Cassandra {
-                                format!("SELECT {ident} FROM {full}\nLIMIT {};", db::LIMIT)
+                            select = if dialect == dbhero_editor::Dialect::Mongo {
+                                format!(
+                                    "{full}.find({{}}, {{{ident}: 1}}).limit({});",
+                                    dbhero_engine::LIMIT
+                                )
+                            } else if dialect == dbhero_editor::Dialect::Cassandra {
+                                format!(
+                                    "SELECT {ident} FROM {full}\nLIMIT {};",
+                                    dbhero_engine::LIMIT
+                                )
                             } else {
                                 format!("SELECT {ident} FROM {full};")
                             };
@@ -393,11 +413,14 @@ impl Shell {
                             {
                                 menu = menu.item(item(tr::insert_identifier(), Insert));
                             }
-                            if dialect == crate::editor::Dialect::Mongo {
+                            if dialect == dbhero_editor::Dialect::Mongo {
                                 menu = menu.item(sql(
                                     tr::mongo_filter_console(),
                                     t.name.clone(),
-                                    format!("{full}.find({{{ident}: null}}).limit({});", db::LIMIT),
+                                    format!(
+                                        "{full}.find({{{ident}: null}}).limit({});",
+                                        dbhero_engine::LIMIT
+                                    ),
                                 ));
                             } else {
                                 menu = menu.item(sql(
@@ -427,9 +450,9 @@ impl Shell {
                     if !t.view
                         && !matches!(
                             dialect,
-                            crate::editor::Dialect::Mongo
-                                | crate::editor::Dialect::Redis
-                                | crate::editor::Dialect::Cassandra
+                            dbhero_editor::Dialect::Mongo
+                                | dbhero_editor::Dialect::Redis
+                                | dbhero_editor::Dialect::Cassandra
                         )
                     {
                         menu = menu.item(item(tr::gen_menu(), Generate));
@@ -437,7 +460,7 @@ impl Shell {
                     if !t.comment.is_empty() {
                         menu = menu.item(copy(tr::copy_table_comment(), t.comment.clone()));
                     }
-                    if dialect == crate::editor::Dialect::Ms {
+                    if dialect == dbhero_editor::Dialect::Ms {
                         menu = menu
                             .item(item(tr::script_console(), Script(false)))
                             .item(item(tr::copy_ddl(), Script(true)));
@@ -446,7 +469,7 @@ impl Shell {
                             .item(item(tr::open_ddl(), Ddl))
                             .item(copy(tr::copy_ddl(), t.ddl.clone()));
                     }
-                    let mongo = dialect == crate::editor::Dialect::Mongo;
+                    let mongo = dialect == dbhero_editor::Dialect::Mongo;
                     if mongo && !t.view {
                         menu = menu.item(sql(
                             tr::mongo_insert_console(),
@@ -485,11 +508,11 @@ impl Shell {
                     if let Some(Ok(page)) = v.catalog.groups.get(&k)
                         && let Some((name, detail)) = page.items.get(n)
                     {
-                        if k.1 == db::catalog::Category::RedisKeys {
+                        if k.1 == dbhero_engine::catalog::Category::RedisKeys {
                             return redis_key(menu, name, detail, Definition)
                                 .item(item(tr::refresh_list(), ReloadGroup));
                         }
-                        if dialect == crate::editor::Dialect::Ms {
+                        if dialect == dbhero_editor::Dialect::Ms {
                             menu = menu
                                 .item(item(tr::script_console(), Script(false)))
                                 .item(item(tr::copy_ddl(), Script(true)));
@@ -515,11 +538,11 @@ impl Shell {
                 }
                 Hit(i) => {
                     if let Some(hit) = v.catalog.hit(i) {
-                        if matches!(hit.kind, db::search::Kind::RedisKey) {
+                        if matches!(hit.kind, dbhero_engine::search::Kind::RedisKey) {
                             return redis_key(menu, &hit.name, &hit.detail, OpenHit);
                         }
                         menu = menu.item(item(tr::catalog_open_match(), OpenHit));
-                        if hit.object().is_some() && dialect == crate::editor::Dialect::Ms {
+                        if hit.object().is_some() && dialect == dbhero_editor::Dialect::Ms {
                             menu = menu
                                 .item(item(tr::script_console(), Script(false)))
                                 .item(item(tr::copy_ddl(), Script(true)));
@@ -527,7 +550,7 @@ impl Shell {
                         menu = menu.item(copy(tr::copy_name(), hit.name.clone()));
                         if let Some(table) = hit.table() {
                             let mut target = v.source.table_name(&hit.schema, table);
-                            if matches!(hit.kind, db::search::Kind::Column(_)) {
+                            if matches!(hit.kind, dbhero_engine::search::Kind::Column(_)) {
                                 target.push('.');
                                 target.push_str(&v.source.ident(&hit.name));
                             }
@@ -644,7 +667,7 @@ impl Shell {
                         let name = t.name.clone();
                         let trigger = node
                             .member(t)
-                            .filter(|(group, _)| *group == db::TRIGGER)
+                            .filter(|(group, _)| *group == dbhero_engine::TRIGGER)
                             .map(|(_, name)| name);
                         let title = format!("{}.{}", schema, trigger.as_ref().unwrap_or(&name));
                         v.object_script(
@@ -656,7 +679,7 @@ impl Shell {
                                     return Ok(table
                                         .groups
                                         .into_iter()
-                                        .filter(|g| g.title == db::TRIGGER)
+                                        .filter(|g| g.title == dbhero_engine::TRIGGER)
                                         .flat_map(|g| g.items)
                                         .find(|(name, _)| name == &trigger)
                                         .map(|(_, ddl)| ddl)
@@ -750,7 +773,7 @@ impl Shell {
                 }
                 if let Member(i, ..) = node {
                     self.sessions[s].view.update(cx, |v, cx| {
-                        if let Some((db::COL, name)) = node.member(&v.tables[i])
+                        if let Some((dbhero_engine::COL, name)) = node.member(&v.tables[i])
                             && let crate::Content::Sql(c) = &v.doc().content
                             && !c.show_history
                         {

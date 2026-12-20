@@ -38,7 +38,7 @@ impl Shell {
     pub(super) fn reload_saved(&mut self, cx: &mut Context<Self>) {
         self.saved.profiles = if self.preferences.show_saved_connections {
             profiles::list().unwrap_or_else(|e| {
-                tracing::warn!(error = %crate::logging::kind(&e), "Could not read saved connections");
+                tracing::warn!(error = %dbhero_engine::logging::kind(&e), "Could not read saved connections");
                 Vec::new()
             })
         } else {
@@ -127,7 +127,7 @@ impl Shell {
         let from = self.sessions[self.active].view.entity_id();
         let task = cx.background_executor().spawn(async move {
             let source = profile.prepare(&profile.read_secrets()?)?;
-            let catalog = catalog::Prepared::open(&source, &crate::db::Cancel::default())?;
+            let catalog = catalog::Prepared::open(&source, &dbhero_engine::Cancel::default())?;
             let history = history::History::load(&source);
             Ok::<_, anyhow::Error>((profile.name, source, catalog, history))
         });
@@ -143,7 +143,7 @@ impl Shell {
                     }
                     match result {
                         Err(e) => {
-                            tracing::warn!(error = %crate::logging::kind(&e), "Could not open saved connection");
+                            tracing::warn!(error = %dbhero_engine::logging::kind(&e), "Could not open saved connection");
                             s.saved.status.insert(id, Status::Failed(format!("{e:#}")));
                             cx.notify();
                         }

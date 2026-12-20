@@ -1,7 +1,7 @@
 //! Automatic recovery is per data source. It never contains database results or connection settings.
 use super::*;
-use crate::i18n as tr;
 use anyhow::{Context as _, Result, ensure};
+use dbhero_core::i18n as tr;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -92,7 +92,8 @@ mod tests {
 
     #[test]
     fn table_rename_updates_recovery_but_preserves_custom_titles_and_sql() {
-        use crate::{Page, db::diagram::TableId};
+        use crate::Page;
+        use dbhero_engine::diagram::TableId;
         let before = TableId::new("app", "items");
         let after = TableId::new("app", "stock");
         let mut history = History::default();
@@ -406,7 +407,11 @@ pub(super) struct History {
     pub failed: bool,
 }
 impl History {
-    pub fn rename_table(&mut self, before: &db::diagram::TableId, after: &db::diagram::TableId) {
+    pub fn rename_table(
+        &mut self,
+        before: &dbhero_engine::diagram::TableId,
+        after: &dbhero_engine::diagram::TableId,
+    ) {
         for tab in Arc::make_mut(&mut self.closed) {
             match &mut tab.content {
                 Saved::Table { schema, table, .. }
@@ -444,7 +449,7 @@ impl History {
             },
             Err(e) => {
                 tracing::warn!(
-                    error = crate::logging::kind(&e),
+                    error = dbhero_engine::logging::kind(&e),
                     "История вкладок недоступна"
                 );
                 Self {
@@ -585,7 +590,7 @@ impl Workspace {
             let _ = this.update(cx, |s, cx| {
                 if let Err(e) = &result {
                     tracing::warn!(
-                        error = crate::logging::kind(e),
+                        error = dbhero_engine::logging::kind(e),
                         "Ошибка автосохранения вкладок"
                     );
                 }

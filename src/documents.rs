@@ -1,5 +1,5 @@
 use super::*;
-use crate::i18n as tr;
+use dbhero_core::i18n as tr;
 use gpui_component::{
     IconName,
     button::{Button, ButtonVariants},
@@ -9,7 +9,7 @@ use gpui_component::{
 use std::{collections::HashMap, path::PathBuf};
 
 pub struct Console {
-    pub session: db::console::Session,
+    pub session: dbhero_engine::console::Session,
     pub validation: Option<Task<()>>,
     pub schema: Option<String>,
     pub schema_revision: u64,
@@ -33,7 +33,7 @@ pub struct Document {
     pub name: String,
     pub pinned: bool,
     pub content: Content,
-    pub output: results::Output,
+    pub output: dbhero_grid::Output,
     pub job: Option<run::Job>,
     pub member_focus: Option<(&'static str, String)>,
     pub scroll_to_member: std::cell::Cell<bool>,
@@ -45,7 +45,7 @@ impl Document {
         id: usize,
         name: String,
         sql: String,
-        dialect: crate::editor::Dialect,
+        dialect: dbhero_editor::Dialect,
         w: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Self {
@@ -57,7 +57,7 @@ impl Document {
                 .line_number(true)
                 .rows(6)
                 .default_value(sql.clone());
-            editor::attach(&mut input, view, id);
+            dbhero_editor::attach(&mut input, view, id);
             input
         });
         cx.subscribe_in(&editor, w, move |s, input, event: &InputEvent, w, cx| {
@@ -97,7 +97,7 @@ impl Document {
                 saved: sql,
                 dirty: false,
             })),
-            output: results::Output::new(w, cx),
+            output: dbhero_grid::Output::new(w, cx),
             job: None,
             member_focus: None,
             scroll_to_member: Default::default(),
@@ -117,7 +117,7 @@ impl Document {
             name: format!("{}.{}", table.schema, table.name),
             pinned: false,
             content: Content::Table { index, page },
-            output: results::Output::new(w, cx),
+            output: dbhero_grid::Output::new(w, cx),
             job: None,
             member_focus: None,
             scroll_to_member: Default::default(),
@@ -130,7 +130,7 @@ impl Document {
             name: tr::statistics().into(),
             pinned: false,
             content: Content::Monitor(Box::default()),
-            output: results::Output::new(w, cx),
+            output: dbhero_grid::Output::new(w, cx),
             job: None,
             member_focus: None,
             scroll_to_member: Default::default(),
@@ -140,7 +140,7 @@ impl Document {
     pub fn is_sql(&self) -> bool {
         matches!(self.content, Content::Sql(_))
     }
-    pub fn session_status(&self) -> Option<db::console::Status> {
+    pub fn session_status(&self) -> Option<dbhero_engine::console::Status> {
         let Content::Sql(console) = &self.content else {
             return None;
         };
@@ -327,7 +327,7 @@ impl Workspace {
         &mut self,
         index: usize,
         requested: Option<Page>,
-        browse: Option<db::browse::Browse>,
+        browse: Option<dbhero_engine::browse::Browse>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -887,7 +887,7 @@ impl Workspace {
             .gap_1()
             .pr_2()
             .flex_none()
-            .bg(ui::panel_tint(p.panel, cx))
+            .bg(dbhero_ui::panel_tint(p.panel, cx))
             .border_b_1()
             .border_color(p.line)
             .child(tabs)

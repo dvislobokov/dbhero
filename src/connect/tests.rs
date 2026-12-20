@@ -92,7 +92,7 @@ fn redis_acl_database_and_tls(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-7", cx);
     let src = draft(&manager, cx);
-    assert_eq!(src.dialect(), crate::editor::Dialect::Redis);
+    assert_eq!(src.dialect(), dbhero_editor::Dialect::Redis);
     assert_eq!(src.endpoint(), "localhost:6379");
     assert_eq!(src.label(), "0");
     assert!(matches!(src,Source::Driver(p) if p.options.tls==Tls::VerifyFull));
@@ -108,7 +108,7 @@ fn mongo_uses_direct_endpoint_and_auth_source(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-5", cx);
     let src = draft(&manager, cx);
-    assert_eq!(src.dialect(), crate::editor::Dialect::Mongo);
+    assert_eq!(src.dialect(), dbhero_editor::Dialect::Mongo);
     assert_eq!(src.endpoint(), "localhost:27017");
     assert_eq!(src.label(), "test");
     assert!(
@@ -126,7 +126,7 @@ fn cassandra_keyspace_and_tls(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-9", cx);
     let driver = draft(&manager, cx);
-    assert_eq!(driver.dialect(), crate::editor::Dialect::Cassandra);
+    assert_eq!(driver.dialect(), dbhero_editor::Dialect::Cassandra);
     assert_eq!(driver.label(), "system");
     assert_eq!(driver.endpoint(), "localhost:9042");
     click("connection-tab-1", cx);
@@ -141,7 +141,7 @@ fn compatible_presets_fill_defaults(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("preset-cockroachdb", cx);
     let src = draft(&manager, cx);
-    assert_eq!(src.dialect(), crate::editor::Dialect::Pg);
+    assert_eq!(src.dialect(), dbhero_editor::Dialect::Pg);
     assert_eq!(src.endpoint(), "localhost:26257");
     manager.read_with(cx, |m, cx| {
         let value = |key| m.form.field(key).read(cx).value().to_string();
@@ -221,7 +221,7 @@ fn clickhouse_uses_https_and_preserves_a_custom_port(cx: &mut TestAppContext) {
     let (manager, cx) = setup(cx);
     click("driver-8", cx);
     let ch = draft(&manager, cx);
-    assert_eq!(ch.dialect(), crate::editor::Dialect::ClickHouse);
+    assert_eq!(ch.dialect(), dbhero_editor::Dialect::ClickHouse);
     assert_eq!(ch.endpoint(), "localhost:8443");
     assert_eq!(ch.label(), "default");
     click("connection-tab-1", cx);
@@ -265,7 +265,7 @@ fn duckdb_is_a_file_profile(cx: &mut TestAppContext) {
         );
         let src = profile.prepare(&secrets).unwrap();
         assert!(matches!(src, Source::DuckDb(_)));
-        assert_eq!(src.dialect(), crate::editor::Dialect::DuckDb);
+        assert_eq!(src.dialect(), dbhero_editor::Dialect::DuckDb);
     });
 }
 

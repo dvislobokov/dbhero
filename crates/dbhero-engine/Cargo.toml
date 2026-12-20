@@ -1,0 +1,58 @@
+[package]
+name = "dbhero-engine"
+version = "0.1.9"
+edition = "2024"
+
+[features]
+default = ["all"]
+all = ["duckdb", "mongo", "redis", "cassandra", "clickhouse", "odbc"]
+duckdb = ["dep:duckdb"]
+mongo = ["dep:mongodb", "dep:bson"]
+redis = ["dep:redis"]
+cassandra = ["dep:scylla"]
+clickhouse = ["dep:reqwest"]
+odbc = ["dep:odbc-api"]
+test-support = []
+
+[dependencies]
+anyhow = "1"
+bigdecimal = "0.4"
+bytes = "1"
+bson = { version = "3.1", features = ["serde_json-1"], optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dbhero-core = { path = "../dbhero-core" }
+dbhero-sql = { path = "../dbhero-sql" }
+duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet", "json"], optional = true }
+futures-util = "0.3"
+mongodb = { version = "3.11", default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls"], optional = true }
+mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
+num-bigint = "0.4"
+odbc-api = { version = "30.1", default-features = false, features = ["odbc_version_3_80"], optional = true }
+p12-keystore = "0.4"
+pkcs8 = { version = "0.11", features = ["encryption", "pem"] }
+postgres = { version = "0.19", features = ["with-serde_json-1"] }
+redis = { version = "1.8.5", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-insecure"], optional = true }
+reqwest = { package = "zed-reqwest", version = "0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"], optional = true }
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits", "functions"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+scylla = { version = "1.10", default-features = false, features = ["rustls-023", "chrono-04", "bigdecimal-04", "num-bigint-04"], optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+sha2 = "0.10"
+sqlparser = "0.64"
+tempfile = "3"
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls", "chrono"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["winauth"] }
+

@@ -2,10 +2,11 @@ use super::{
     Session, Shell,
     databases::{Intent, Opening},
 };
-use crate::i18n as tr;
-use crate::{Page, Workspace, browser, catalog, db, ui::*};
+use crate::{Page, Workspace, browser, catalog};
 use catalog::{Branch, Request, Scope};
-use db::catalog::{Category, PAGE_SIZE};
+use dbhero_core::i18n as tr;
+use dbhero_engine::catalog::{Category, PAGE_SIZE};
+use dbhero_ui::*;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Sizable,
@@ -60,7 +61,7 @@ impl Branches {
         if let Some(i) = view.current {
             b.schemas.insert(view.tables[i].schema.clone());
             b.tables.insert(i);
-            b.groups.insert((i, db::COL));
+            b.groups.insert((i, dbhero_engine::COL));
         } else if let Some((schema, _)) = view.catalog.schemas.first() {
             b.schemas.insert(schema.clone());
         }
@@ -198,7 +199,7 @@ enum Node {
     Hit(usize),
 }
 impl Node {
-    fn member(&self, table: &crate::db::Table) -> Option<(&'static str, String)> {
+    fn member(&self, table: &dbhero_engine::Table) -> Option<(&'static str, String)> {
         let Member(_, g, n) = *self else { return None };
         let group = table.groups.get(g)?;
         Some((group.title, group.items.get(n)?.0.clone()))
@@ -250,7 +251,14 @@ impl Rows {
             },
         )
     }
-    fn details(&mut self, s: usize, tables: &[db::Table], b: &Branches, i: usize, search: bool) {
+    fn details(
+        &mut self,
+        s: usize,
+        tables: &[dbhero_engine::Table],
+        b: &Branches,
+        i: usize,
+        search: bool,
+    ) {
         let t = &tables[i];
         if !t.loaded {
             if !search {
@@ -268,7 +276,7 @@ impl Rows {
     fn folder(
         &mut self,
         s: usize,
-        tables: &[db::Table],
+        tables: &[dbhero_engine::Table],
         b: &Branches,
         range: Range<usize>,
         filter: Option<&str>,
@@ -387,7 +395,7 @@ impl Rows {
         if remote && !b.database && q.is_empty() {
             return;
         }
-        let kinds = v.source.dialect().catalog_kinds();
+        let kinds = dbhero_engine::catalog::kinds(v.source.dialect());
         let flat = flat_schema(v);
         for (i, (schema, _)) in v.catalog.schemas.iter().enumerate() {
             if !flat {
@@ -410,7 +418,9 @@ impl Rows {
         if v.source.pg() {
             self.section(s, session, Scope::Database, filter, cx);
             let all = filter.is_empty() || tr::virtual_views().to_lowercase().contains(filter);
-            if v.catalog.monitoring.has(db::stats::Report::Sessions)
+            if v.catalog
+                .monitoring
+                .has(dbhero_engine::stats::Report::Sessions)
                 && (all || tr::sessions().to_lowercase().contains(filter))
             {
                 self.push(s, VirtualViews, 1);
@@ -509,7 +519,7 @@ pub(super) struct Tree {
     prefix_mode: bool,
     delay: Option<Task<()>>,
     pub(super) enter_waiting: bool,
-    pending: Option<(EntityId, db::search::Hit)>,
+    pending: Option<(EntityId, dbhero_engine::search::Hit)>,
 }
 impl Tree {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>) -> Self {
@@ -781,7 +791,7 @@ impl Shell {
                     2 + sublevel,
                     Some(!b.folded.contains(&i) || searching),
                     "folder",
-                    db::label(v.tables[i].relation).to_owned(),
+                    dbhero_engine::label(v.tables[i].relation).to_owned(),
                 )
             }
             Table(i) => {
@@ -811,16 +821,16 @@ impl Shell {
                     4 + sublevel,
                     Some(b.groups.contains(&(i, group.title)) || searching),
                     browser::symbol(group.title),
-                    db::label(group.title).into(),
+                    dbhero_engine::label(group.title).into(),
                 )
             }
             Member(i, g, n) => {
                 let group = &v.tables[i].groups[g];
                 let (name, detail) = &group.items[n];
-                if matches!(group.title, db::COL | db::FK) {
+                if matches!(group.title, dbhero_engine::COL | dbhero_engine::FK) {
                     info = detail.clone();
                 }
-                let icon = if group.title == db::COL {
+                let icon = if group.title == dbhero_engine::COL {
                     if detail.ends_with("· PK") {
                         "key"
                     } else {
@@ -1100,7 +1110,7 @@ impl Shell {
     fn show_sessions(&mut self, s: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.select(s, w, cx);
         self.sessions[s].view.update(cx, |v, cx| {
-            v.open_monitor(Some(db::stats::Report::Sessions), w, cx)
+            v.open_monitor(Some(dbhero_engine::stats::Report::Sessions), w, cx)
         });
     }
     fn click(
@@ -1184,14 +1194,14 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{Branches, Node::*, Rows, db};
+    use super::{Branches, Node::*, Rows};
     #[test]
     fn refresh_follows_names_when_schema_and_folder_indices_change() {
         use super::{
             Category, Scope,
             catalog::{Remap, State},
         };
-        let table = |schema: &str, name: &str, relation| db::Table {
+        let table = |schema: &str, name: &str, relation| dbhero_engine::Table {
             schema: schema.into(),
             name: name.into(),
             relation,
@@ -1215,17 +1225,30 @@ mod tests {
         b.expand_schema("a");
         b.expand_schema("q");
         b.tables.extend([0, 1, 2]);
-        b.groups.extend([(0, db::KEY), (2, db::COL)]);
+        b.groups
+            .extend([(0, dbhero_engine::KEY), (2, dbhero_engine::COL)]);
         b.folded.insert(3);
         b.extra.insert((Scope::Schema(1), Category::Functions));
         b.extra.insert((Scope::Schema(0), Category::Types));
-        let index = crate::editor::Index::new(&db::Source::demo(), &old, &before);
+        let scope = dbhero_editor::IndexScope::new(
+            before.namespace.path.clone(),
+            before
+                .schemas
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+            before.siblings.clone(),
+        );
+        let index = dbhero_editor::Index::new(&dbhero_engine::Source::demo(), &old, &scope);
         let positions = Remap::positions(&index, &new);
         b.sync(&Remap::new(&before, &old, &after, &new, positions), &after);
         assert!(b.root && b.database && b.schemas.contains("q"));
         assert!(!b.schemas.contains("a"));
         assert_eq!(b.tables.into_iter().collect::<Vec<_>>(), [1]);
-        assert_eq!(b.groups.into_iter().collect::<Vec<_>>(), [(1, db::COL)]);
+        assert_eq!(
+            b.groups.into_iter().collect::<Vec<_>>(),
+            [(1, dbhero_engine::COL)]
+        );
         assert_eq!(b.folded.into_iter().collect::<Vec<_>>(), [2]);
         assert_eq!(
             b.extra.into_iter().collect::<Vec<_>>(),
@@ -1234,11 +1257,13 @@ mod tests {
     }
     #[test]
     fn large_folder_uses_runs_and_preserves_session_boundaries() {
-        let mut tables: Vec<_> = (0..100_000).map(|_| db::Table::default()).collect();
+        let mut tables: Vec<_> = (0..100_000)
+            .map(|_| dbhero_engine::Table::default())
+            .collect();
         let mid = 50_000;
         tables[mid].loaded = true;
-        tables[mid].groups.push(db::Group {
-            title: db::COL,
+        tables[mid].groups.push(dbhero_engine::Group {
+            title: dbhero_engine::COL,
             items: vec![("field".into(), String::new()); 1000],
         });
         let mut b = Branches::default();
@@ -1249,7 +1274,7 @@ mod tests {
         assert_eq!(rows.runs.len(), 3);
         assert_eq!(rows.at(100_001), (0, Table(99_999)));
         b.tables.insert(mid);
-        b.groups.insert((mid, db::COL));
+        b.groups.insert((mid, dbhero_engine::COL));
         let mut rows = Rows::default();
         rows.push(0, Root, 1);
         rows.folder(0, &tables, &b, 0..tables.len(), None);
@@ -1290,7 +1315,7 @@ mod tests {
     #[test]
     fn search_keeps_absolute_indices_for_context_menu() {
         let tables: Vec<_> = (0..300)
-            .map(|i| db::Table {
+            .map(|i| dbhero_engine::Table {
                 name: format!("table_{i}"),
                 ..Default::default()
             })

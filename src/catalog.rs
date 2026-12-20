@@ -1,6 +1,6 @@
 use super::*;
-use crate::i18n as tr;
-use db::catalog::{Category, Entries};
+use dbhero_core::i18n as tr;
+use dbhero_engine::catalog::{Category, Entries};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
@@ -14,14 +14,14 @@ use cache::Detail;
 pub struct Prepared {
     pub tables: Vec<Table>,
     pub state: State,
-    pub language: std::sync::Arc<editor::Index>,
+    pub language: std::sync::Arc<dbhero_editor::Index>,
     pub preferred: Option<usize>,
 }
 
 impl Prepared {
     // A console only needs a connection. Initial introspection can fail even
     // for a valid login. On refresh, keep the old catalog on any error.
-    pub fn open(source: &Source, cancel: &db::Cancel) -> anyhow::Result<Self> {
+    pub fn open(source: &Source, cancel: &dbhero_engine::Cancel) -> anyhow::Result<Self> {
         let result = source.catalog_cancel(cancel);
         cancel.check()?;
         Self::from_initial_catalog(source, result)
@@ -29,18 +29,18 @@ impl Prepared {
 
     fn from_initial_catalog(
         source: &Source,
-        result: anyhow::Result<db::Catalog>,
+        result: anyhow::Result<dbhero_engine::Catalog>,
     ) -> anyhow::Result<Self> {
         let error = match result {
             Ok(catalog) => return Ok(Self::new(source, catalog)),
             Err(error) => error,
         };
-        let Some(db::CatalogUnavailable(namespace)) = error.downcast_ref() else {
+        let Some(dbhero_engine::CatalogUnavailable(namespace)) = error.downcast_ref() else {
             return Err(error);
         };
         let mut prepared = Self::new(
             source,
-            db::Catalog {
+            dbhero_engine::Catalog {
                 namespace: namespace.clone(),
                 ..Default::default()
             },
@@ -49,8 +49,8 @@ impl Prepared {
         Ok(prepared)
     }
 
-    pub fn new(source: &Source, catalog: db::Catalog) -> Self {
-        let db::Catalog {
+    pub fn new(source: &Source, catalog: dbhero_engine::Catalog) -> Self {
+        let dbhero_engine::Catalog {
             tables,
             schemas,
             namespace,
@@ -70,7 +70,12 @@ impl Prepared {
                         || !matches!(t.schema.as_str(), "pg_catalog" | "information_schema")
                 })
             });
-        let language = editor::Index::new(source, &tables, &state);
+        let scope = dbhero_editor::IndexScope::new(
+            state.namespace.path.clone(),
+            state.schemas.iter().map(|(name, _)| name.clone()).collect(),
+            state.siblings.clone(),
+        );
+        let language = dbhero_editor::Index::new(source, &tables, &scope);
         Self {
             tables,
             state,
@@ -92,9 +97,9 @@ pub enum Scope {
 impl Scope {
     pub fn pg_categories(self) -> &'static [Category] {
         match self {
-            Self::Schema(_) => db::catalog::PG,
-            Self::Database => db::catalog::PG_DATABASE,
-            Self::Server => db::catalog::PG_SERVER,
+            Self::Schema(_) => dbhero_engine::catalog::PG,
+            Self::Database => dbhero_engine::catalog::PG_DATABASE,
+            Self::Server => dbhero_engine::catalog::PG_SERVER,
         }
     }
     pub fn name(self, state: &State) -> Option<&str> {
@@ -116,7 +121,10 @@ pub struct Remap {
 }
 
 impl Remap {
-    pub(crate) fn positions(old: &editor::Index, new_tables: &[Table]) -> Vec<Option<usize>> {
+    pub(crate) fn positions(
+        old: &dbhero_editor::Index,
+        new_tables: &[Table],
+    ) -> Vec<Option<usize>> {
         let by_name: HashMap<_, _> = new_tables
             .iter()
             .enumerate()
@@ -197,40 +205,40 @@ pub(crate) enum Request {
 }
 enum Reply {
     Refresh(Box<Prepared>, Vec<Option<usize>>),
-    Search(db::search::Page),
+    Search(dbhero_engine::search::Page),
     Table(Table),
     Group(Entries),
-    Count(db::catalog::Counts),
+    Count(dbhero_engine::catalog::Counts),
 }
 
 pub struct Lookup {
     pub prefix: String,
     pub page: usize,
-    pub result: Option<Result<db::search::Page, String>>,
+    pub result: Option<Result<dbhero_engine::search::Page, String>>,
 }
 
 #[derive(Default)]
 pub struct State {
     pub lookup: Option<Lookup>,
-    pub monitoring: db::stats::Access,
-    pub namespace: db::Namespace,
+    pub monitoring: dbhero_engine::stats::Access,
+    pub namespace: dbhero_engine::Namespace,
     pub siblings: Vec<String>,
     pub revision: usize,
     pub refresh_error: Option<String>,
     pub schemas: Vec<(String, Range<usize>)>,
     pub folders: Vec<Vec<Range<usize>>>,
     queue: VecDeque<Request>,
-    running: Option<db::Cancel>,
+    running: Option<dbhero_engine::Cancel>,
     cache: cache::Cache,
     renamed: HashSet<usize>,
     evicted: HashSet<Detail>,
     pages: HashMap<Branch, usize>,
     pub groups: HashMap<Branch, Result<Entries, String>>,
     pub errors: HashMap<usize, String>,
-    pub counts: HashMap<Scope, db::catalog::Counts>,
+    pub counts: HashMap<Scope, dbhero_engine::catalog::Counts>,
 }
 impl State {
-    pub fn hit(&self, index: usize) -> Option<&db::search::Hit> {
+    pub fn hit(&self, index: usize) -> Option<&dbhero_engine::search::Hit> {
         self.lookup
             .as_ref()?
             .result
@@ -289,7 +297,9 @@ impl State {
     }
     fn pending(&self) -> impl Iterator<Item = &Request> {
         self.queue.iter().skip(usize::from(
-            self.running.as_ref().is_some_and(db::Cancel::requested),
+            self.running
+                .as_ref()
+                .is_some_and(dbhero_engine::Cancel::requested),
         ))
     }
     fn queued(&self, request: Request) -> bool {
@@ -377,8 +387,8 @@ impl Workspace {
 
     pub fn table_modified(
         &mut self,
-        before: &db::diagram::TableId,
-        after: &db::diagram::TableId,
+        before: &dbhero_engine::diagram::TableId,
+        after: &dbhero_engine::diagram::TableId,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -571,7 +581,7 @@ impl Workspace {
         let Some(&request) = self.catalog.queue.front() else {
             return;
         };
-        let cancel = db::Cancel::default();
+        let cancel = dbhero_engine::Cancel::default();
         self.catalog.running = Some(cancel.clone());
         let source = self.source.clone();
         let (schema, name) = match request {
@@ -727,7 +737,7 @@ mod tests {
     fn superseded_pages_and_refreshes_cancel_only_their_own_reader() {
         let key = (super::Scope::Database, Category::Languages);
         let mut state = State::default();
-        let token = super::db::Cancel::default();
+        let token = dbhero_engine::Cancel::default();
         assert!(state.enqueue(Request::Group(key, 0)));
         state.running = Some(token.clone());
         assert!(!state.enqueue(Request::Table(7)));
@@ -749,7 +759,7 @@ mod tests {
     fn only_latest_search_and_refresh_survive_rapid_input() {
         let mut state = State::default();
         assert!(state.enqueue(Request::Search));
-        let cancel = super::db::Cancel::default();
+        let cancel = dbhero_engine::Cancel::default();
         state.running = Some(cancel.clone());
         assert!(!state.enqueue(Request::Table(42)));
         for _ in 0..100 {
@@ -767,7 +777,7 @@ mod tests {
             [Request::Refresh]
         );
         state.queue.pop_front();
-        let refresh = super::db::Cancel::default();
+        let refresh = dbhero_engine::Cancel::default();
         state.running = Some(refresh.clone());
         assert!(!state.enqueue(Request::Refresh));
         assert!(refresh.requested());
@@ -779,10 +789,11 @@ mod tests {
 
     #[test]
     fn a_denied_catalog_keeps_the_console_database_but_a_failed_login_is_fatal() {
-        use super::{Prepared, db};
-        let source = db::Source::demo();
-        let namespace = db::Namespace::fixed("shop".into(), "main".into());
-        let error = anyhow::anyhow!("denied").context(db::CatalogUnavailable(namespace.clone()));
+        use super::Prepared;
+        let source = dbhero_engine::Source::demo();
+        let namespace = dbhero_engine::Namespace::fixed("shop".into(), "main".into());
+        let error =
+            anyhow::anyhow!("denied").context(dbhero_engine::CatalogUnavailable(namespace.clone()));
         let prepared = Prepared::from_initial_catalog(&source, Err(error)).unwrap();
         assert_eq!(prepared.state.namespace, namespace);
         assert!(prepared.tables.is_empty() && prepared.preferred.is_none());
@@ -801,9 +812,9 @@ mod tests {
 
     #[test]
     fn cancelled_metadata_does_not_open_a_file() {
-        let token = super::db::Cancel::default();
+        let token = dbhero_engine::Cancel::default();
         token.request();
-        let source = super::db::Source::demo();
+        let source = dbhero_engine::Source::demo();
         assert!(source.catalog_cancel(&token).is_err());
         assert!(source.describe_cancel("main", "customers", &token).is_err());
         assert!(

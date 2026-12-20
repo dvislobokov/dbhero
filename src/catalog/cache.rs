@@ -1,5 +1,5 @@
 //! Retain lightweight names for navigation. Only evict reloadable details.
-use super::{Branch, Table, VecDeque, db};
+use super::{Branch, Table, VecDeque};
 use std::mem::size_of;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -81,14 +81,14 @@ pub(super) fn table_bytes(t: &Table) -> usize {
     t.ddl.capacity()
         + t.comment.capacity()
         + strings(&t.primary)
-        + t.groups.capacity() * size_of::<db::Group>()
+        + t.groups.capacity() * size_of::<dbhero_engine::Group>()
         + t.groups.iter().map(|g| pairs(&g.items)).sum::<usize>()
-        + t.fields.capacity() * size_of::<db::edit::Field>()
+        + t.fields.capacity() * size_of::<dbhero_engine::edit::Field>()
         + t.fields
             .iter()
             .map(|f| f.name.capacity() + f.ty.capacity() + f.editor.heap_bytes())
             .sum::<usize>()
-        + t.links.capacity() * size_of::<db::Link>()
+        + t.links.capacity() * size_of::<dbhero_engine::Link>()
         + t.links
             .iter()
             .map(|l| {
@@ -97,7 +97,7 @@ pub(super) fn table_bytes(t: &Table) -> usize {
             .sum::<usize>()
 }
 
-pub(super) fn group_bytes(g: &db::catalog::Entries) -> usize {
+pub(super) fn group_bytes(g: &dbhero_engine::catalog::Entries) -> usize {
     size_of_val(g) + pairs(&g.items) + g.routine_bytes()
 }
 

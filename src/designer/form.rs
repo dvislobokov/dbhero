@@ -494,7 +494,7 @@ impl Builder<'_, '_> {
                             d.keys.remove(at);
                         }
                     } else if on {
-                        d.keys.push(db::create::Key {
+                        d.keys.push(dbhero_engine::create::Key {
                             primary: true,
                             columns: vec![name],
                             ..Default::default()

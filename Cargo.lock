@@ -1934,21 +1934,74 @@ name = "db-hero"
 version = "0.1.9"
 dependencies = [
  "anyhow",
+ "chrono",
+ "dbhero-core",
+ "dbhero-editor",
+ "dbhero-engine",
+ "dbhero-export",
+ "dbhero-grid",
+ "dbhero-palette",
+ "dbhero-sql",
+ "dbhero-ui",
+ "embed-resource",
+ "gpui",
+ "gpui-component",
+ "keyring",
+ "lsp-types",
+ "postgres",
+ "quick-xml",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tree-sitter-bash",
+ "tree-sitter-javascript",
+ "tree-sitter-sequel",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "dbhero-core"
+version = "0.1.9"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dbhero-editor"
+version = "0.1.9"
+dependencies = [
+ "anyhow",
+ "dbhero-core",
+ "dbhero-engine",
+ "dbhero-sql",
+ "dbhero-ui",
+ "gpui",
+ "gpui-component",
+ "lsp-types",
+ "serde_json",
+ "sqlformat",
+ "sqlparser",
+]
+
+[[package]]
+name = "dbhero-engine"
+version = "0.1.9"
+dependencies = [
+ "anyhow",
  "bigdecimal",
  "bson",
  "bytes",
  "chrono",
- "csv",
- "dbhero-palette",
- "dbhero-ui",
+ "dbhero-core",
+ "dbhero-sql",
  "duckdb",
- "embed-resource",
  "futures-util",
- "gpui",
- "gpui-component",
- "gpui-component-assets",
- "keyring",
- "lsp-types",
  "mongodb",
  "mysql",
  "num-bigint 0.4.8",
@@ -1956,10 +2009,8 @@ dependencies = [
  "p12-keystore",
  "pkcs8",
  "postgres",
- "quick-xml",
  "redis",
  "rusqlite",
- "rust_xlsxwriter",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
@@ -1967,7 +2018,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "sqlformat",
  "sqlparser",
  "tempfile",
  "tiberius",
@@ -1977,13 +2027,45 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
- "tree-sitter-bash",
- "tree-sitter-javascript",
- "tree-sitter-sequel",
  "uuid",
  "zed-reqwest",
  "zeroize",
+]
+
+[[package]]
+name = "dbhero-export"
+version = "0.1.9"
+dependencies = [
+ "anyhow",
+ "csv",
+ "dbhero-core",
+ "dbhero-engine",
+ "dbhero-sql",
+ "rust_xlsxwriter",
+ "serde_json",
+ "tempfile",
+ "uuid",
  "zip",
+]
+
+[[package]]
+name = "dbhero-grid"
+version = "0.1.9"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dbhero-core",
+ "dbhero-editor",
+ "dbhero-engine",
+ "dbhero-export",
+ "dbhero-sql",
+ "dbhero-ui",
+ "gpui",
+ "gpui-component",
+ "postgres",
+ "quick-xml",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1993,6 +2075,19 @@ dependencies = [
  "dbhero-ui",
  "gpui",
  "gpui-component",
+]
+
+[[package]]
+name = "dbhero-sql"
+version = "0.1.9"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dbhero-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

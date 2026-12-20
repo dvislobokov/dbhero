@@ -1,5 +1,5 @@
 use super::*;
-use crate::i18n as tr;
+use dbhero_core::i18n as tr;
 mod schema_actions;
 mod settings;
 pub(crate) use settings::Preferences;
@@ -70,7 +70,7 @@ impl Shell {
         }
         let preferences = loaded.unwrap_or_default();
         preferences.apply(cx);
-        ui::apply_backdrop(preferences.surface(), w, cx);
+        dbhero_ui::apply_backdrop(preferences.surface(), w, cx);
         let mut shell = Self::empty(preferences, settings_unreadable, w, cx);
         shell.demo(w, cx);
         if preferences.show_saved_connections {
@@ -361,7 +361,10 @@ impl Shell {
     }
     fn create_table(&mut self, s: usize, schema: String, w: &mut Window, cx: &mut Context<Self>) {
         if self.has_dialog()
-            || !db::create::supports(self.sessions[s].view.read(cx).source.dialect(), &schema)
+            || !dbhero_engine::create::supports(
+                self.sessions[s].view.read(cx).source.dialect(),
+                &schema,
+            )
         {
             return;
         }
@@ -552,7 +555,7 @@ impl Render for Shell {
                             w.remove_window()
                         }
                     }))
-                    .bg(ui::toolbar_tint(p.bar, cx))
+                    .bg(dbhero_ui::toolbar_tint(p.bar, cx))
                     .border_color(p.line)
                     .child(row().child(app_icon()).child(bold("DB Hero")))
                     .child(div().truncate().child(current.name.clone())),

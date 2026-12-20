@@ -1,6 +1,6 @@
 use super::*;
-use crate::i18n as tr;
 use anyhow::{Context as _, Result, ensure};
+use dbhero_core::i18n as tr;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn scripts_stay_in_their_source_language() {
         let dir = tempfile::tempdir().unwrap();
-        let ext = crate::editor::Dialect::Cassandra.script_extension();
+        let ext = dbhero_editor::Dialect::Cassandra.script_extension();
         let path = write_file(dir.path().join("notes"), ext, b"USE shop;", None).unwrap();
         assert_eq!(path.extension().unwrap(), "cql");
         assert_eq!(read_script(&path, ext).unwrap(), "USE shop;");

@@ -69,7 +69,7 @@ impl Dialog {
     }
 
     fn preview(&self, p: Palette) -> Div {
-        use db::{Kind, Temporal};
+        use dbhero_engine::{Kind, Temporal};
         let d = self.draft;
         let g = d.grid;
         let sample = col()
@@ -86,8 +86,8 @@ impl Dialog {
                 linear_color_stop(rgb(0x2877bb), if d.blur { 0. } else { 0.49 }),
                 linear_color_stop(rgb(0x8185bc), if d.blur { 1. } else { 0.50 }),
             );
-            let panel = ui::panel_surface(p.panel, d.surface());
-            let editor = ui::editor_surface(p.bg, d.surface());
+            let panel = dbhero_ui::panel_surface(p.panel, d.surface());
+            let editor = dbhero_ui::editor_surface(p.bg, d.surface());
             let tree = col()
                 .flex_none()
                 .w(relative(0.32))
@@ -128,17 +128,29 @@ impl Dialog {
                 .gap_1()
                 .child(
                     row()
-                        .child(div().text_color(ui::sql_keyword(d.light)).child("SELECT"))
+                        .child(
+                            div()
+                                .text_color(dbhero_ui::sql_keyword(d.light))
+                                .child("SELECT"),
+                        )
                         .child("id, city"),
                 )
                 .child(
                     row()
-                        .child(div().text_color(ui::sql_keyword(d.light)).child("FROM"))
+                        .child(
+                            div()
+                                .text_color(dbhero_ui::sql_keyword(d.light))
+                                .child("FROM"),
+                        )
                         .child("customers"),
                 )
                 .child(
                     row()
-                        .child(div().text_color(ui::sql_keyword(d.light)).child("LIMIT"))
+                        .child(
+                            div()
+                                .text_color(dbhero_ui::sql_keyword(d.light))
+                                .child("LIMIT"),
+                        )
                         .child("10;"),
                 );
             return sample
@@ -149,7 +161,7 @@ impl Dialog {
         if self.tab == Tab::Editor {
             let word = |sql: &str| {
                 div()
-                    .text_color(ui::sql_keyword(d.light))
+                    .text_color(dbhero_ui::sql_keyword(d.light))
                     .child(if d.uppercase {
                         sql.to_owned()
                     } else {
@@ -226,7 +238,7 @@ impl Dialog {
         .enumerate()
         {
             let timestamp = g.display(
-                &db::Cell::new(stamp, Kind::Text),
+                &dbhero_engine::Cell::new(stamp, Kind::Text),
                 Some(Temporal::TimestampWithZone),
             );
             table = table.child(
@@ -249,7 +261,7 @@ impl Dialog {
                     )
                     .child(cell(
                         0.15,
-                        g.display(&db::Cell::new(paid, Kind::Bool), None),
+                        g.display(&dbhero_engine::Cell::new(paid, Kind::Bool), None),
                     ))
                     .child(
                         cell(0.13, g.nulls.label().into())

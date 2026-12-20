@@ -10,14 +10,14 @@ use gpui_component::{
 impl documents::Console {
     // SQL can change the session's search path, including inside a transaction.
     // A choice made in the picker wins until this session applies it.
-    pub(super) fn live_namespace(&self) -> Option<db::Namespace> {
+    pub(super) fn live_namespace(&self) -> Option<dbhero_engine::Namespace> {
         self.session
             .status()
             .filter(|s| s.schema_revision == self.schema_revision)
             .map(|s| s.namespace)
     }
 
-    pub(super) fn completion_schema(&self, catalog: &db::Namespace) -> Option<String> {
+    pub(super) fn completion_schema(&self, catalog: &dbhero_engine::Namespace) -> Option<String> {
         match self.live_namespace() {
             Some(ns) if ns.path != catalog.path || self.schema.is_some() => ns.current,
             _ => self.schema.clone(),
@@ -61,12 +61,12 @@ impl Workspace {
         let resolved = ns
             .path
             .iter()
-            .map(|name| db::quote(name))
+            .map(|name| dbhero_engine::quote(name))
             .collect::<Vec<_>>()
             .join(" → ");
         if self.source.pg() {
             let path = pending
-                .map(db::quote)
+                .map(dbhero_engine::quote)
                 .unwrap_or_else(|| ns.configured.clone());
             detail.push_str(&format!("\nsearch_path = {path}"));
             if pending.is_none() {

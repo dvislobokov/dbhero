@@ -1,0 +1,40 @@
+2026-12-20T11:21:17.724485Z  INFO ThreadId(01) dbhero_engine::logging: Запуск DB Hero version="0.1.9" pid=25928
+2026-12-20T11:21:18.212480Z DEBUG ThreadId(01) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="catalog"
+2026-12-20T11:21:18.214614Z  INFO ThreadId(01) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="catalog" elapsed_ms=1 count=5
+2026-12-20T11:21:18.215941Z DEBUG ThreadId(02) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="console"
+2026-12-20T11:21:18.216434Z  INFO ThreadId(02) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="console" elapsed_ms=0 count=12
+2026-12-20T11:21:18.219058Z DEBUG ThreadId(03) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="describe"
+2026-12-20T11:21:18.219480Z DEBUG ThreadId(04) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="diagram"
+2026-12-20T11:21:18.219956Z  INFO ThreadId(03) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="describe" elapsed_ms=0 count=6
+2026-12-20T11:21:18.220950Z  INFO ThreadId(04) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="diagram" elapsed_ms=1 count=4
+2026-12-20T11:21:18.256173Z  INFO ThreadId(01) db_hero: Окно готово
+2026-12-20T12:19:56.831668Z  INFO ThreadId(01) dbhero_engine::logging: Запуск DB Hero version="0.1.9" pid=18924
+2026-12-20T12:19:57.308490Z DEBUG ThreadId(01) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="catalog"
+2026-12-20T12:19:57.310391Z  INFO ThreadId(01) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="catalog" elapsed_ms=1 count=5
+2026-12-20T12:19:57.311683Z DEBUG ThreadId(02) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="console"
+2026-12-20T12:19:57.312140Z  INFO ThreadId(02) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="console" elapsed_ms=0 count=12
+2026-12-20T12:19:57.314039Z DEBUG ThreadId(03) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="describe"
+2026-12-20T12:19:57.314385Z DEBUG ThreadId(04) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="diagram"
+2026-12-20T12:19:57.315240Z  INFO ThreadId(03) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="describe" elapsed_ms=1 count=6
+2026-12-20T12:19:57.316143Z  INFO ThreadId(04) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="diagram" elapsed_ms=1 count=4
+2026-12-20T12:19:57.353357Z  INFO ThreadId(01) db_hero: Окно готово
+2026-12-20T12:58:15.578671Z  INFO ThreadId(01) dbhero_engine::logging: Запуск DB Hero version="0.1.9" pid=24672
+2026-12-20T12:58:16.053296Z DEBUG ThreadId(01) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="catalog"
+2026-12-20T12:58:16.055117Z  INFO ThreadId(01) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="catalog" elapsed_ms=1 count=5
+2026-12-20T12:58:16.056506Z DEBUG ThreadId(02) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="console"
+2026-12-20T12:58:16.056978Z  INFO ThreadId(02) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="console" elapsed_ms=0 count=12
+2026-12-20T12:58:16.058904Z DEBUG ThreadId(03) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="describe"
+2026-12-20T12:58:16.059239Z DEBUG ThreadId(04) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="diagram"
+2026-12-20T12:58:16.060039Z  INFO ThreadId(03) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="describe" elapsed_ms=0 count=6
+2026-12-20T12:58:16.060915Z  INFO ThreadId(04) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="diagram" elapsed_ms=1 count=4
+2026-12-20T12:58:16.095585Z  INFO ThreadId(01) db_hero: Окно готово
+2026-12-20T13:17:52.532165Z  INFO ThreadId(01) dbhero_engine::logging: Запуск DB Hero version="0.1.9" pid=21712
+2026-12-20T13:17:53.005531Z DEBUG ThreadId(01) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="catalog"
+2026-12-20T13:17:53.007265Z  INFO ThreadId(01) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="catalog" elapsed_ms=1 count=5
+2026-12-20T13:17:53.009312Z DEBUG ThreadId(02) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="console"
+2026-12-20T13:17:53.009752Z  INFO ThreadId(02) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="console" elapsed_ms=0 count=12
+2026-12-20T13:17:53.011678Z DEBUG ThreadId(03) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="describe"
+2026-12-20T13:17:53.012023Z DEBUG ThreadId(04) dbhero_engine::logging: Начало операции engine="sqlite-demo" action="diagram"
+2026-12-20T13:17:53.012896Z  INFO ThreadId(03) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="describe" elapsed_ms=0 count=6
+2026-12-20T13:17:53.013751Z  INFO ThreadId(04) dbhero_engine::logging: Операция завершена engine="sqlite-demo" action="diagram" elapsed_ms=1 count=4
+2026-12-20T13:17:53.052514Z  INFO ThreadId(01) db_hero: Окно готово

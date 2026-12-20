@@ -1,7 +1,7 @@
 //! Command palette entries and the actions they run.
 use super::*;
+use dbhero_editor::Dialect::{Mongo, Redis};
 use dbhero_palette::Command;
-use editor::Dialect::{Mongo, Redis};
 use shell::{ShellAction, ShellRequest};
 
 fn hint(keys: &str) -> String {
@@ -165,7 +165,7 @@ impl Workspace {
             "rename" => self.command(self.doc().id, documents::Command::Rename, w, cx),
             "duplicate" => self.command(self.doc().id, documents::Command::Duplicate, w, cx),
             "monitor" => self.open_monitor(None, w, cx),
-            "er-diagram" => self.open_diagram(db::diagram::Scope::Database, w, cx),
+            "er-diagram" => self.open_diagram(dbhero_engine::diagram::Scope::Database, w, cx),
             "toggle-theme" => cx.emit(ShellRequest(ShellAction::ToggleTheme)),
             "settings" => cx.emit(ShellRequest(ShellAction::OpenSettings)),
             "density" => {

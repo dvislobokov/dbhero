@@ -1,0 +1,23 @@
+[package]
+name = "dbhero-editor"
+version = "0.1.9"
+edition = "2024"
+
+[features]
+test-support = ["dbhero-engine/test-support"]
+
+[dependencies]
+anyhow = "1"
+dbhero-core = { path = "../dbhero-core" }
+dbhero-engine = { path = "../dbhero-engine" }
+dbhero-sql = { path = "../dbhero-sql" }
+dbhero-ui = { path = "../dbhero-ui" }
+gpui = "0.2.2"
+gpui-component = { path = "../../vendor/gpui-component" }
+lsp-types = "0.97"
+serde_json = "1"
+sqlformat = "0.5"
+sqlparser = "0.64"
+
+[dev-dependencies]
+dbhero-engine = { path = "../dbhero-engine", features = ["test-support"] }

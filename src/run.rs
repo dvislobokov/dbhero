@@ -1,8 +1,8 @@
 //! Each tab owns one in-flight job. Reordering or closing a tab cannot redirect a reply.
 use super::*;
 mod journal;
-use db::Cancel;
-use editor::{Draft, Problem, Statement};
+use dbhero_editor::{Draft, Problem, Statement};
+use dbhero_engine::Cancel;
 pub use journal::Journal;
 use std::time::Duration;
 
@@ -196,7 +196,7 @@ impl Workspace {
             schema: c.schema.clone(),
         };
         if mode == Mode::Plan(true) {
-            let ms = self.source.dialect() == editor::Dialect::Ms;
+            let ms = self.source.dialect() == dbhero_editor::Dialect::Ms;
             let answer = w.prompt(
                 PromptLevel::Warning,
                 if ms {
@@ -347,7 +347,7 @@ impl Workspace {
                         && doc.job.as_ref().map(|job| job.start) == started
                     {
                         doc.finish_job(
-                            sets.first().and_then(results::Set::namespace),
+                            sets.first().and_then(dbhero_grid::Set::namespace),
                             error.is_some(),
                         );
                         if sets.is_empty() {
@@ -372,11 +372,11 @@ impl Workspace {
 
 pub(crate) fn execute_batch(
     source: &Source,
-    session: Option<&db::console::Session>,
+    session: Option<&dbhero_engine::console::Session>,
     statements: Vec<Statement>,
     cancel: &Cancel,
-    pages: Option<tokio::sync::mpsc::UnboundedSender<(usize, db::Grid)>>,
-) -> (Vec<results::Set>, Option<Problem>) {
+    pages: Option<tokio::sync::mpsc::UnboundedSender<(usize, dbhero_engine::Grid)>>,
+) -> (Vec<dbhero_grid::Set>, Option<Problem>) {
     let script = statements.len() > 1;
     let manual_plan = session.and_then(|s| s.status()).and_then(|s| s.showplan);
     let mut sets = std::collections::VecDeque::new();
@@ -386,10 +386,12 @@ pub(crate) fn execute_batch(
         let start = Instant::now();
         let request = std::mem::take(&mut statement.request);
         let result = if let Some(session) = session {
-            let preview = pages.as_ref().map(|sender| db::console::FirstPages {
-                base: next,
-                sender: sender.clone(),
-            });
+            let preview = pages
+                .as_ref()
+                .map(|sender| dbhero_engine::console::FirstPages {
+                    base: next,
+                    sender: sender.clone(),
+                });
             session.execute_streaming(source, &request, cancel, preview)
         } else {
             source.page(request, cancel).map(|grid| vec![grid])
@@ -400,7 +402,10 @@ pub(crate) fn execute_batch(
                 for mut grid in grids {
                     grid.result_index += base;
                     next = grid.result_index + 1;
-                    db::console::retain_result(&mut sets, results::Set::new(grid, start));
+                    dbhero_engine::console::retain_result(
+                        &mut sets,
+                        dbhero_grid::Set::new(grid, start),
+                    );
                 }
             }
             Err(error) => {
@@ -422,7 +427,7 @@ pub(crate) fn execute_batch(
 // the fixed directive. Never execute arbitrary trailing SQL after an error.
 fn restore_showplan(
     source: &Source,
-    session: Option<&db::console::Session>,
+    session: Option<&dbhero_engine::console::Session>,
     mut remaining: impl Iterator<Item = (usize, Statement)>,
     problem: &mut Problem,
 ) {
@@ -430,7 +435,7 @@ fn restore_showplan(
     let Some(mode) = session.status().and_then(|s| s.showplan) else {
         return;
     };
-    if remaining.any(|(_, stmt)| editor::context::showplan_off(&stmt.request.sql, mode))
+    if remaining.any(|(_, stmt)| dbhero_editor::context::showplan_off(&stmt.request.sql, mode))
         && let Err(error) = session.execute(
             source,
             &format!("SET {mode} OFF").into(),

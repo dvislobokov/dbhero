@@ -1,9 +1,9 @@
-use crate::db::{
+use anyhow::{Context, Result, ensure};
+use dbhero_core::i18n as tr;
+use dbhero_engine::{
     pg::Mode,
     server::{Engine, Options as ServerOptions},
 };
-use crate::i18n as tr;
-use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -50,7 +50,7 @@ pub enum Settings {
 }
 impl Settings {
     pub fn driver_id(&self) -> usize {
-        use crate::db::drivers::Engine as Net;
+        use dbhero_engine::drivers::Engine as Net;
         match self {
             Settings::Sqlite { .. } => 1,
             Settings::Duckdb { .. } => 10,
@@ -80,7 +80,7 @@ impl Settings {
         }
     }
     pub fn from_network(driver: usize, options: ServerOptions, auth_source: &str) -> Result<Self> {
-        use crate::db::drivers::Engine as Net;
+        use dbhero_engine::drivers::Engine as Net;
         match Engine::from_id(driver) {
             Some(Engine::Mysql) => return Ok(Settings::Mysql(options)),
             Some(Engine::Maria) => return Ok(Settings::Mariadb(options)),
@@ -303,8 +303,8 @@ impl Profile {
 }
 
 impl Profile {
-    pub fn prepare(&self, secrets: &Secrets) -> Result<crate::db::Source> {
-        use crate::db::{
+    pub fn prepare(&self, secrets: &Secrets) -> Result<dbhero_engine::Source> {
+        use dbhero_engine::{
             Source,
             pg::{Identity, Options},
         };
@@ -317,7 +317,7 @@ impl Profile {
             | Settings::Cassandra(_)
             | Settings::Clickhouse(_)) => {
                 let (options, auth_source) = settings.network().expect("network settings");
-                let engine = crate::db::drivers::Engine::from_id(settings.driver_id())
+                let engine = dbhero_engine::drivers::Engine::from_id(settings.driver_id())
                     .expect("network driver id");
                 match auth_source {
                     Some(auth_source) => engine.prepare_with_auth(
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn settings_driver_ids_and_network_roundtrip() {
-        use crate::db::server::Tls;
+        use dbhero_engine::server::Tls;
         let o = ServerOptions {
             host: "db.test".into(),
             database: "app".into(),
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn profile_json_shape_is_stable() -> Result<()> {
-        use crate::db::server::Tls;
+        use dbhero_engine::server::Tls;
         let o = ServerOptions {
             host: "db.test".into(),
             database: "app".into(),
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn network_profiles_bind_driver_and_endpoint_without_login() -> Result<()> {
-        use crate::db::server::Tls;
+        use dbhero_engine::server::Tls;
         let o = ServerOptions {
             host: "one.test".into(),
             database: "team".into(),
@@ -634,7 +634,7 @@ mod tests {
             let src = if let Some(engine) = Engine::from_id(driver) {
                 other.prepare(engine, &secrets.user, &secrets.password)?
             } else {
-                crate::db::drivers::Engine::from_id(driver)
+                dbhero_engine::drivers::Engine::from_id(driver)
                     .unwrap()
                     .prepare(&other, &secrets.user, &secrets.password)?
             };
@@ -665,7 +665,7 @@ mod tests {
             cfg!(windows)
         );
         options.shared_memory = true;
-        options.tls = crate::db::server::Tls::Disable;
+        options.tls = dbhero_engine::server::Tls::Disable;
         let local = Profile::new("Local".into(), Settings::Mssql(options));
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("databases.json");
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn duckdb_profile_is_a_file_source_with_its_own_history() -> Result<()> {
-        use crate::db::Source;
+        use dbhero_engine::Source;
         let p = Profile::new(
             "analytics".into(),
             Settings::Duckdb {
@@ -784,9 +784,9 @@ mod tests {
             password: std::env::var("DB_HERO_PG_PASSWORD")?,
             key_password: String::new(),
         };
-        crate::db::pg::check(&p.prepare(&secrets)?)?;
+        dbhero_engine::pg::check(&p.prepare(&secrets)?)?;
         p.save(secrets, None)?;
-        crate::db::pg::check(&p.prepare(&p.read_secrets()?)?)?;
+        dbhero_engine::pg::check(&p.prepare(&p.read_secrets()?)?)?;
         Ok(())
     }
 }

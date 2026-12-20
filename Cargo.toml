@@ -4,7 +4,7 @@ version = "0.1.9"
 edition = "2024"
 
 [workspace]
-members = ["crates/dbhero-ui", "crates/dbhero-palette"]
+members = ["crates/dbhero-core", "crates/dbhero-sql", "crates/dbhero-engine", "crates/dbhero-export", "crates/dbhero-ui", "crates/dbhero-palette", "crates/dbhero-editor", "crates/dbhero-grid"]
 resolver = "3"
 exclude = ["vendor"]
 
@@ -12,58 +12,36 @@ exclude = ["vendor"]
 ui-tests = ["gpui/test-support", "dbhero-ui/ui-tests", "dbhero-palette/ui-tests"]
 
 [dependencies]
-bytes = "1"
-redis = { version = "1.8.5", default-features = false, features = ["tokio-rustls-comp","tls-rustls-insecure"] }
 tree-sitter-bash = "0.25.1"
-mongodb = { version = "3.11", default-features = false, features = ["compat-3-3-0", "bson-3", "rustls-tls"] }
-bson = { version = "3.1", features = ["serde_json-1"] }
-scylla = { version = "1.10", default-features = false, features = ["rustls-023", "chrono-04", "bigdecimal-04", "num-bigint-04"] }
-bigdecimal = "0.4"
-num-bigint = "0.4"
-reqwest = { package = "zed-reqwest", version = "0.12.15-zed", default-features = false, features = ["rustls-tls-native-roots"] }
-mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"] }
-tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls", "chrono"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync"] }
-tokio-util = { version = "0.7", features = ["compat", "rt"] }
-futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-sqlparser = "0.64"
-sqlformat = "0.5"
 quick-xml = "0.41"
 serde = { version = "1", features = ["derive", "rc"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.10"
-csv = "1.4"
 serde_json = { version = "1", features = ["arbitrary_precision"] }
-rust_xlsxwriter = { version = "0.106", features = ["constant_memory"] }
 tempfile = "3"
 anyhow = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gpui = "0.2.2"
 gpui-component = { path = "vendor/gpui-component" }
-gpui-component-assets = "0.5"
+dbhero-core = { path = "crates/dbhero-core" }
+dbhero-sql = { path = "crates/dbhero-sql" }
+dbhero-engine = { path = "crates/dbhero-engine" }
+dbhero-export = { path = "crates/dbhero-export" }
 dbhero-ui = { path = "crates/dbhero-ui" }
+dbhero-editor = { path = "crates/dbhero-editor" }
+dbhero-grid = { path = "crates/dbhero-grid" }
 dbhero-palette = { path = "crates/dbhero-palette" }
 lsp-types = "0.97"
 tree-sitter-sequel = "0.3.8"
 tree-sitter-javascript = "0.23.1"
 postgres = { version = "0.19", features = ["with-serde_json-1"] }
-tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
-tokio-postgres-rustls = { version = "0.14", features = ["ring"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-native-certs = "0.8"
-rustls-pemfile = "2"
-p12-keystore = "0.4"
-pkcs8 = { version = "0.11", features = ["encryption", "pem"] }
 zeroize = "1"
 rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits", "functions"] }
-duckdb = { version = "1.20001.0", default-features = false, features = ["bundled", "parquet", "json"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"] }
-tiberius = { version = "0.13", default-features = false, features = ["winauth"] }
-odbc-api = { version = "30.1", default-features = false, features = ["odbc_version_3_80"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", features = ["apple-native"] }
@@ -79,7 +57,8 @@ debug = 0
 embed-resource = "3"
 
 [dev-dependencies]
-zip = { version = "9.9", default-features = false }
+dbhero-engine = { path = "crates/dbhero-engine", features = ["test-support"] }
+dbhero-editor = { path = "crates/dbhero-editor", features = ["test-support"] }
 
 # Remove when GPUI no longer pulls xattr 0.2 via zed-async-tar.
 [patch.crates-io]

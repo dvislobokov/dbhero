@@ -1,14 +1,14 @@
 use super::*;
-use crate::i18n as tr;
+use dbhero_core::i18n as tr;
 use gpui_component::tooltip::Tooltip;
 pub fn symbol(title: &str) -> &'static str {
     match title {
-        db::COL => "columns",
-        db::KEY => "key",
-        db::IDX => "index",
-        db::FK => "fk",
-        db::REFS => "refs",
-        db::TRIGGER => "bolt",
+        dbhero_engine::COL => "columns",
+        dbhero_engine::KEY => "key",
+        dbhero_engine::IDX => "index",
+        dbhero_engine::FK => "fk",
+        dbhero_engine::REFS => "refs",
+        dbhero_engine::TRIGGER => "bolt",
         _ => "shield",
     }
 }
@@ -94,7 +94,7 @@ impl Workspace {
             return page.child(
                 content
                     .p_4()
-                    .font_family(crate::ui::code_font())
+                    .font_family(dbhero_ui::code_font())
                     .child(table.ddl.clone()),
             );
         }
@@ -123,7 +123,7 @@ impl Workspace {
                 p.strip()
                     .h(px(36.))
                     .child(glyph(symbol(g.title)))
-                    .child(bold(db::label(g.title)))
+                    .child(bold(dbhero_engine::label(g.title)))
                     .child(div().text_color(p.muted).child(g.items.len().to_string())),
             );
             for (position, (name, detail)) in g.items.iter().enumerate() {
@@ -144,14 +144,14 @@ impl Workspace {
                     .py_1()
                     .border_b_1()
                     .border_color(p.line)
-                    .font_family(crate::ui::code_font())
+                    .font_family(dbhero_ui::code_font())
                     .child(div().w(px(232.)).child(name.clone()))
                     .child(div().flex_1().text_color(p.muted).child(detail.clone()));
                 let link = match g.title {
-                    db::FK | db::REFS => table
+                    dbhero_engine::FK | dbhero_engine::REFS => table
                         .links
                         .iter()
-                        .filter(|l| l.incoming == (g.title == db::REFS))
+                        .filter(|l| l.incoming == (g.title == dbhero_engine::REFS))
                         .nth(position),
                     _ => None,
                 };

@@ -1,6 +1,6 @@
 use super::sections::Field;
 use super::*;
-use crate::results::presentation::{
+use dbhero_grid::presentation::{
     BooleanStyle, DateStyle, EnterAction, Grouping, NullStyle, TimeZone,
 };
 use gpui_component::{
@@ -190,7 +190,7 @@ impl Field {
                             .dropdown_menu_with_anchor(
                                 Corner::BottomRight,
                                 move |mut menu, _, _| {
-                                    for n in db::PAGE_SIZES {
+                                    for n in dbhero_engine::PAGE_SIZES {
                                         let owner = shell.clone();
                                         let field = field.clone();
                                         menu = menu.item(

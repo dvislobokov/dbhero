@@ -1,6 +1,6 @@
 //! Export table definitions as source-code models (Go, C#, Java, Prisma, ...).
 use super::*;
-use crate::models::Lang;
+use dbhero_sql::models::Lang;
 use std::path::Path;
 
 pub struct ModelExport {
@@ -50,7 +50,7 @@ impl Workspace {
                 }
             })
             .collect();
-        Some(models::render(m.lang, &tables))
+        Some(dbhero_sql::models::render(m.lang, &tables))
     }
 
     pub fn dismiss_model_export(&mut self, cx: &mut Context<Self>) {
@@ -137,7 +137,7 @@ impl Workspace {
         let ready = matches!(text, Some(Some(_)));
         let preview = match text.flatten() {
             Some(code) => div()
-                .font_family(crate::ui::code_font())
+                .font_family(dbhero_ui::code_font())
                 .text_sm()
                 .children(
                     code.lines()
@@ -168,7 +168,7 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .rounded_md()
-                    .bg(ui::editor_tint(p.bg, cx))
+                    .bg(dbhero_ui::editor_tint(p.bg, cx))
                     .overflow_scroll()
                     .child(preview),
             )

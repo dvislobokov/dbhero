@@ -1,12 +1,10 @@
 //! Schema changes and access management share a two-step confirmation.
 //! Each dialog keeps its own immutable target and never accepts SQL as input.
-use crate::{
-    db::{Source, access, alter, create, diagram::TableId},
-    designer::messages as ddl,
-    editor::Dialect,
-    i18n as tr,
-    ui::*,
-};
+use crate::designer::messages as ddl;
+use dbhero_core::i18n as tr;
+use dbhero_editor::Dialect;
+use dbhero_engine::{Source, access, alter, create, diagram::TableId};
+use dbhero_ui::*;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Disableable, Sizable,

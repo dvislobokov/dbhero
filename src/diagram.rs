@@ -1,10 +1,8 @@
 //! An ER diagram belongs to its workspace. Tab files contain its scope and
 //! user-arranged coordinates only. The catalog is read again on first use.
 use super::*;
-use crate::{
-    db::diagram::{self as model, Graph, Scope, TableId},
-    i18n as tr,
-};
+use dbhero_core::i18n as tr;
+use dbhero_engine::diagram::{self as model, Graph, Scope, TableId};
 use gpui_component::input::InputEvent;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,14 +23,16 @@ mod view;
 use layout::{Pt, Rect};
 use scene::{Camera, Hit, Scene};
 
-fn in_scope(dialect: editor::Dialect, scope: &Scope, t: &Table) -> bool {
+fn in_scope(dialect: dbhero_editor::Dialect, scope: &Scope, t: &Table) -> bool {
     !t.view
         && match scope {
             Scope::Database => match dialect {
-                editor::Dialect::Pg => {
+                dbhero_editor::Dialect::Pg => {
                     !t.schema.starts_with("pg_") && t.schema != "information_schema"
                 }
-                editor::Dialect::Ms => !matches!(t.schema.as_str(), "sys" | "INFORMATION_SCHEMA"),
+                dbhero_editor::Dialect::Ms => {
+                    !matches!(t.schema.as_str(), "sys" | "INFORMATION_SCHEMA")
+                }
                 _ => true,
             },
             Scope::Schema(s) => &t.schema == s,
@@ -336,7 +336,7 @@ impl Document {
             name,
             pinned: false,
             content: Content::Diagram(Box::new(d)),
-            output: results::Output::new(w, cx),
+            output: dbhero_grid::Output::new(w, cx),
             job: None,
             member_focus: None,
             scroll_to_member: Default::default(),

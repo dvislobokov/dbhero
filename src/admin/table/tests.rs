@@ -1,5 +1,5 @@
 use super::{Editor, Field, Part, Source, TableEditor, TableId, alter};
-use crate::db::{COL, IDX};
+use dbhero_engine::{COL, IDX};
 
 fn customers(source: &Source, member: Option<(&'static str, String)>) -> TableEditor {
     let draft = alter::Draft::load(source, &TableId::new("main", "customers")).unwrap();

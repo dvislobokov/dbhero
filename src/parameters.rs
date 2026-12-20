@@ -21,7 +21,7 @@ pub struct Dialog {
     error: Option<String>,
 }
 
-fn literal(d: editor::Dialect, kind: Type, value: &str) -> Option<String> {
+fn literal(d: dbhero_editor::Dialect, kind: Type, value: &str) -> Option<String> {
     match kind {
         Type::Text => (!value.contains('\0')).then(|| d.text_literal(value)),
         Type::Null => Some("NULL".into()),
@@ -153,7 +153,7 @@ impl Workspace {
                 div()
                     .w(px(120.))
                     .truncate()
-                    .font_family(crate::ui::code_font())
+                    .font_family(dbhero_ui::code_font())
                     .child(format!(":{}", f.name)),
             );
             line = line.child(
@@ -229,7 +229,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{Type, literal};
-    use crate::{Source, editor::Dialect::*};
+    use crate::Source;
+    use dbhero_editor::Dialect::*;
     #[test]
     fn parameters_cannot_be_commands() {
         for value in [

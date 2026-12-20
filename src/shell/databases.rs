@@ -9,7 +9,7 @@ pub(super) enum Intent {
     Diagram,
 }
 pub(super) enum Opening {
-    Loading(Intent, EntityId, db::Cancel),
+    Loading(Intent, EntityId, dbhero_engine::Cancel),
     Failed(String),
 }
 
@@ -57,7 +57,7 @@ impl Shell {
             }
             return;
         }
-        let cancel = db::Cancel::default();
+        let cancel = dbhero_engine::Cancel::default();
         session.opening.insert(
             name.clone(),
             Opening::Loading(intent, active, cancel.clone()),
@@ -108,7 +108,7 @@ impl Shell {
                                     .update(cx, |v, cx| v.new_console(w, cx));
                             } else if intent == Intent::Diagram {
                                 shell.sessions[i].view.update(cx, |v, cx| {
-                                    v.open_diagram(crate::db::diagram::Scope::Database, w, cx)
+                                    v.open_diagram(dbhero_engine::diagram::Scope::Database, w, cx)
                                 });
                             }
                             if intent != Intent::Expand

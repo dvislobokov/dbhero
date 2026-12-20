@@ -1,14 +1,12 @@
 //! Table creation in a modal view. The catalog and the SQL tabs
 //! stay attached to their workspace for the full lifetime of the draft.
-use crate::{
-    Workspace,
-    db::{
-        self, Source,
-        create::{Design, Options, Unconfirmed},
-    },
-    editor::Dialect,
-    ui::*,
+use crate::Workspace;
+use dbhero_editor::Dialect;
+use dbhero_engine::{
+    self, Source,
+    create::{Design, Options, Unconfirmed},
 };
+use dbhero_ui::*;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Sizable,
