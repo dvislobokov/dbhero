@@ -86,8 +86,8 @@ impl Dialog {
                 linear_color_stop(rgb(0x2877bb), if d.blur { 0. } else { 0.49 }),
                 linear_color_stop(rgb(0x8185bc), if d.blur { 1. } else { 0.50 }),
             );
-            let panel = ui::panel_surface(p.panel, d);
-            let editor = ui::editor_surface(p.bg, d);
+            let panel = ui::panel_surface(p.panel, d.surface());
+            let editor = ui::editor_surface(p.bg, d.surface());
             let tree = col()
                 .flex_none()
                 .w(relative(0.32))

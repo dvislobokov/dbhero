@@ -12,6 +12,14 @@ use tree::{Branches, Tree};
 
 pub struct OpenConnections;
 impl EventEmitter<OpenConnections> for Workspace {}
+
+#[derive(Clone, Copy)]
+pub enum ShellAction {
+    OpenSettings,
+    ToggleTheme,
+}
+pub struct ShellRequest(pub ShellAction);
+impl EventEmitter<ShellRequest> for Workspace {}
 impl Workspace {
     pub(super) fn open_connections(
         &mut self,
@@ -36,7 +44,7 @@ struct Session {
     name: String,
     view: Entity<Workspace>,
     branches: Branches,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 pub struct Shell {
@@ -62,7 +70,7 @@ impl Shell {
         }
         let preferences = loaded.unwrap_or_default();
         preferences.apply(cx);
-        ui::apply_backdrop(preferences, w, cx);
+        ui::apply_backdrop(preferences.surface(), w, cx);
         let mut shell = Self::empty(preferences, settings_unreadable, w, cx);
         shell.demo(w, cx);
         if preferences.show_saved_connections {
@@ -134,6 +142,12 @@ impl Shell {
         let subscription = cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| {
             s.manage(connect::Start::Saved, w, cx)
         });
+        let request = cx.subscribe_in(&view, w, |s, _, event: &ShellRequest, w, cx| {
+            match event.0 {
+                ShellAction::OpenSettings => s.open_settings(w, cx),
+                ShellAction::ToggleTheme => s.toggle_theme(w, cx),
+            }
+        });
         let changed = cx.subscribe_in(&view, w, |s, view, event: &catalog::Changed, w, cx| {
             if let Some(session) = s.sessions.iter_mut().find(|it| it.view == *view) {
                 if let Some(map) = &event.0 {
@@ -162,7 +176,7 @@ impl Shell {
             name,
             view,
             branches,
-            _subscriptions: [subscription, changed],
+            _subscriptions: [subscription, changed, request],
         });
         let index = self.sessions.len() - 1;
         let session = &self.sessions[index];
@@ -446,6 +460,7 @@ impl Render for Shell {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::new(self.preferences.light);
         let current = &self.sessions[self.active];
+        let palette = current.view.read(cx).command_palette.clone();
         let mut workspace = AnyView::from(current.view.clone());
         // GPUI replays cached paint including its previous inherited opacity.
         if self.dialogs.settled() && self.has_dialog() {
@@ -483,13 +498,40 @@ impl Render for Shell {
             .flex_1()
             .min_h_0()
             .child(self.dialogs.stack(body, panel, w, cx));
+        // The palette draws its own scrim over the whole window. It must stay
+        // nearly opaque: the app window can be translucent, and a light window
+        // behind it would otherwise wash out the dim layer and the panel.
+        let palette_overlay = palette.map(|view| {
+            let panel = view.update(cx, |view, cx| view.panel(cx));
+            let scrim = if self.preferences.light {
+                rgba(0xe6edf7f5)
+            } else {
+                rgba(0x050a11ee)
+            };
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(scrim)
+                .child(panel)
+        });
         col()
+            .relative()
             .size_full()
             .font_family(gpui_component::Theme::global(cx).font_family.clone())
             .text_size(px(13.))
             .text_color(p.text)
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if s.designer.is_some() || s.administration.is_some() {
+                    return;
+                }
+                if s.sessions
+                    .get(s.active)
+                    .is_some_and(|session| session.view.read(cx).command_palette.is_some())
+                {
                     return;
                 }
                 if s.settings_key(e, w, cx) {
@@ -516,5 +558,6 @@ impl Render for Shell {
                     .child(div().truncate().child(current.name.clone())),
             )
             .child(body.children(gpui_component::Root::render_notification_layer(w, cx)))
+            .children(palette_overlay)
     }
 }

@@ -59,43 +59,6 @@ impl Default for Preferences {
 impl Global for Preferences {}
 
 impl Preferences {
-    pub fn panel_alpha(self) -> f32 {
-        if !self.translucent {
-            return 1.;
-        }
-        // Light surfaces need a white base even over a completely black desktop.
-        if self.light {
-            return match self.translucency {
-                1 => 0.97,
-                3 => 0.87,
-                _ => 0.93,
-            };
-        }
-        match self.translucency {
-            1 => 0.84,
-            3 => 0.62,
-            _ => 0.70,
-        }
-    }
-
-    pub fn editor_alpha(self) -> f32 {
-        if !self.editor_translucent {
-            return 1.;
-        }
-        if self.light {
-            return match self.translucency {
-                1 => 0.985,
-                3 => 0.925,
-                _ => 0.965,
-            };
-        }
-        match self.translucency {
-            1 => 0.90,
-            3 => 0.72,
-            _ => 0.80,
-        }
-    }
-
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
@@ -137,8 +100,20 @@ impl Preferences {
         Ok(())
     }
 
+    pub fn surface(self) -> dbhero_ui::SurfacePrefs {
+        dbhero_ui::SurfacePrefs {
+            light: self.light,
+            motion: self.motion,
+            translucent: self.translucent,
+            editor_translucent: self.editor_translucent,
+            translucency: self.translucency,
+            blur: self.blur,
+        }
+    }
+
     pub(super) fn apply(self, cx: &mut App) {
         cx.set_global(self);
+        cx.set_global(self.surface());
         self.language.activate();
         set_theme(self.light, self.font_size, cx);
     }
@@ -157,7 +132,7 @@ pub(super) struct Dialog {
 }
 
 impl Shell {
-    pub(super) fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.has_dialog() {
             return;
         }
@@ -273,7 +248,7 @@ impl Shell {
         false
     }
 
-    pub(super) fn toggle_theme(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_theme(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let draft = Preferences {
             light: !self.preferences.light,
             ..self.preferences
@@ -339,7 +314,7 @@ impl Shell {
         if draft.show_saved_connections != old.show_saved_connections {
             self.reload_saved(cx);
         }
-        crate::ui::apply_backdrop(draft, w, cx);
+        crate::ui::apply_backdrop(draft.surface(), w, cx);
         for session in &self.sessions {
             session.view.update(cx, |v, cx| {
                 v.light = draft.light;
@@ -468,18 +443,42 @@ mod tests {
                 && prefs.translucent
                 && prefs.editor_translucent
         );
-        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (0.93, 0.965));
+        assert_eq!(
+            (
+                prefs.surface().panel_alpha(),
+                prefs.surface().editor_alpha()
+            ),
+            (0.93, 0.965)
+        );
         prefs.light = false;
-        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (0.70, 0.80));
+        assert_eq!(
+            (
+                prefs.surface().panel_alpha(),
+                prefs.surface().editor_alpha()
+            ),
+            (0.70, 0.80)
+        );
         prefs.translucency = 1;
         prefs.editor_translucent = false;
-        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (0.84, 1.));
+        assert_eq!(
+            (
+                prefs.surface().panel_alpha(),
+                prefs.surface().editor_alpha()
+            ),
+            (0.84, 1.)
+        );
         prefs.translucency = 3;
         prefs.translucent = false;
         prefs.editor_translucent = true;
         prefs.motion = false;
         prefs.blur = false;
-        assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (1., 0.72));
+        assert_eq!(
+            (
+                prefs.surface().panel_alpha(),
+                prefs.surface().editor_alpha()
+            ),
+            (1., 0.72)
+        );
         prefs.grid.pager_bottom = true;
         prefs.grid.primary_desc = true;
         prefs.grid.read_only = true;

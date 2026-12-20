@@ -218,7 +218,7 @@ mod tests {
 }
 
 #[derive(Clone, Copy)]
-enum Command {
+pub(crate) enum Command {
     New,
     Open,
     Save,
@@ -367,7 +367,7 @@ impl Workspace {
             self.run(w, cx);
         }
     }
-    fn close_doc(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_doc(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.continue_close(
             CloseRequest {
                 keep: None,
@@ -517,7 +517,13 @@ impl Workspace {
         cx.notify()
     }
 
-    fn command(&mut self, id: usize, cmd: Command, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn command(
+        &mut self,
+        id: usize,
+        cmd: Command,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(i) = self.docs.iter().position(|d| d.id == id) else {
             return;
         };
@@ -692,6 +698,8 @@ impl Workspace {
                 "t" => self.new_console(w, cx),
                 "w" => self.close_doc(self.doc().id, w, cx),
                 "o" => self.open_files(false, w, cx),
+                "k" if !m.shift => self.open_command_palette(w, cx),
+                "p" if m.shift => self.open_command_palette(w, cx),
                 "s" if self.doc().is_sql() => self.save_sql(self.doc().id, m.shift, None, w, cx),
                 "enter" => {
                     // This handler also sees keys from the result filter and history.
@@ -894,6 +902,13 @@ impl Workspace {
                     .small()
                     .icon(IconName::Ellipsis)
                     .dropdown_menu_with_anchor(Corner::TopRight, Self::menu(self.doc(), cx)),
+            )
+            .child(
+                p.button("command-palette", "search", "")
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tr::palette_hint()).build(w, cx)
+                    })
+                    .on_click(cx.listener(|s, _, w, cx| s.open_command_palette(w, cx))),
             )
             .child(
                 p.button(

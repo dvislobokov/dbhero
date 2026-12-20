@@ -999,4 +999,12 @@ messages! {
     gen_timestamp => "Date and time range", "Дата и время из диапазона";
     gen_list => "One of a list", "Значение из списка";
     gen_reference => "Existing value (foreign key)", "Существующее значение (внешний ключ)";
+    palette_hint => "Command palette · Ctrl+K", "Командная палитра · Ctrl+K";
+    palette_placeholder => "Type a command…", "Введите команду…";
+    palette_empty => "No matching commands", "Нет подходящих команд";
+    palette_run_script => "Run script", "Выполнить скрипт";
+    palette_format => "Format SQL", "Форматировать SQL";
+    palette_definition => "Go to definition", "Перейти к определению";
+    palette_monitor => "Server monitor", "Монитор сервера";
+    palette_density => "Toggle density", "Переключить плотность";
 }

@@ -30,7 +30,10 @@ mod results;
 mod run;
 mod scope;
 mod shell;
-mod ui;
+mod ui {
+    pub use dbhero_ui::*;
+}
+mod commands;
 use db::{Source, Table};
 use documents::{Content, Document};
 use gpui::{prelude::*, *};
@@ -73,6 +76,7 @@ struct Workspace {
     model_export: Option<model_export::ModelExport>,
     generator: Option<generator::Generator>,
     definition: Option<editor::Definition>,
+    command_palette: Option<Entity<dbhero_palette::PaletteView>>,
     dialogs: motion::Layer<Self>,
 }
 fn input(
@@ -162,6 +166,7 @@ impl Workspace {
             model_export: None,
             generator: None,
             definition: None,
+            command_palette: None,
             dialogs: Default::default(),
         };
         cx.subscribe_in(&cx.entity(), window, |s, _, _: &catalog::Changed, w, cx| {

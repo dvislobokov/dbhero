@@ -1,0 +1,12 @@
+[package]
+name = "dbhero-palette"
+version = "0.1.9"
+edition = "2024"
+
+[features]
+ui-tests = ["gpui/test-support"]
+
+[dependencies]
+gpui = "0.2.2"
+gpui-component = { path = "../../vendor/gpui-component" }
+dbhero-ui = { path = "../dbhero-ui" }

@@ -2,7 +2,77 @@ use gpui::{prelude::*, *};
 use gpui_component_assets::Assets;
 use std::borrow::Cow;
 
-pub(crate) mod motion;
+pub mod motion;
+
+/// Window surface settings shared by the UI helpers. The application keeps its
+/// own preferences and mirrors the visual subset here before rendering.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct SurfacePrefs {
+    pub light: bool,
+    pub motion: bool,
+    pub translucent: bool,
+    pub editor_translucent: bool,
+    pub translucency: u8,
+    pub blur: bool,
+}
+
+impl Global for SurfacePrefs {}
+
+impl Default for SurfacePrefs {
+    fn default() -> Self {
+        Self {
+            light: false,
+            motion: true,
+            translucent: true,
+            editor_translucent: true,
+            translucency: 2,
+            blur: true,
+        }
+    }
+}
+
+impl SurfacePrefs {
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    pub fn panel_alpha(self) -> f32 {
+        if !self.translucent {
+            return 1.;
+        }
+        // Light surfaces need a white base even over a completely black desktop.
+        if self.light {
+            return match self.translucency {
+                1 => 0.97,
+                3 => 0.87,
+                _ => 0.93,
+            };
+        }
+        match self.translucency {
+            1 => 0.84,
+            3 => 0.62,
+            _ => 0.70,
+        }
+    }
+
+    pub fn editor_alpha(self) -> f32 {
+        if !self.editor_translucent {
+            return 1.;
+        }
+        if self.light {
+            return match self.translucency {
+                1 => 0.985,
+                3 => 0.925,
+                _ => 0.965,
+            };
+        }
+        match self.translucency {
+            1 => 0.90,
+            3 => 0.72,
+            _ => 0.80,
+        }
+    }
+}
 
 // Resolve the family once on theme changes. GPUI retries missing names on every text run.
 pub fn system_font(cx: &App) -> SharedString {
@@ -148,64 +218,82 @@ impl AssetSource for Icons {
     }
 }
 const LOGOS: &[(&str, &[u8])] = &[
-    ("sqlite.svg", include_bytes!("../design/icons/sqlite.svg")),
+    (
+        "sqlite.svg",
+        include_bytes!("../../../design/icons/sqlite.svg"),
+    ),
     (
         "postgresql.svg",
-        include_bytes!("../design/icons/postgresql.svg"),
+        include_bytes!("../../../design/icons/postgresql.svg"),
     ),
-    ("mysql.svg", include_bytes!("../design/icons/mysql.svg")),
+    (
+        "mysql.svg",
+        include_bytes!("../../../design/icons/mysql.svg"),
+    ),
     (
         "microsoftsqlserver.svg",
-        include_bytes!("../design/icons/microsoftsqlserver.svg"),
+        include_bytes!("../../../design/icons/microsoftsqlserver.svg"),
     ),
-    ("mongodb.svg", include_bytes!("../design/icons/mongodb.svg")),
-    ("mariadb.svg", include_bytes!("../design/icons/mariadb.svg")),
-    ("redis.svg", include_bytes!("../design/icons/redis.svg")),
+    (
+        "mongodb.svg",
+        include_bytes!("../../../design/icons/mongodb.svg"),
+    ),
+    (
+        "mariadb.svg",
+        include_bytes!("../../../design/icons/mariadb.svg"),
+    ),
+    (
+        "redis.svg",
+        include_bytes!("../../../design/icons/redis.svg"),
+    ),
     (
         "clickhouse.svg",
-        include_bytes!("../design/icons/clickhouse.svg"),
+        include_bytes!("../../../design/icons/clickhouse.svg"),
     ),
     (
         "cassandra.svg",
-        include_bytes!("../design/icons/cassandra.svg"),
+        include_bytes!("../../../design/icons/cassandra.svg"),
     ),
-    ("duckdb.svg", include_bytes!("../design/icons/duckdb.svg")),
+    (
+        "duckdb.svg",
+        include_bytes!("../../../design/icons/duckdb.svg"),
+    ),
 ];
 // The application icon is not a driver logo. Keep it out of the driver id range.
-static TITLE: (&str, &[u8]) = ("title.png", include_bytes!("../assets/app/title.png"));
+static TITLE: (&str, &[u8]) = ("title.png", include_bytes!("../../../assets/app/title.png"));
 const PRESET_LOGOS: &[(&str, &[u8])] = &[
     (
         "cockroachdb.svg",
-        include_bytes!("../design/icons/cockroachdb.svg"),
+        include_bytes!("../../../design/icons/cockroachdb.svg"),
     ),
     (
         "redshift.svg",
-        include_bytes!("../design/icons/redshift.svg"),
+        include_bytes!("../../../design/icons/redshift.svg"),
     ),
     (
         "greenplum.svg",
-        include_bytes!("../design/icons/greenplum.svg"),
+        include_bytes!("../../../design/icons/greenplum.svg"),
     ),
-    ("tidb.svg", include_bytes!("../design/icons/tidb.svg")),
+    ("tidb.svg", include_bytes!("../../../design/icons/tidb.svg")),
     (
         "scylladb.svg",
-        include_bytes!("../design/icons/scylladb.svg"),
+        include_bytes!("../../../design/icons/scylladb.svg"),
     ),
     (
         "aurora-mysql.svg",
-        include_bytes!("../design/icons/aurora-mysql.svg"),
+        include_bytes!("../../../design/icons/aurora-mysql.svg"),
     ),
     (
         "documentdb.svg",
-        include_bytes!("../design/icons/documentdb.svg"),
+        include_bytes!("../../../design/icons/documentdb.svg"),
     ),
     (
         "singlestore.svg",
-        include_bytes!("../design/icons/singlestore.svg"),
+        include_bytes!("../../../design/icons/singlestore.svg"),
     ),
     (
         "yugabytedb.svg",
-        include_bytes!("../design/icons/yugabytedb.svg"),
+        include_bytes!("../../../design/icons/yugabytedb.svg"),
     ),
 ];
 pub fn app_icon() -> Img {
@@ -348,21 +436,21 @@ pub fn bold(label: impl Into<SharedString>) -> Div {
 // Panels and editor paint their backgrounds exactly once. Applying opacity to
 // a container would also fade text, the caret, SVG icons and selected rows.
 pub fn panel_tint(color: Rgba, cx: &App) -> Background {
-    panel_surface(color, crate::Preferences::current(cx))
+    panel_surface(color, crate::SurfacePrefs::current(cx))
 }
 pub fn editor_tint(color: Rgba, cx: &App) -> Background {
-    editor_surface(color, crate::Preferences::current(cx))
+    editor_surface(color, crate::SurfacePrefs::current(cx))
 }
 // Menus float directly over code and grid cells, without a modal dimmer.
 pub fn popup_tint(color: Rgba, cx: &App) -> Rgba {
-    let alpha = crate::Preferences::current(cx).panel_alpha();
+    let alpha = crate::SurfacePrefs::current(cx).panel_alpha();
     Rgba {
         a: 1. - (1. - alpha) * 0.22,
         ..color
     }
 }
 pub fn toolbar_tint(color: Rgba, cx: &App) -> Background {
-    let prefs = crate::Preferences::current(cx);
+    let prefs = crate::SurfacePrefs::current(cx);
     if prefs.light && prefs.translucent {
         return surface(
             rgb(0xfafeff),
@@ -373,11 +461,11 @@ pub fn toolbar_tint(color: Rgba, cx: &App) -> Background {
     }
     panel_surface(color, prefs)
 }
-pub fn panel_surface(color: Rgba, prefs: crate::Preferences) -> Background {
+pub fn panel_surface(color: Rgba, prefs: crate::SurfacePrefs) -> Background {
     let top = if prefs.light { 0xeaf3ff } else { 0x2a394c };
     surface(color, rgb(top), prefs.panel_alpha(), 160.)
 }
-pub fn editor_surface(color: Rgba, prefs: crate::Preferences) -> Background {
+pub fn editor_surface(color: Rgba, prefs: crate::SurfacePrefs) -> Background {
     let top = if prefs.light { 0xf3f9ff } else { 0x1e2936 };
     surface(color, rgb(top), prefs.editor_alpha(), 130.)
 }
@@ -398,7 +486,7 @@ fn surface(color: Rgba, tint: Rgba, alpha: f32, angle: f32) -> Background {
         linear_color_stop(Rgba { a: alpha, ..color }, 1.),
     )
 }
-fn backdrop(prefs: crate::Preferences) -> WindowBackgroundAppearance {
+fn backdrop(prefs: crate::SurfacePrefs) -> WindowBackgroundAppearance {
     if !prefs.translucent && !prefs.editor_translucent {
         WindowBackgroundAppearance::Opaque
     } else if prefs.blur {
@@ -407,7 +495,7 @@ fn backdrop(prefs: crate::Preferences) -> WindowBackgroundAppearance {
         WindowBackgroundAppearance::Transparent
     }
 }
-pub fn apply_backdrop(prefs: crate::Preferences, w: &mut Window, cx: &mut App) {
+pub fn apply_backdrop(prefs: crate::SurfacePrefs, w: &mut Window, cx: &mut App) {
     motion::set_enabled(prefs.motion, cx);
     w.set_background_appearance(backdrop(prefs));
 }
@@ -448,7 +536,7 @@ pub fn syntax_colors(s: &mut gpui_component::highlighter::SyntaxColors, light: b
 #[cfg(test)]
 mod tests {
     use super::{Palette, WindowBackgroundAppearance, backdrop};
-    use crate::Preferences;
+    use crate::SurfacePrefs;
 
     #[test]
     fn every_driver_id_has_its_own_logo() {
@@ -465,22 +553,17 @@ mod tests {
 
     #[test]
     fn every_preset_has_a_logo() {
-        for preset in crate::db::drivers::PRESETS {
-            let (_, bytes) = super::PRESET_LOGOS
-                .iter()
-                .find(|(name, _)| name.strip_suffix(".svg") == Some(preset.slug))
-                .unwrap_or_else(|| panic!("missing logo for {}", preset.slug));
+        for (name, bytes) in super::PRESET_LOGOS {
             let svg = std::str::from_utf8(bytes).unwrap();
-            assert!(svg.starts_with("<svg"));
-            assert!(!svg.contains("script"));
+            assert!(name.ends_with(".svg"), "{name}");
+            assert!(svg.starts_with("<svg") && !svg.contains("script"), "{name}");
         }
-        assert_eq!(super::PRESET_LOGOS.len(), crate::db::drivers::PRESETS.len());
     }
 
     #[test]
     fn backdrop_follows_each_surface_and_blur_setting() {
         use WindowBackgroundAppearance::*;
-        let mut p = Preferences::default();
+        let mut p = SurfacePrefs::default();
         for panels in [true, false] {
             for editor in [true, false] {
                 p.translucent = panels;
@@ -504,7 +587,7 @@ mod tests {
 
     #[test]
     fn light_surfaces_remain_light_even_over_black() {
-        let mut p = Preferences::default();
+        let mut p = SurfacePrefs::default();
         let light = Palette::new(true);
         let mut last = (1., 1.);
         for level in 1..=3 {

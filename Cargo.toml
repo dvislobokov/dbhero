@@ -3,8 +3,13 @@ name = "db-hero"
 version = "0.1.9"
 edition = "2024"
 
+[workspace]
+members = ["crates/dbhero-ui", "crates/dbhero-palette"]
+resolver = "3"
+exclude = ["vendor"]
+
 [features]
-ui-tests = ["gpui/test-support"]
+ui-tests = ["gpui/test-support", "dbhero-ui/ui-tests", "dbhero-palette/ui-tests"]
 
 [dependencies]
 bytes = "1"
@@ -38,6 +43,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gpui = "0.2.2"
 gpui-component = { path = "vendor/gpui-component" }
 gpui-component-assets = "0.5"
+dbhero-ui = { path = "crates/dbhero-ui" }
+dbhero-palette = { path = "crates/dbhero-palette" }
 lsp-types = "0.97"
 tree-sitter-sequel = "0.3.8"
 tree-sitter-javascript = "0.23.1"

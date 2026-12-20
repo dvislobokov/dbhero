@@ -1939,6 +1939,8 @@ dependencies = [
  "bytes",
  "chrono",
  "csv",
+ "dbhero-palette",
+ "dbhero-ui",
  "duckdb",
  "embed-resource",
  "futures-util",
@@ -1982,6 +1984,24 @@ dependencies = [
  "zed-reqwest",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "dbhero-palette"
+version = "0.1.9"
+dependencies = [
+ "dbhero-ui",
+ "gpui",
+ "gpui-component",
+]
+
+[[package]]
+name = "dbhero-ui"
+version = "0.1.9"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "gpui-component-assets",
 ]
 
 [[package]]

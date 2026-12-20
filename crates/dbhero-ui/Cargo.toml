@@ -1,0 +1,12 @@
+[package]
+name = "dbhero-ui"
+version = "0.1.9"
+edition = "2024"
+
+[features]
+ui-tests = ["gpui/test-support"]
+
+[dependencies]
+gpui = "0.2.2"
+gpui-component = { path = "../../vendor/gpui-component" }
+gpui-component-assets = "0.5"

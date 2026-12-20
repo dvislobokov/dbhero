@@ -1,0 +1,304 @@
+﻿<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DB Hero · Интерактивный макет</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#18191b;--side:#1d1e20;--bar:#212225;--head:#252629;--line:#333539;--edge:#45484d;--text:#eceef1;--muted:#a0a5ae;--accent:#8ec1ff;--selected:#223d60;--active:#25282d;--green:#80d2a6;--key:#e3bf79;--code:#97c8ff;--hover:#ffffff0b}
+.light{color-scheme:light;--bg:#fff;--side:#f7f8f9;--bar:#f4f5f6;--head:#f1f2f4;--line:#dfe1e5;--edge:#c9ccd1;--text:#1b1d20;--muted:#5e6570;--accent:#125ba8;--selected:#d9eaff;--active:#f2f4f6;--green:#0e7047;--key:#905b06;--code:#195aa6;--hover:#3447630c}
+body{margin:0;color:var(--text);background:var(--bg);font:14px 'Segoe UI',sans-serif;min-width:800px;--nav:clamp(280px,21vw,320px);--row:32px}
+button,input,select{font:inherit;color:inherit;background:none;border:0;outline-offset:1px;accent-color:var(--accent)}
+button,.flex,header,footer,.tools,.tabbar,.line{display:flex;align-items:center;gap:8px}
+button{cursor:pointer;white-space:nowrap;justify-content:center;padding:0 8px;border-radius:4px;height:28px}
+button:hover,.line:hover{background-color:var(--hover);color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent)}
+svg{width:16px;height:16px;flex-shrink:0;vertical-align:middle}
+h3,h2,p{margin:0}h3{font-size:15px}small,.muted{color:var(--muted);font-size:12px}
+a{color:inherit}b,strong{font-weight:600}.push{margin-left:auto}.grow{flex:1;min-width:0}.accent{color:var(--accent)}.green{color:var(--green)}.key{color:var(--key)}
+.col{display:flex;flex-direction:column;min-height:0}.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+#shell{height:100dvh;min-height:540px}
+header,footer,.tools,.tabbar{flex-shrink:0;border-bottom:1px solid var(--line);padding:0 12px;background:var(--bar)}
+header{height:36px;position:relative;font-size:14px}
+header .caption{position:absolute;left:50%;transform:translateX(-50%);gap:12px}
+header .caption span{color:var(--muted)}header .logo{width:21px;height:21px}
+.controls{gap:26px;margin-left:auto;padding-right:6px;color:var(--muted)}
+main{display:flex;flex:1;min-height:0}
+nav,aside{background:var(--side);border-right:1px solid var(--line)}
+nav{width:48px;align-items:center;padding:10px 0;gap:8px}nav button{width:35px;height:36px}nav svg{width:20px;height:20px}
+.on{background:var(--selected);color:var(--accent)}
+aside{width:var(--nav);flex-shrink:0;padding:0 8px}
+aside .top{height:44px;padding:0 3px 0 7px;flex:none}
+.search,input:not([type=checkbox]),select{border:1px solid var(--edge);background:var(--bg);border-radius:4px;height:32px;min-width:0;padding:0 10px}
+.search{display:flex;align-items:center;gap:8px;color:var(--muted);margin:0 5px 10px}
+.search input:not([type=checkbox]){background:none;color:var(--text);width:100%;height:100%;border:0;padding:0}
+::placeholder{color:var(--muted)}
+.line{height:28px;padding-left:calc(4px + 12px * var(--level));gap:0;border-radius:4px;white-space:nowrap}
+.line button{height:100%;border-radius:4px;padding:0;justify-content:flex-start}
+.line button:hover{background:none}.line .toggle{width:20px;flex:none}
+.line.relation{height:auto;min-height:var(--row)}
+.line.relation .node{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 8px;padding:4px 0}
+.line.relation small{grid-column:2;margin:0;color:var(--accent);text-align:left}
+.line.relation span{text-align:left}
+.line .node{padding:0 8px 0 0;flex:1;min-width:0;font:13px 'Segoe UI',sans-serif}
+.node span{overflow:hidden;text-overflow:ellipsis}
+.line small{font:12px Consolas,monospace;color:var(--muted);margin-left:auto}
+.line svg,.group svg,.breadcrumb svg{color:var(--muted)}.line .key{color:var(--key)}
+.line:has(.toggle[aria-expanded=true]) .node svg,.line.selected svg{color:var(--accent)}
+.brand{object-fit:contain;flex-shrink:0}
+body:not(.light) .brand:is(.mariadb,.mysql){filter:brightness(2.4)}body:not(.light) .brand.microsoftsqlserver{filter:brightness(1.6)}
+#objects{padding-bottom:12px}
+.drivers{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}
+.drivers button{height:56px;justify-content:flex-start;gap:12px;padding:0 16px}
+.breadcrumb{height:44px;background:var(--side);border-bottom:1px solid var(--line);padding:0 16px;font-family:Consolas,monospace}
+.group h3{height:36px;font-size:14px;font-weight:600;background:var(--head);padding:0 16px;border-bottom:1px solid var(--line)}
+.group.current h3{color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
+.property{display:grid;grid-template-columns: minmax(216px,32%) 1fr 24%;align-items:center;min-height:var(--row);border-bottom:1px solid var(--line);font:14px Consolas,monospace;padding:0 16px}
+.property:hover{background:var(--hover)}.property span+span,.property small{color:var(--muted)}
+.property button{grid-column:1/-1;justify-self:start;color:var(--accent);padding:0}
+.property button span{color:var(--muted)}.ddl{font:14px/1.6 Consolas,monospace;padding:20px}
+.selected{background:var(--selected)}.line.selected:hover{background:var(--selected)}
+.tabbar{height:40px;padding-left:0;gap:2px;background:var(--side)}
+.tab{height:100%;border-radius:0;padding:0 15px;border-right:1px solid var(--line);gap:10px;color:var(--muted)}
+.tab.active{background:var(--bg);color:var(--text);box-shadow:inset 0 2px var(--accent)}
+.tab .close{margin-left:10px;width:13px}
+.tools{height:44px;gap:8px;font-size:13px}
+.sep{height:16px;width:1px;background:var(--edge);margin:0 5px}
+.run{font-weight:600;color:var(--green);background:color-mix(in srgb,var(--green) 8%,transparent)}
+kbd,.badge{background:var(--line);padding:2px 6px;border-radius:4px;color:var(--muted);font:12px 'Segoe UI',sans-serif}
+.editor{height:clamp(170px,25vh,320px);min-height:125px;max-height:55vh;flex:none;padding:10px 0;resize:vertical;font:15px/1.65 Consolas,monospace;counter-reset:n;outline:none}
+.code{white-space:pre}.code:before{display:inline-block;content:counter(n);counter-increment:n;width:43px;margin-right:15px;padding-right:14px;border-right:1px solid var(--line);text-align:right;color:var(--muted);font-size:14px}
+.code.active{background:var(--active)}.code b{color:var(--code)}
+.tools.result{border-top:1px solid var(--line);height:44px}.result .search{margin:0 0 0 auto;width:clamp(115px,14vw,230px);height:27px}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:0 12px;text-align:left;height:var(--row)}
+th{height:44px;background:var(--head);position:sticky;top:0;z-index:1;font-weight:600;cursor:pointer}
+th small{display:block;font-weight:400;padding-left:23px}th svg{width:15px;margin-right:4px}
+td:first-child,th:first-child{text-align:center;width:44px;background:var(--side);color:var(--muted);padding:0 6px}
+td.num{text-align:right;font-family:Consolas,monospace}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--active)}tr.selected td{background:var(--selected)}td.focus{box-shadow:inset 0 0 0 2px var(--accent)}
+.paging,footer{border-top:1px solid var(--line);font-size:13px;background:var(--side);height:36px;flex:none;padding:0 12px}
+.paging button{height:24px;padding:0 7px}footer{height:28px;font-size:12px;gap:10px;border-bottom:0}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green)}footer svg{width:14px}
+.inspector{width:clamp(213px,21vw,330px);border-left:1px solid var(--line);background:var(--side);padding:16px}
+.inspector label{display:block;margin:14px 0 6px;font-size:13px;color:var(--muted)}.inspector input{width:100%;font-size:13px}
+dialog{background:var(--side);color:var(--text);width:864px;max-width:95vw;border:1px solid var(--edge);border-radius:10px;padding:0;box-shadow:0 16px 64px #0005}
+dialog::backdrop{background:#080b1690}
+dialog aside{width:248px;padding:16px 12px}dialog section{padding:24px}
+.server{height:56px;justify-content:flex-start;text-align:left;gap:12px}.server small{display:block;margin-top:4px}
+.formtabs{margin:20px 0;border-bottom:1px solid var(--line);gap:4px}.formtabs button{border-radius:0;height:36px}.formtabs .on{box-shadow:inset 0 -2px var(--accent)}
+.fields{min-height:244px}.fields label{display:flex;align-items:center;margin-bottom:16px;gap:12px}.fields span{width:112px}.fields input:not([type=checkbox]){flex:1}.fields input.port{max-width:80px}
+.outline{border:1px solid var(--edge);height:32px}.primary{background:#236ac8;color:white;font-weight:600;height:32px;padding:0 16px}.primary:hover{background:#165bb3;color:white}
+button{transition:background-color .12s ease-out,color .12s ease-out}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+h2,h3{font-weight:600}.formtabs .on{background:none}
+#count{background:none;font:13px Consolas,monospace}
+.server{padding:0 12px}.server.selected{box-shadow:inset 2px 0 var(--accent)}
+dialog section>.flex:first-child{gap:16px}
+dialog section{background:var(--bg)}dialog .fields input{background:var(--side)}
+.tools .run{color:var(--accent);background:none}.tools .run:hover{background:var(--hover)}
+.compact .line{height:24px}
+.actions{border-top:1px solid var(--line);padding-top:16px;margin-top:20px}
+#toast{position:fixed;bottom:48px;left:50%;transform:translateX(-50%);background:var(--head);padding:10px 17px;border-radius:6px;border:1px solid var(--edge);box-shadow:0 5px 20px #0003;z-index:5}
+[hidden]{display:none!important}.compact{--row:24px;--nav:264px}.compact .line small{font-size:11px}.compact nav{display:none}.compact .tools{height:36px}.compact .tabbar{height:32px}.compact .editor{height:168px}.compact th small{display:none}.compact th{height:30px}
+@media(max-width:1100px){.wide{display:none}.tools{gap:4px}.tools button{padding:0 6px}.inspector{width:215px}td,th{padding:0 8px}}
+@media(max-width:965px){aside#tree{width:244px}.line small{font-size:11px}.line{padding-left:calc(4px + 8px * var(--level))}.tools .sep,.tools kbd,.result .green{display:none}.result .search{width:100px}.result button{gap:0}.inspector{width:192px}header .caption{left:40%}}
+</style>
+<body><div id="shell" class="col"></div><dialog id="dialog"></dialog><div hidden id="toast"></div>
+<script src="catalog.js"></script>
+<script>
+const paths={
+schema:'M8 2h8v6H8zM2 16h7v6H2zM15 16h7v6h-7zM12 8v4M5.5 16v-4h13v4',
+folder:'M2 5h8l2 3h10v12H2Z',
+columns:'M3 4h18v16H3ZM9 4v16M15 4v16',
+index:'M2 5h18M2 10h8M2 15h6M19 15a4 4 0 1 1-8 0 4 4 0 1 1 8 0M18 18l4 4',
+fk:'M8 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M8 8h13l-3 3m3-3-3-3M5 12v5h12m-3-3 3 3-3 3',
+refs:'M2 5h6v6H2zM16 14h6v6h-6zM8 8h4v9h4M8 14l-3 3-3-3M5 11v6',
+bolt:'M14 2L4 14h7l-1 8 10-12h-7Z',
+db:'M3 5a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0 M3 5v14a9 3.5 0 0 0 18 0V5 M3 12a9 3.5 0 0 0 18 0',
+grid:'M3 4H21V20H3Z M3 10H21M3 15H21M10 4V20',
+time:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 6v6l4 2',
+star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+plus:'M4 12h16M12 4v16',down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',left:'M15 6l-6 6 6 6',
+key:'M21 7a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 11l-10 10h5v-3h3v-3l4-4',
+doc:'M4 3h16v18H4Z M8 8h8M8 12h8M8 16h4',hash:'M5 8h16M3 16h16M10 3L6 21M18 3l-4 18',
+cal:'M3 5H21V21H3ZM3 10h18M8 3v4M16 3v4',close:'M5 5l14 14M19 5L5 19',min:'M4 12h16',max:'M4 4h16v16H4Z',
+run:'M5 3l15 9-15 9Z',format:'M3 5h18M3 10h12M3 15h8M13 21l8-8',
+check:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M7 12l3 3 7-7',
+filter:'M2 4h20l-8 9v6l-4 2v-8Z',copy:'M8 8h13v13H8Z M4 16H3V3h13v1',
+export:'M12 2v13M7 10l5 5 5-5M3 16v5h18v-5',sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M19 5l-1 1M6 18l-1 1',
+moon:'M20 15A9 9 0 0 1 9 3 9 9 0 1 0 20 15Z',
+density:'M3 5h18M3 10h18M3 15h18M3 20h18',panel:'M2 4h20v16H2ZM15 4v16',code:'M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18',shield:'M12 2L3 6v5q1 7 9 11 8-4 9-11V6Z',settings:'M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7ZM13 16h4v4h-4Z'}
+const icon=(name,cls='')=>`<svg class="${cls}" viewBox="0 0 24 24" fill="${name==='run'?'currentColor':'none'}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
+const btn=(a,i,t='',cl='',tip=t)=>`<button data-a="${a}" class="${cl}" title="${tip}" aria-label="${tip}">${i?icon(i):''}${t}</button>`
+const sep='<div class="sep"></div>', $=id=>document.getElementById(id)
+const search=(id,text)=>`<div class="search">${icon(id==='filter'?'filter':'search')}<input id="${id}" type="search" placeholder="${text}" aria-label="${text}"></div>`
+const columns=Object.keys(catalog.customers.cols), types=Object.values(catalog.customers.cols),icons=['key','doc','doc','fk','hash','cal']
+const records=`1042|Александр Иванов|ivanov.a|Москва|58
+987|Екатерина Петрова|petrova.e|Санкт-Петербург|47
+1156|Дмитрий Сидоров|sidorov.d|Екатеринбург|41
+763|Мария Кузнецова|kuznetsova.m|Казань|37
+1298|Андрей Волков|volkov.a|Новосибирск|34
+892|Ольга Смирнова|smirnova.o|Краснодар|29
+1184|Алексей Морозов|morozov.a|Ростов-на-Дону|26
+947|Анастасия Попова|popova.a|Нижний Новгород|24
+1103|Кирилл Васильев|vasiliev.k|Самара|21
+835|Наталья Лебедева|lebedeva.n|Уфа|18
+1207|Максим Фёдоров|fedorov.m|Воронеж|17
+901|Елена Громова|gromova.e|Пермь|16
+1169|Роман Семёнов|semenov.r|Красноярск|15
+1025|Дарья Орлова|orlova.d|Тюмень|14
+1114|Илья Николаев|nikolaev.i|Челябинск|13
+980|Алина Козлова|kozlova.a|Омск|12
+1077|Сергей Андреев|andreev.s|Волгоград|11
+1130|Марина Беляева|belyaeva.m|Сочи|10`.split('\n').map((s,i)=>{const a=s.split('|');a[2]+='@example.com';a.push((9+i)+'.02.2026 10:34');return a})
+let view='sql', inspect=true, selected=3, field=4, compact=false, light=false, sort=4, desc=true, query='', server=0, draft=0, pane=0, ms=24, timer
+
+function notify(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2400)}
+let activeTable='customers', objectQuery=''
+const expanded=new Set(['connection','public','tables','customers','customers.columns'])
+function tree(){
+ const node=(key,label,ico,children=[],action='',info='',hint='')=>({key,label,ico,children,action,info,hint})
+ const tables=Object.keys(catalog).map(t=>node(t,t,'grid',
+  groups(t).map(([id,title,ico,items])=>node(t+'.'+id,title,ico,
+   items.map(([name,detail,mark,target])=>node('',name,mark||ico,[], 'meta:'+t+':'+id,id==='columns'?detail:id==='fk'?'→ '+detail:'',target?name+' → '+detail:name+' · '+detail)),
+   'meta:'+t+':'+id,items.length)),t==='customers'?'table':'jump:'+t))
+ const schema=node('public','public','schema',[
+  node('tables','Таблицы','folder',tables,'',tables.length),
+  node('views','Представления','panel',[node('','customer_totals','panel')]),
+  node('functions','Функции','code',[node('','log_change()','code')])
+ ])
+ const root=node('connection',servers[server][0],'brand',[schema,node('analytics','analytics','schema',[node('','monthly_sales','panel')])],'connect',vendor(server))
+ const draw=(n,depth,all=false)=>{
+  const match=all||!objectQuery||[n.label,n.hint].some(text=>text.toLowerCase().includes(objectQuery))
+  const open=expanded.has(n.key)||!!objectQuery
+  const children=open?n.children.map(c=>draw(c,depth+1,match&&!!objectQuery)).join(''):''
+  if(!match&&!children)return ''
+  const active=n.key===activeTable?' selected':''
+  const toggle='tree:'+n.key
+  const twist=n.children.length?`<button class="toggle" data-a="${toggle}" aria-expanded="${open}" aria-label="${n.label}">${icon(open?'down':'right')}</button>`:''
+  return `<div class="line${active}${String(n.info).startsWith('→')?' relation':''}" style="--level:${depth}">
+  ${twist}<button class="node" data-a="${n.action||toggle}" title="${n.hint||n.label}">${n.ico==='brand'?brand(engine(server),20):icon(n.ico,n.ico==='key'?'key':'')}
+  <span>${n.label}</span>${n.info?'<small>'+n.info+'</small>':''}</button></div>`+children
+ }
+ $('objects').innerHTML=draw(root,0)||'<p class="muted">Нет совпадений</p>'
+}
+function showStructure(t,section){
+ activeTable=t
+ for(const key of ['connection','public','tables',t])expanded.add(key)
+ if(section)expanded.add(t+'.'+section)
+ view='structure';render()
+ if(section){
+  const block=$('meta-'+section)
+  block.classList.add('current')
+  block.scrollIntoView({block:'nearest'})
+ }
+}
+function render(){
+const scroll=$('objects')?.scrollTop||0
+document.body.className=(light?'light ':'')+(compact?'compact':'')
+const sql=view==='sql',data=view==='table',show=data&&inspect
+$('shell').innerHTML=`
+<header>${icon('db','accent logo')}<b>DB Hero</b>
+<button class="caption" data-a="connect">${servers[server][0]}<span>/</span>${brand(engine(server))}${vendor(server)}${icon('down')}</button>
+<div class="flex push">${btn('compact','density',compact?'Компактно':'Обычно',compact?'on':'','Плотность интерфейса')}${btn('theme',light?'moon':'sun','','','Сменить тему')}${sep}<div class="flex controls">${icon('min')+icon('max')+icon('close')}</div></div></header>
+<main><nav class="col">${btn('connect','db','','on','Подключения')+btn('history','time','','','История')+btn('star','star','','','Избранное')}</nav>
+<aside id="tree" class="col"><div class="flex top"><h3>Объекты</h3>${btn('connect','plus','','push','Подключения')}</div>${search('find','Поиск объектов')}<div class="scroll grow" id="objects"></div></aside>
+<section class="grow col"><div class="tabbar">${btn('sql','code','Клиенты.sql'+icon('close','close'),'tab '+(sql?'active':''),'Консоль SQL')+btn(activeTable==='customers'?'table':'structure','grid',activeTable+icon('close','close'),'tab '+(!sql?'active':''),'Таблица customers')+btn('new','plus','','','Новый запрос')}</div>
+${sql?`<div class="tools">${btn('run','run','Выполнить','run')}<kbd>Ctrl+Enter</kbd>${sep+btn('history','time','История','wide')+btn('format','format','Форматировать','wide')}<div class="flex push">${icon('schema')} public ${icon('down')}</div></div>
+<div class="editor scroll" id="code" contenteditable="true" spellcheck="false">${['<b>SELECT</b> id, name, email, city, orders','<b>FROM</b> customers','<b>WHERE</b> orders &gt; <span class="green">0</span>','<b>ORDER BY</b> orders <b>DESC</b>','<b>LIMIT</b> <span class="green">100</span>;','<br>','<br>'].map((l,i)=>'<div class="code '+(i===2?'active':'')+'">'+l+'</div>').join('')}</div>`:
+`<div class="tools">${(activeTable==='customers'?btn('table','grid','Данные',data?'on':'')+sep:'')+btn('structure','panel','Структура',view==='structure'?'on':'')+sep+btn('ddl','code','DDL',view==='ddl'?'on':'')}${data?btn('inspect','panel','Запись','push '+(inspect?'on':''),'Инспектор записи'):''}</div>`}
+<div class="grow" style="min-height:0;display:flex"><div class="grow col">
+${sql||data?`<div class="tools result">${sql?icon('grid')+'<b>Результат</b><span id="count" class="badge"></span>'+sep+'<div class="green flex">'+icon('check')+'<span id="time">'+ms+' мс</span></div>':''}${search('filter','Фильтр')}${sep}${btn('copy','copy','<span class="wide">Копировать</span>','','Копировать данные')+btn('export','export','<span class="wide">Экспорт</span>','','Скачать CSV')}</div>
+<div id="grid" class="scroll grow"></div><div class="paging flex"><span id="range"></span><span class="push muted">Лимит 100 строк</span></div>`:
+view==='structure'?structure(activeTable):`<pre class="scroll ddl">${ddl(activeTable)}</pre>`}
+</div>${show?'<section class="inspector scroll" id="record"></section>':''}</div></section></main>
+<footer><span class="dot"></span>Подключено ${sep} ${brand(engine(server))+' '+vendor(server)+(engine(server)==='postgresql'?' 16':'')} ${sep+icon('doc')} UTF-8 <span class="push muted">Макет</span> ${btn('connect','db','Подключения')}</footer>`
+$('find').value=objectQuery;tree();$('objects').scrollTop=scroll
+if($('filter')){$('filter').value=query;grid()}
+if(sql&&savedCode!==null)$('code').innerHTML=savedCode
+}
+function matches(){
+return records.map((r,i)=>i).filter(i=>records[i].join(' ').toLowerCase().includes(query.toLowerCase())).sort((a,b)=>(desc?-1:1)*records[a][sort].localeCompare(records[b][sort],'ru',{numeric:true}))
+}
+function visible(){return view==='sql'?[0,1,2,3,4]:inspect?[0,1,3,4]:[0,1,2,3,4,5]}
+function grid(){
+const ids=matches(),cols=visible()
+if(!ids.includes(selected))selected=ids[0]
+if(!cols.includes(field))field=0
+$('grid').innerHTML=`<table><thead><tr><th>#</th>${cols.map(i=>`<th data-a="sort:${i}">${icon(icons[i],i?'muted':'key')} ${columns[i]} ${sort===i?desc?'↓':'↑':''}<small>${types[i]}</small></th>`).join('')}</tr></thead>
+<tbody>${ids.map((n,j)=>`<tr class="${selected===n?'selected':''}"><td data-a="select:${n}:0">${j+1}</td>${cols.map(i=>`<td class="${[0,4].includes(i)?'num ':''}${n===selected&&i===field?'focus':''}" data-a="select:${n}:${i}">${records[n][i]}</td>`).join('')}</tr>`).join('')}</tbody></table>${ids.length?'':'<p style="padding:20px">Нет совпадений</p>'}`
+if($('count'))$('count').textContent=ids.length
+$('range').textContent=ids.length?'1 – '+ids.length+' из '+ids.length:'0 строк'
+if($('record'))$('record').innerHTML=ids.length?`<div class="flex"><h3>Запись #${records[selected][0]}</h3>${btn('row','copy','','push','Скопировать запись')}</div>${columns.map((c,i)=>`<label>${c}</label><input readonly value="${records[selected][i]}">`).join('')}`:''
+}
+function connect(){
+const [name,host,kind]=servers[draft], [driver,port,user]=dbms[kind]
+const fields=[['Имя',name],...port?[['Хост',host],['База данных',kind==='redis'?'0':name],['Пользователь',user],['Пароль','']]:[['Файл',host]]]
+$('dialog').innerHTML=`<header>${icon('db','accent')}<b>DB Hero — Подключения</b>${btn('cancel','close','','push','Закрыть')}</header>
+<main><aside class="col">${search('lookup','Поиск подключений')}${servers.map(([s,h,k],i)=>btn('server:'+i,'',brand(k,24)+'<span><b>'+s+'</b><small>'+vendor(i)+'</small></span>','server '+(draft===i?'selected':''),s+' · '+h)).join('')}<div class="grow"></div>${btn('create','plus','Создать','outline')}</aside>
+<section class="grow"><div class="flex">${brand(kind,40)}<div><h2>${name}</h2><span class="muted">${driver} · ${host}${port?':'+port:''}</span></div></div>
+<div class="flex formtabs">${['Основные','SSH','SSL','Дополнительно'].map((s,i)=>!port&&(i===1||i===2)?'':btn('pane:'+i,['settings','key','shield','settings'][i],s,i===pane?'on':'')).join('')}</div>
+<div class="fields">${(pane===0?fields:pane===1?[['SSH-хост',''],['Порт','22'],['Пользователь','']]:pane===2?[['Режим SSL','prefer'],['Сертификат','']]:[['Тайм-аут, с','30'],['Кодировка','UTF-8']]).map(([s,v])=>`<label><span>${s}</span><input value="${v}" ${s==='Пароль'?'type="password" placeholder="••••••••" autocomplete="off" disabled':''}>${s==='Хост'?'Порт <input class="port" value="'+port+'">':''}</label>`).join('')}${!pane&&port?'<label><span></span><input type="checkbox" checked>Сохранить пароль</label>':''}</div>
+<div class="muted" id="test">Макет · Данные не сохраняются</div>
+<div class="flex actions">${btn('test','run','Проверить','outline')+btn('cancel','','Отмена','push')+btn('open','','Подключиться','primary')}</div></section></main>`
+if(!$('dialog').open)$('dialog').showModal()
+}
+let savedCode=null
+function execute(){
+if(!$('time'))return
+$('time').textContent='…'
+setTimeout(()=>{if($('time'))$('time').textContent='24 мс';notify('Макет · Показан пример результата')},350)
+}
+document.addEventListener('input',e=>{
+const t=e.target
+if(t.id==='code')savedCode=t.innerHTML
+if(t.id==='filter'){query=t.value;grid()}
+if(t.id==='find'){objectQuery=t.value.toLowerCase();tree()}
+if(t.id==='lookup')document.querySelectorAll('.server').forEach(el=>el.hidden=!(el.textContent+' '+el.title+' '+el.querySelector('img').className).toLowerCase().includes(t.value.toLowerCase().replace('mssql','microsoftsqlserver')))
+})
+document.addEventListener('paste',e=>{if(e.target.closest('#code')){e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}})
+document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key==='Enter'&&!$('dialog').open){e.preventDefault();execute()}})
+document.addEventListener('click',async e=>{
+const target=e.target.closest('[data-a]');if(!target)return
+const [a,b,c]=target.dataset.a.split(':')
+if(a==='connect'){draft=server;pane=0;connect();return}
+if(a==='cancel')return $('dialog').close()
+if(a==='server'){draft=+b;pane=0;return connect()}
+if(a==='pane'){pane=+b;return connect()}
+if(a==='test'){$('test').innerHTML='<span class="green">Макет · Соединение установлено за 24 мс</span>';return}
+if(a==='create'){
+ $('dialog').innerHTML=`<header><b>Новое подключение</b>${btn('cancel','close','','push','Закрыть')}</header><section><h3>Выберите СУБД</h3><div class="drivers">${Object.entries(dbms).map(([k,[name]])=>btn('driver:'+k,'',brand(k,24)+name,'outline',name)).join('')}</div></section>`
+ return
+}
+if(a==='driver'){
+ servers.push(['new_db_'+(servers.length-6),b==='sqlite'?'./data/new.db':'localhost',b])
+ draft=servers.length-1;pane=0;return connect()
+}
+if(a==='open'){
+ if(engine(draft)!=='postgresql'){$('test').textContent='В макете доступен пример рабочей области PostgreSQL';return}
+ server=draft;$('dialog').close()
+}
+else if(a==='theme')light=!light
+else if(a==='compact')compact=!compact
+else if(a==='inspect')inspect=!inspect
+else if(a==='tree'){
+ if(!b)return notify('Объект в демосхеме')
+ expanded.has(b)?expanded.delete(b):expanded.add(b)
+ return tree()
+}
+else if(a==='jump')return showStructure(b)
+else if(a==='meta')return showStructure(b,c)
+else if(['table','sql','structure','ddl'].includes(a)){if(a==='table'||a==='sql')activeTable='customers';view=a;query=''}
+else if(a==='sort'){desc=sort===+b?!desc:false;sort=+b;return grid()}
+else if(a==='select'){selected=+b;field=+c;return grid()}
+else if(a==='run')return execute()
+else if(['copy','row','export'].includes(a)){
+const cols=a==='row'?[0,1,2,3,4,5]:visible()
+const rows=[columns,...(a==='row'?[selected]:matches()).map(i=>records[i])].map(r=>cols.map(i=>r[i]).join(a==='export'?';':'\t')).join('\n')
+if(a==='export'){let link=document.createElement('a');link.download='customers-demo.csv';link.href='data:text/csv;charset=utf-8,'+encodeURIComponent('\ufeff'+rows);link.click();return}
+try{await navigator.clipboard.writeText(rows);notify('Скопировано')}catch{notify('Буфер обмена недоступен')}return
+}
+else return notify('В макете показан только внешний вид этой команды')
+render()
+})
+render()
+</script></body></html>

@@ -1,0 +1,777 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DB Hero и другие клиенты баз данных — цены, СУБД и функции</title>
+<style>
+:root{color-scheme:light dark;--paper:#f8fafc;--bar:#fff;--ink:#172538;--sub:#4c5f74;--line:#d6dfe8;--blue:#1257ae;--shade:#edf5ff;--green:#00694a;--amber:#8e5100;--faint:#748393;--row:#f2f6fa;font:15px/1.49 "Segoe UI",system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--paper:#15191e;--bar:#1c2127;--ink:#edf2f7;--sub:#b1bfce;--line:#343f4c;--blue:#8ebeff;--shade:#1b334d;--green:#7dd8b1;--amber:#efbe73;--faint:#8897a7;--row:#222a33}}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper)}main{max-width:1540px;margin:auto;padding:28px 4vw 50px}
+a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:3px}a:hover{text-decoration:underline}h1{font-size:clamp(23px,3vw,34px);line-height:1.2;font-weight:650;letter-spacing:-.024em;margin:12px 0}
+h2{font-size:21px;margin:18px 0 8px}h3{font-size:16px;margin:14px 0 4px}p{margin:7px 0 14px;max-width:96ch}strong{font-weight:620}.sub,small{color:var(--sub)}.meta{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px;font-weight:540;letter-spacing:.015em}.meta time{margin-left:auto}
+svg{color:var(--blue)}nav{display:flex;gap:24px;border-bottom:1px solid var(--line);margin:18px 0 12px;overflow:auto}button,input,select{font:inherit;color:var(--ink)}button{cursor:pointer;background:none;border:none;padding:9px 0;color:var(--sub)}nav button{white-space:nowrap;border-bottom:3px solid transparent;font-weight:570}button[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:15px 0 10px}input,select{font-size:14px;background:var(--bar);min-width:0;max-width:100%;border:1px solid var(--line);padding:8px 11px;border-radius:6px;min-height:40px}input{flex:1 1 270px;max-width:430px}output{color:var(--sub);font-variant-numeric:tabular-nums;font-size:13px;margin-left:auto}
+.table{max-height:68vh;overflow:auto;border:1px solid var(--line);border-radius:7px;background:var(--bar)}
+table{border-collapse:separate;border-spacing:0;width:100%;min-width:945px;table-layout:fixed;font-size:14px}th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}thead th{background:var(--row);position:sticky;top:0;z-index:2;vertical-align:middle}thead a{color:var(--ink)}tr>:first-child{width:22%;position:sticky;left:0;z-index:1;background:var(--bar)}thead tr>:first-child{z-index:3;background:var(--row)}thead tr>:nth-child(2){background:var(--shade)}tbody tr:hover>*{background:var(--shade)}tbody th{font-weight:590}td a{text-decoration:none;color:inherit}td a:hover{color:var(--blue)}td:nth-child(2){font-weight:530}tr:last-child td,tbody tr:last-child th{border-bottom:0}
+thead small,tbody small{display:block;font-weight:400;font-size:12px}#drivers td{white-space:nowrap}.yes{color:var(--green)}.partial{color:var(--amber)}.no{color:var(--faint)}.next{color:var(--blue)}#features tr>:first-child{width:16%}#features table{min-width:1100px}#features td{line-height:1.45}#features small{margin-bottom:3px}#features .no{color:var(--sub)}
+.note{margin-top:11px;color:var(--sub);font-size:13px;max-width:119ch}
+details{margin-top:20px;border-top:1px solid var(--line);padding-top:11px}summary{cursor:pointer;font-weight:600}li{margin:5px 0}article{max-width:950px}article ol{padding-left:22px}article li{margin:14px 0 18px;padding-left:4px}article li::marker{font-weight:650;color:var(--blue)}.empty{text-align:center;padding:34px;color:var(--sub)}[hidden]{display:none!important}
+@media(max-width:680px){main{padding:18px 12px}input{max-width:100%}nav{gap:16px}nav button{font-size:14px}.meta time{margin-left:0}th,td{padding:8px}tr>:first-child{width:145px}#features tr>:first-child{width:135px}.table{max-height:66vh}}
+@media print{body{background:white}main{padding:0}nav,.controls{display:none}.table{overflow:visible;max-height:none}th,td{padding:5px;position:static!important}table,#features table{min-width:0;font-size:10px}tr{break-inside:avoid}a{color:inherit;text-decoration:none}}
+
+:root{--accent:#205cca;--tint:#e9f1ff;--dim:#e3e8f0;--paper:#f7f9fc;--bar:#fff;--line:#dce2eb;--ink:#17243a;--sub:#506178;--row:#eef2f8;--blue:var(--accent);--shade:#f0f5ff;--faint:#65748b;font-family:"Segoe UI",system-ui,sans-serif}
+html{scroll-padding-top:72px}main{max-width:1512px;padding:24px clamp(16px,5vw,76px) 60px}a{text-underline-offset:3px}
+.mast,.identity,.stamp,.stamp button,.bar,.chips,.modes,.line,#marked,.meter,.item,.lookup{display:flex;align-items:center;gap:12px}
+.mast,.line{justify-content:space-between}.mast{padding-bottom:20px;border-bottom:1px solid var(--line)}
+.identity{color:var(--blue);gap:10px}.identity strong{font-size:19px;color:var(--ink);letter-spacing:-.03em}.identity span,.stamp{font-size:13px;color:var(--sub)}
+.stamp{gap:20px}.stamp button{gap:8px;color:var(--ink);padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bar);font-size:14px}
+h1{margin:28px 0 8px;font-size:clamp(28px,3vw,40px);font-weight:650;letter-spacing:-.035em;line-height:1.16}
+.intro{color:var(--sub);margin:0 0 20px;max-width:110ch;font-size:16px}
+nav{position:sticky;top:0;z-index:10;margin:0 0 20px;gap:28px;background:var(--paper);border-color:var(--line)}
+nav a{font-size:15px;line-height:24px;padding:12px 0;text-decoration:none;white-space:nowrap;color:var(--sub);font-weight:580;border-bottom:3px solid transparent}nav a span{font-size:12px;margin-left:4px;font-weight:450;font-variant-numeric:tabular-nums}nav a[aria-current]{color:var(--blue);border-color:var(--blue)}
+nav a:hover,.reset:hover,#marked:hover{color:var(--blue)}.bar,.chips{flex-wrap:wrap;gap:8px}.bar{margin-bottom:14px}.bar select{max-width:230px}.modes{gap:0;border:1px solid var(--line);background:var(--row);border-radius:7px;padding:3px;margin-right:8px}
+.modes button{padding:0 16px;height:32px;font-size:14px;color:var(--sub);border-radius:4px;font-weight:550}.modes button[aria-pressed=true]{color:var(--ink);background:var(--bar);box-shadow:0 1px 3px #16243d24}
+.lookup{position:relative;flex:1 1 152px;min-width:140px}.lookup input{min-width:0;width:100%;padding-left:36px;max-width:none}.lookup svg{position:absolute;left:11px;color:var(--sub)}
+input::placeholder{color:var(--sub);opacity:1}.reset{font-size:14px;padding:8px 12px;color:var(--blue)}button:hover:not(.reset,.item),select:hover{border-color:var(--blue)}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.chips{gap:6px}.chips button{font-size:13px;font-weight:500;line-height:20px;padding:4px 11px;background:var(--bar);border:1px solid var(--line);border-radius:5px;color:var(--sub)}
+.chips button[aria-pressed=true]{background:var(--tint);border-color:var(--blue);color:var(--blue)}.chips button:last-child{border-style:dashed;color:var(--blue)}
+.line{margin:16px 0 10px;font-size:13px;color:var(--sub)}.line output{margin:0}#only,input.pick{flex:0 0 16px;min-width:16px;max-width:16px;padding:0;width:16px;height:16px;accent-color:var(--blue);min-height:0;margin:0;flex-shrink:0;cursor:pointer}#marked{gap:8px;cursor:pointer}
+.table{max-height:min(75vh,880px);border-radius:8px;scrollbar-color:var(--faint) var(--row);scrollbar-width:thin}
+#grid{max-height:min(76vh,1000px)}#productTable{min-width:920px;font-size:14px}#productTable.engines{min-width:1160px}
+#productTable th,#productTable td{padding:12px 16px;vertical-align:middle}
+#productTable thead th{padding-block:11px;font-size:13px;font-weight:600;background:var(--row);color:var(--sub)}
+#productTable tr>:first-child{width:24%}#productTable tr>:nth-child(2){width:15%}#productTable td:nth-child(2){background:inherit;color:var(--ink)}
+#productTable.cost tr>:nth-child(3){width:16%}
+#productTable td:last-child{color:var(--sub);line-height:1.43}
+#productTable tr.hero>*{background:var(--shade)}#productTable tr.hero th{box-shadow:inset 3px 0 var(--blue)}#productTable tr:hover>*{background:var(--shade)}
+#productTable tr.chosen>*{background:var(--tint)}
+#productTable small{color:var(--sub);font-size:12px;line-height:1.35;margin-top:3px}#productTable td b{font-size:15px;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}
+.pickrow{display:flex;align-items:center;gap:12px}.item{padding:0;gap:6px;flex:1;text-align:left;color:var(--ink);font-weight:640;justify-content:space-between;font-size:15px;line-height:1.3}.item:hover,.item[aria-expanded=true]{color:var(--blue)}
+.item svg{height:16px;width:16px;flex-shrink:0;color:var(--sub)}.item[aria-expanded=true] svg{transform:rotate(180deg)}
+.meter{flex-wrap:wrap;gap:6px 10px;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}.segments{display:flex;gap:2px}.segments i{width:7px;height:14px;border-radius:1px;background:var(--dim)}.segments .on{background:var(--blue)}.segments .via{background:var(--amber)}
+#productTable .detail td{position:static;background:var(--shade);padding:16px 24px 18px 44px}#productTable .detail p{margin:0 0 8px;max-width:100ch}#productTable .detail div{display:flex;gap:6px 20px;flex-wrap:wrap}
+#productTable:not(.cost) tr>:nth-child(n+3){text-align:center;padding:10px 4px;line-height:1.2;font-size:12px}#productTable:not(.cost) tr>:nth-child(2){width:13%}
+#productTable:not(.cost) tbody tr:not(.detail)>:nth-child(n+3){font-size:17px;font-weight:650}#productTable tr td.yn{color:var(--green)}#productTable tr td.na{color:var(--sub)}#productTable tr td.maybe{color:var(--amber)}#productTable tr td.miss{color:var(--faint)}
+.empty button{padding:0;color:var(--blue);text-decoration:underline}
+section+section,article,.take{border-top:1px solid var(--line);padding-top:24px;margin-top:40px}h2{font-size:25px;line-height:1.2;letter-spacing:-.02em;margin:0 0 12px}
+.take{display:grid;grid-template-columns:1fr 1fr;gap:8px 40px}.take h2{grid-column:1/-1}.take h3{margin:4px 0}.take p,.deck{color:var(--sub)}
+article{max-width:none}article p,article ol{max-width:96ch}article strong{font-weight:630}#drivers th,#features th{padding:12px}
+#drivers thead th a{color:var(--blue)}#drivers .no{color:var(--faint)}#features td a:hover{text-decoration:underline}
+#features small{color:var(--sub)}footer{margin-top:32px;padding:16px 0;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}
+@media(prefers-color-scheme:dark){:root{--accent:#92bbff;--tint:#213d65;--dim:#3a4655;--paper:#171b21;--bar:#1b212a;--ink:#ecf0f6;--sub:#b3c0d0;--line:#364252;--row:#242e3b;--shade:#202f44;--faint:#95a5bc}.identity svg{color:#2463cc}}
+@media(max-width:980px){.bar .modes{margin-right:0}.bar select{flex:1;max-width:none}.table #productTable tr>:first-child{width:205px}}
+@media(max-width:720px){
+main{padding:16px 14px 40px}.mast{padding-bottom:12px}.identity{gap:6px}.identity strong{font-size:17px}.identity svg{width:28px;height:28px}.stamp{gap:8px}.stamp time{font-size:11px}.stamp button{font-size:0;gap:0;padding:7px}h1{margin:20px 0 10px;max-width:20ch}.intro{font-size:14px;line-height:1.45}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-bottom:16px;padding:4px 0}nav a{padding:5px 0;font-size:13px;line-height:18px;border-bottom-width:2px}html{scroll-padding-top:90px}
+.modes{flex-basis:100%}.modes button{flex:1;padding:0 8px}.lookup{flex-basis:calc(100% - 96px)}.bar .reset{order:1;padding:8px 4px}.bar select{width:46%;font-size:13px;padding:6px;order:2}.chips{gap:5px}.chips button{font-size:12px;padding:4px 8px}.line{flex-wrap:wrap;gap:8px}.take{grid-template-columns:1fr}.take h2{margin-bottom:0}
+#productTable.cost,#productTable.cost tbody,#productTable.cost tr,#productTable.cost td,#productTable.cost th{display:block;min-width:0;width:100%;position:static}
+#productTable.cost thead{display:none}#grid:has(.cost){max-height:76vh}#productTable.cost tr:not(.detail){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:14px 12px;border-bottom:1px solid var(--line);position:relative}
+#productTable.cost tbody tr>:is(td,th){border:0;width:auto;line-height:1.42;padding:0}#productTable.cost tr.hero th{box-shadow:none}
+#productTable.cost tr.hero{background:var(--shade);box-shadow:inset 3px 0 var(--blue)}#productTable.cost tr.chosen{background:var(--tint)}
+#productTable.cost .pickrow{gap:8px}#productTable.cost tr>:nth-child(2){text-align:right;max-width:116px}#productTable.cost tr>:nth-child(n+3){grid-column:1/-1}
+#productTable.cost .detail td{padding:14px}#productTable.cost .detail div{gap:8px 12px}#productTable.cost .item{font-size:14px}
+#productTable:not(.cost) tr>:first-child{width:142px;padding:10px 8px}#productTable:not(.cost) .item{font-size:13px;overflow-wrap:anywhere}#productTable:not(.cost) .pickrow{gap:6px}#productTable:not(.cost) .item svg{display:none}
+#productTable:not(.cost) tr>:nth-child(2){width:112px}#productTable:not(.cost) .detail td{max-width:310px;position:sticky;left:0;padding:12px}#productTable:not(.cost) .detail td p{width:280px}
+#drivers tr>:first-child,#features tr>:first-child{width:122px}#drivers tr>:nth-child(2){width:142px}.controls select{width:100%}}
+@media print{ :root{color-scheme:light;--bar:#fff;--ink:#111;--paper:#fff;--blue:#17477d;--sub:#333;--shade:#fff;--row:#f1f3f5;--line:#bbb}.bar,.chips,.line,.stamp button,.pick,.item svg,.controls{display:none!important}#grid,.table{max-height:none;overflow:visible}#productTable,#drivers table,#features table{font-size:9pt;min-width:0}#productTable td,#productTable th,#features td,#features th{padding:5px;font-size:9pt}.item{font-size:9pt}section+section{break-before:page}#drivers td{white-space:normal}nav{display:none!important}thead{display:table-header-group}#productTable tr>:first-child,#drivers tr>:first-child{position:static}}
+</style>
+</head>
+<body><main>
+<header>
+<div class="mast"><div class="identity"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="currentColor"/><g stroke="white" fill="none" stroke-width="1.7"><ellipse cx="16" cy="9.5" rx="8" ry="3.3"/><path d="M8 9.5v13c0 4.5 16 4.5 16 0v-13M8 16c0 4.5 16 4.5 16 0"/></g></svg><strong>DB Hero</strong><span>0.1.8</span></div><div class="stamp"><time datetime="2026-12-19">19 декабря 2026</time><button id="print" title="Печать или сохранение в PDF" aria-label="Печать или сохранение в PDF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="18" height="18" aria-hidden="true"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11.5h2"/></svg>Печать</button></div></div>
+<h1>Сравнение клиентов баз данных</h1>
+<p class="intro">DB Hero, DBeaver, DataGrip, TablePlus и ещё 11 программ. Выберите базы, с которыми работаете, и сравните цены и возможности редакций.</p>
+</header>
+<nav aria-label="Разделы сравнения"><a href="#editions">Редакции и цены</a><a href="#drivers">Источники <span>164</span></a><a href="#features">Сценарии <span>24</span></a><a href="#plan">Что добавить</a></nav>
+<section id="editions" aria-label="Сравнение редакций">
+<div class="bar"><div class="modes" role="group" aria-label="Вид таблицы"><button aria-pressed="true" data-mode="cost">Цены</button><button aria-pressed="false" data-mode="engines">СУБД</button><button aria-pressed="false" data-mode="ops">Функции</button></div>
+<label class="lookup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6"/></svg><input id="client" aria-label="Поиск по названию программы или редакции" type="search" placeholder="Найти клиент"></label>
+<select id="cost" aria-label="Лицензия и цена"><option value="all">Все лицензии</option><option value="gratis">Без оплаты</option><option value="work">Бесплатно для работы¹</option><option value="paid">Платные</option><option value="personal">Для некоммерческого использования</option></select>
+<select id="kind" aria-label="Тип клиента"><option value="all">Все клиенты</option><option value="general">Универсальные</option><option value="specific">Для одной СУБД</option></select><button id="reset" class="reset">Сбросить</button></div>
+<div class="chips" id="chips" role="group" aria-label="Обязательные СУБД"></div>
+<div class="line"><output id="howmany" aria-live="polite"></output><label id="marked"><input type="checkbox" id="only"><span id="selected">Только отмеченные</span></label></div>
+<div class="table" id="grid" tabindex="0" role="region" aria-label="Сопоставление редакций"><table id="productTable"><thead></thead><tbody></tbody></table><div id="nothing" hidden class="empty">Таких редакций нет. <button id="clearSearch">Сбросить фильтры</button></div></div>
+<div id="legend" class="note"></div>
+<p class="note">¹ Фильтр «Бесплатно для работы» показывает варианты с подтверждёнными условиями для компаний. У Navicat Lite лимит в пять аккаунтов. У DB Hero нет явной лицензии в репозитории. Бесплатное скачивание не означает разрешения на распространение.</p>
+<details><summary>Как читать цены и отметки</summary>
+<p>Цены указаны в долларах США по открытым тарифам на дату обзора, без расчёта местных налогов, скидок и курсов валют. Сравнивайте периоды оплаты. Разовая лицензия TablePlus и годовая подписка DataGrip оплачиваются по-разному. Пробные периоды не считаются бесплатными редакциями.</p>
+<p>За основу взяты девять СУБД из DB Hero 0.1.8. Полная полоска показывает, что в списке клиента есть все девять. Это не оценка качества. Отдельный JDBC-драйвер может требовать установки и собственной лицензии. Для HeidiSQL доступ к ClickHouse через совместимый протокол выделен отдельно. Фильтр по нескольким базам требует совпадения со всеми выбранными базами, включая совместимость.</p>
+<p>Возможность отмечена, если она доступна хотя бы для одной поддерживаемой СУБД. ER включает просмотр диаграммы связей. Под сравнением схем понимается отдельный инструмент сравнения объектов. Знак вопроса означает, что подтверждения для редакции нет. Раскройте строку клиента, чтобы увидеть подробности, операционные системы и ссылки на источники.</p>
+</details>
+<div class="take"><h2>Что важно для DB Hero</h2><div><h3>Бесплатный ориентир</h3><p><a href="https://github.com/dbgate/dbgate">DbGate Community</a> покрывает те же девять СУБД и умеет загружать данные из файлов. У <a href="https://github.com/dbeaver/dbeaver#supported-databases">DBeaver Community</a> шире выбор SQL-источников, но Cassandra, MongoDB и Redis вынесены в коммерческий список.</p></div><div><h3>За что платят</h3><p>У <a href="https://www.jetbrains.com/help/datagrip/schema-comparison-and-migration.html">DataGrip</a> стоит изучить рефакторинг SQL и миграции по разнице схем. У <a href="https://dbeaver.com/edition/">DBeaver Enterprise</a> — сравнение строк и планирование задач. У <a href="https://tableplus.com/pricing">TablePlus</a> покупка снимает лимиты окон и вкладок.</p></div></div>
+</section>
+<section id="drivers"><h2>Источники данных</h2><p class="deck">Полный каталог четырёх основных продуктов. Для DBeaver отдельно показаны Community и общий список PRO. Для остальных клиентов используйте режим «СУБД» в сводке выше.</p>
+<div class="controls">
+<input type="search" id="q" placeholder="Поиск по названию СУБД" aria-label="Поиск источника">
+<select id="coverage" aria-label="Условие отбора"><option value="all">Все источники</option><option value="here">Есть в DB Hero</option><option value="missing">Нет в DB Hero</option><option value="common">Есть у всех трёх, кроме DB Hero</option><option value="base">Базовая поддержка DataGrip</option><option value="plus">В каталоге PRO, вне списка CE</option></select>
+<select id="ver" aria-label="Версия DB Hero"><option value="6">DB Hero 0.1.6</option><option value="7">0.1.7 · с MongoDB</option><option value="8" selected>0.1.8 · с Redis</option></select><output id="count" aria-live="polite"></output>
+</div>
+<div class="table" tabindex="0" role="region" aria-label="Поддержка источников"><table>
+<thead><tr><th>Источник<small>Сначала общие СУБД</small></th>
+<th><a id="version" href="https://github.com/dvislobokov/dbhero/tree/v0.1.8">DB Hero</a><small id="herocount">9 движков</small></th>
+<th><a href="https://www.jetbrains.com/help/datagrip/managing-data-sources.html">DataGrip</a><small>29 полных, 22 базовых</small></th>
+<th><a href="https://tableplus.com/docs/overview">TablePlus</a><small>23 пункта в списке</small></th>
+<th><a href="https://github.com/dbeaver/dbeaver#supported-databases">DBeaver CE</a><small>115 названий драйверов</small></th>
+<th><a href="https://dbeaver.com/databases/">DBeaver PRO</a><small>149 названий в каталоге</small></th></tr></thead>
+<tbody></tbody></table><div class="empty" hidden>Совпадений нет. Измените запрос или фильтр.</div></div>
+<p class="note">«—» означает отсутствие отдельной записи в выбранном каталоге. У источника может быть совместимый протокол, сторонний драйвер или поддержка под другим названием. Ссылки в заголовках ведут на списки производителей. Фильтр «Есть у всех трёх» требует полной поддержки DataGrip, записи в TablePlus и драйвера DBeaver Community.</p>
+<details><summary>Как считали источники</summary>
+<p>Версия 0.1.6 поддерживает PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, ClickHouse и Cassandra. В 0.1.7 появилась MongoDB, в 0.1.8 — Redis. Встроенный пример на SQLite использует тот же драйвер, что и обычный файл базы.</p>
+<p>У DataGrip учтены два списка в <a href="https://www.jetbrains.com/help/datagrip/managing-data-sources.html">Data sources</a>. Облачные варианты той же СУБД отдельно не прибавлялись. При <a href="https://www.jetbrains.com/help/datagrip/other-databases.html">базовой поддержке</a> доступны метаданные JDBC и общая грамматика SQL. Часть расширенных подсказок и инспекций отсутствует.</p>
+<p>TablePlus объединяет MariaDB и SingleStore одним пунктом. Для поиска они разделены. Версия InfluxDB указана отдельно. Совместимые по протоколу движки без собственной позиции исключены.</p>
+<p>В <a href="https://github.com/dbeaver/dbeaver#supported-databases">перечне Community</a> Firebird указан дважды. В <a href="https://dbeaver.com/databases/">каталоге PRO</a> запись HSQLDB повторяется в двух разделах. Заголовки дают число разных названий до объединения синонимов. В подсчёт PRO входят облачные сервисы, форматы файлов и LDAP. Колонки CE и PRO независимы, складывать их нельзя. Платная линейка расширяет CE. Проверяйте <a href="https://dbeaver.com/edition/">различия редакций</a>.</p>
+<p>В строках сведены близкие названия, например SQL Azure и Azure SQL Database. Совпадение строки означает покрытие семейства. Версии сервера, возможности протокола и набор операций могут различаться. Строки с названиями файлов отражают открытие файла как источника данных. Экспорт JSON или XLSX в эту категорию не входит.</p></details>
+</section>
+<section id="features"><h2>Сценарии работы</h2><p class="deck">Сравнение DB Hero, DataGrip, TablePlus и DBeaver по ежедневным задачам. Для DBeaver учитывайте редакцию, указанную в ячейке или в таблице цен.</p>
+<div class="controls">
+<input type="search" id="feature" placeholder="Например, SSH, JSON или ALTER" aria-label="Искать по функциям">
+<select id="scope" aria-label="Функции DB Hero"><option value="all">Все возможности</option><option value="no">Отсутствуют в DB Hero</option><option value="partial">Частичное покрытие</option><option value="yes">Основной сценарий реализован</option></select>
+<output id="fc" aria-live="polite"></output></div>
+<div class="table" tabindex="0" role="region" aria-label="Сценарии работы">
+<table><thead><tr><th>Сценарий</th><th id="featureVersion">DB Hero 0.1.8</th><th>DataGrip</th><th>TablePlus</th><th>DBeaver<small>С учётом редакций</small></th></tr></thead>
+<tbody></tbody></table><div class="empty" hidden>Измените запрос или фильтр.</div></div>
+<p class="note">Нажмите текст в ячейке, чтобы открыть источник. Сводка основана на коде и документации. Сравнительных измерений скорости, памяти и удобства мы не проводили. Не все возможности доступны для каждого драйвера и на каждой платформе.</p>
+</section>
+<article id="plan">
+<h2>С чего начать после Redis</h2>
+<p>Пять основных SQL-драйверов уже покрывают создание таблиц, правки строк и предпросмотр команд. Наиболее заметные пробелы появляются, когда нужно загрузить данные, подключиться к закрытой сети или сверить изменения между окружениями.</p>
+<ol>
+<li><strong>Мастер импорта и вставка из буфера.</strong> Сначала CSV и TSV. Показать первые строки, дать выбрать кодировку, разделитель, NULL и соответствие колонок. Перед записью проверить типы и показать число строк. При ошибке вернуть номер строки и причину. Следующий шаг — JSON Lines и XLSX.</li>
+<li><strong>Встроенный SSH и явный выбор окружения.</strong> Дать профилю цвет и метку окружения, показывать их на консоли и в окне подтверждения. Поддержать ключ, агент, известные хосты и туннель с проверкой имени БД для TLS. Предупреждения перед опасными командами можно включать для конкретного профиля. Права остаются на сервере.</li>
+<li><strong>Редактирование результата простого SELECT.</strong> Разрешать запись в однозначно определяемую исходную строку. Показывать таблицу, ключ и подготовленный DML. Для JOIN, агрегатов и неоднозначных данных давать переход к исходной таблице.</li>
+<li><strong>Сравнение двух результатов, затем двух схем.</strong> Начать с уже закрепляемых результатов. Выбрать ключ, увидеть добавленные, удалённые и изменённые строки, выгрузить разницу. Для структур сначала сравнить колонку, индекс и ограничение. Отдельно показывать скрипт миграции.</li>
+<li><strong>Новый источник — DuckDB.</strong> Это кандидат для работы с локальными CSV и Parquet без отдельного сервера. Для корпоративных пользователей с Oracle выбор приоритета может быть другим. Внешние каталоги показывают охват, спрос нужно измерять отдельно.</li>
+</ol>
+<h3>Почему эти пункты</h3>
+<p>У <a href="https://www.jetbrains.com/help/datagrip/schema-comparison-and-migration.html">DataGrip</a> полезно изучить путь от разницы в схеме до SQL. У <a href="https://tableplus.com/docs/gui-tools/code-review-and-safemode">TablePlus</a> — проверку изменений и защиту рабочей базы. У <a href="https://dbeaver.com/docs/dbeaver/Data-migration/">DBeaver</a> — сопоставление колонок при переносе данных между источниками.</p>
+<p>Если оставить полную поддержку DataGrip и потребовать наличие в TablePlus и DBeaver Community, за пределами девяти драйверов DB Hero останутся DuckDB, Oracle, Snowflake, Google BigQuery, Amazon Redshift, CockroachDB, Greenplum и Vertica.</p>
+<p class="note">Это рекомендации по результатам сравнения. Они не меняют согласованный порядок выпусков.</p>
+</article>
+<footer>Срез на 19 декабря 2026 года. Цены и состав редакций могут меняться. Для проверки условий используйте ссылки поставщиков в строках сравнения.</footer>
+<script>
+'use strict';
+const drivers=[["PostgreSQL","SQL","Полная","Да","Да","Да"],["SQLite","SQL","Полная","Да","Да","Да"],["MySQL","SQL","Полная","Да","Да","Да"],["MariaDB","SQL","Полная","Да","Да","Да"],["Microsoft SQL Server","SQL","Полная","Да","Да","Да"],["ClickHouse","HTTP(S)","Полная","Да","Да","Да"],["Apache Cassandra","CQL","Полная","Да","","Да"],["MongoDB","0.1.7","Полная","Да","","Да"],["Redis","0.1.8","Полная","Да","","Да"],["DuckDB","","Полная","Да","Да","Да"],["Oracle","","Полная","Да","Да","Да"],["Snowflake","","Полная","Да","Да","Да"],["Google BigQuery","","Полная","Да","Да","Да"],["Amazon Redshift","","Полная","Да","Да","Да"],["CockroachDB","","Полная","Да","Да","Да"],["Greenplum","","Полная","Да","Да","Да"],["Vertica","","Полная","Да","Да","Да"],["Amazon Athena","","Базовая","Да","Да","Да"],["Amazon DynamoDB","","Полная","Да","","Да"],["Elasticsearch","","Базовая","Да","Да","Да"],["libSQL","","","Да","Да","Да"],["Cloudflare D1","","","Да","Да","Да"],["SingleStore","","Базовая","Да","","Да"],["InfluxDB","","","Версия 3","","Да"],["Apache Ignite","","Базовая","","Да","Да"],["Apache Hive","","Полная","","Да","Да"],["IBM Db2","","Полная · LUW","","Да","Да"],["H2","","Полная","","Да","Да"],["Azure SQL Database","","Полная","","Да","Да"],["Valkey","","","","","Да"],["Trino","","Базовая","","Да","Да"],["AlloyDB","","","","","Да"],["Altibase","","","","Да","Да"],["Amazon Aurora","","","","","Да"],["Amazon Aurora DSQL","","","","","Да"],["Amazon DocumentDB","","Полная","","","Да"],["Amazon Keyspaces","","","","","Да"],["Amazon Neptune","","","","","Да"],["Amazon Timestream","","","","","Да"],["Apache Arrow","","","","","Да"],["Apache Arrow Flight SQL","","","","Да",""],["Apache Calcite Avatica","","","","Да","Да"],["Apache Derby","","Полная","","Да","Да"],["Apache Doris","","","","Да","Да"],["Apache Drill","","","","Да","Да"],["Apache Druid","","","","Да",""],["Apache Hive/Impala/Spark","","","","Да",""],["Apache Impala","","","","","Да"],["Apache IoTDB","","","","Да",""],["Apache Kylin","","","","Да","Да"],["Apache Kyuubi","","","","Да","Да"],["Apache Phoenix","","Базовая","","Да","Да"],["Apache Spark","","Базовая","","",""],["Azure Cosmos DB","","","","","Да"],["Babelfish","","","","Да","Да"],["Cloud SQL","","","","","Да"],["Cloudberry","","","","Да","Да"],["Cloudera","","","","","Да"],["Couchbase","","Query Service","","","Да"],["CouchDB","","","","","Да"],["CrateDB","","","","Да","Да"],["CSV","","","","Да","Да"],["CUBRID","","","","Да","Да"],["Dameng","","","","Да","Да"],["Data Virtuality","","","","Да",""],["Databend","","","","Да","Да"],["Databricks","","Базовая","","Да","Да"],["DBF","","","","Да","Да"],["DDL","","","","","Да"],["Denodo","","Базовая","","Да","Да"],["DolphinDB","","","","Да","Да"],["Dremio","","","","Да","Да"],["EDB","","","","Да","Да"],["etcd","","","","","Да"],["Exasol","","Полная","","Да","Да"],["FerretDB","","","","","Да"],["Firebird","","Базовая","","Да","Да"],["Firestore","","","","","Да"],["Fujitsu Enterprise Postgres","","","","","Да"],["GaussDB","","","","Да","Да"],["GBase 8s","","","","Да","Да"],["GemFire XD","","","","Да","Да"],["GizmoSQL","","","","Да","Да"],["Google Bigtable","","","","","Да"],["Google Cloud Spanner","","Базовая","","Да","Да"],["Google Cloud SQL for PostgreSQL","","","","Да",""],["Google Sheets","","","","","Да"],["Greengage","","","","Да","Да"],["GreptimeDB","","","","Да","Да"],["H2GIS","","","","Да","Да"],["HeavyDB","","","","Да","Да"],["HSQLDB","","Полная","","Да","Да"],["Informix","","Базовая","","Да","Да"],["Ingres","","","","Да","Да"],["InterSystems Caché","","","","Да","Да"],["InterSystems IRIS","","Базовая","","Да","Да"],["JDBCX","","","","Да",""],["Jennifer","","","","Да","Да"],["JSON","","","","","Да"],["Kafka (ksqlDB)","","","","","Да"],["Kingbase","","","","Да","Да"],["LDAP","","","","","Да"],["Machbase","","","","Да","Да"],["Manticore Search","","","","Да","Да"],["Materialize","","","","Да","Да"],["Microsoft Access","","","","Да","Да"],["Microsoft Fabric","","","","","Да"],["Microsoft SQL Server LocalDB","","Полная","","",""],["Mimer SQL","","Базовая","","Да","Да"],["MonetDB","","","","Да","Да"],["MotherDuck","","","","Да","Да"],["Multi format","","","","","Да"],["NDB Cluster","","","","Да",""],["Neo4j","","","","","Да"],["Netezza","","","","Да","Да"],["NuoDB","","","","Да","Да"],["OceanBase","","","","Да","Да"],["Ocient","","","","Да","Да"],["Open Distro Elasticsearch","","","","Да","Да"],["OpenEdge","","Базовая","","Да","Да"],["OpenSearch","","","","Да","Да"],["Oracle Autonomous Data Warehouse","","","","","Да"],["Oracle Autonomous JSON Database","","","","","Да"],["Oracle Autonomous Transaction Processing","","","","","Да"],["Oracle NetSuite","","","","","Да"],["OrientDB","","","","Да","Да"],["Parquet","","","","","Да"],["Pervasive SQL","","","","Да","Да"],["PolarDB-X","","","","Да","Да"],["Presto","","Базовая","","Да","Да"],["Raima","","","","","Да"],["RisingWave","","","","Да","Да"],["Salesforce","","","","Да","Да"],["Salesforce Data 360","","","","Да",""],["Salesforce Data Cloud","","","","","Да"],["SAP HANA","","Базовая","","Да","Да"],["SAP MaxDB","","","","Да","Да"],["ScyllaDB","","","","","Да"],["SnappyData","","","","Да","Да"],["Solr","","","","Да","Да"],["Spark Hive","","","","","Да"],["SQream DB","","","","Да","Да"],["StarRocks","","","","Да","Да"],["Sybase ASE","","Полная","","Да","Да"],["Tarantool","","Базовая","","",""],["TDengine","","","","Да","Да"],["TDengine Cloud","","","","Да",""],["Teiid","","","","Да","Да"],["Teradata","","Базовая","","Да","Да"],["TiDB","","Базовая","","Да","Да"],["TiDB Cloud Lake","","","","Да","Да"],["TimechoDB","","","","Да","Да"],["Timeplus","","","","Да","Да"],["Timeplus Proton","","","","Да",""],["TimescaleDB","","","","Да","Да"],["TmaxTibero","","Базовая","","",""],["VeloDB","","","","","Да"],["Virtuoso","","","","Да","Да"],["Windows Management Instrumentation","","","","Да","Да"],["XLSX","","","","","Да"],["XML","","","","","Да"],["YashanDB","","","","Да","Да"],["Yellowbrick","","","","Да","Да"],["YugabyteDB","","Базовая","","Да","Да"]];
+const features=[["Подключения","Доступ через SSH","Внешний туннель. Для PostgreSQL можно отдельно указать IP и имя для TLS.","SSH и SSL в настройках источника.","SSH с ключом, паролем или ssh_config, SSL/TLS.","Встроенные SSH и SSL.","configuring-ssh-and-ssl","@","SSH-Configuration","partial"],["Подключения","Сеанс на вкладку","У каждой консоли свой сеанс. Сохраняются временные таблицы, SET и открытая транзакция.","Общий сеанс, отдельный для метаданных или выделенные сеансы.","Отдельные вкладки запросов. Изоляцию соединения для каждой вкладки не подтвердил.","Можно задать отдельные подключения для редакторов и метаданных.","managing-connection-sessions","query-editor/editor-basics","Separate-Connections","yes"],["Подключения","Защита production","Режим просмотра таблиц, предпросмотр DML и DDL. В консоли действуют права пользователя БД.","У источника есть настройка Read-only. Ограничения зависят от драйвера.","Safe Mode с подтверждением запросов и предпросмотром SQL.","Типы Development, Test и Production с настройками подтверждения и транзакций.","data-sources-and-drivers-dialog","gui-tools/code-review-and-safemode/safe-mode","Connection-Types","partial"],["Подключения","Дополнительные драйверы","Каждый драйвер входит в сборку. Подключить свой JDBC-драйвер через интерфейс нельзя.","JDBC с базовой интроспекцией и общим SQL для прочих источников.","Собственный перечень драйверов и совместимые протоколы.","Менеджер JDBC. ODBC есть в платных настольных редакциях.","other-databases","overview","Database-drivers","no"],["Редактор","Подсказки по каталогу","Таблицы, схемы, псевдонимы, колонки, типы, слова по контексту и сигнатуры. Tab принимает вариант.","Контекстные подсказки, разрешение имён и инспекции с учётом диалекта.","Подсказки таблиц, представлений, колонок, функций и ключевых слов.","Несколько режимов SQL Assist, включая семантический анализ.","@","query-editor/autocomplete","SQL-Assist-and-Auto-Complete","yes"],["Редактор","Рефакторинг SQL","Переход к определению и диагностика синтаксиса. Нет переименования символа во всём проекте.","Рефакторинг, инспекции и быстрые исправления.","Форматирование и автодополнение. Сквозное переименование не подтверждено.","SQL Assist и анализ. Эквивалент сквозного переименования не подтверждён.","@","query-editor/query-reformat","SQL-Assist-and-Auto-Complete","partial"],["Редактор","История и файлы","История выполнения, восстановление открытых и закрытых вкладок для источника, работа с файлами.","История запросов и файлов, Local History, интеграция Git.","История по соединению. Запрос можно вернуть в новый редактор.","Query Manager. Сохранение его истории после перезапуска зависит от редакции.","find-recent-queries-and-files","query-editor/query-history","Query-Manager","yes"],["Редактор","Запуск и параметры","Оператор под курсором, выделение, скрипт, именованные параметры и запуск без подстановки.","Фрагменты и скрипты, настраиваемые шаблоны параметров.","Выполнение скрипта и выделения, параметры запроса.","Оператор, скрипт, параметры и переменные.","settings-tools-database-user-parameters","query-editor/query-parameters","SQL-Execution","yes"],["Данные","Изменение строк","Вкладка таблицы, пакет правок с проверкой исходных значений и откатом. Для пяти основных SQL-драйверов.","Интерактивный редактор данных и редактируемые результаты при наличии идентификатора строки.","Правки строк и структуры, просмотр сгенерированного SQL перед применением.","Редактор строк, управление транзакциями и изменения в таблице.","data-editor-and-viewer","gui-tools/code-review-and-safemode/code-preview","Data-Editor","yes"],["Данные","Изменение результата SELECT","Результат консоли доступен для чтения. Для правок открывается таблица.","Можно править подходящие наборы данных с привязкой к исходной строке.","Есть встроенное редактирование подходящих результатов.","Можно редактировать при наличии информации об исходной таблице и ключе.","data-editor-and-viewer","@","Data-Editor","no"],["Данные","JSON и сложные значения","Дерево, поиск, путь и SQL-выражение, раздельные JSON null и SQL NULL. Выбор из ENUM.","Редактор значений, структурированные форматы.","Виды JSON и Tree, поиск по ключу и значению.","Просмотр и редактирование значений. Возможности определяет тип поля.","data-editor-and-viewer","gui-tools/working-with-table/json-and-tree","Data-Editor","yes"],["Данные","Экспорт","CSV, JSON, XLSX. Видимые строки или весь набор. Сохранение больших результатов частями.","Форматы выгрузки и собственные экстракторы.","CSV, JSON, SQL и Excel.","CSV, JSON, SQL, XML и другие форматы. Отдельные форматы зависят от редакции.","export-data","gui-tools/import-and-export","Data-export","yes"],["Данные","Импорт в таблицу","Нет мастера загрузки CSV, JSON и Excel с сопоставлением столбцов.","Импорт с настройкой назначения и типов.","Загрузка CSV, JSON и дампов SQL.","Мастер импорта и сопоставление колонок.","import-data","gui-tools/import-and-export","Data-transfer","no"],["Данные","Перенос между БД","Экспорт в файл. Прямого мастера переноса нет.","Копирование таблиц и перенос данных в другой источник.","Sync Database для PostgreSQL, MySQL и MariaDB. Возможна замена данных на целевой стороне.","Data Migration между таблицами и различными СУБД, в том числе в Community.","import-data","gui-tools/sync-database","Data-migration","no"],["Структура","Создание и ALTER TABLE","Просмотр SQL для пяти основных СУБД, повторная проверка структуры. Для SQLite доступны нативные изменения.","Редактор объектов и скрипты изменений.","Правки структуры таблицы с просмотром SQL.","Редактор метаданных, столбцов, ключей и связей.","working-with-the-data-editor","@","@","yes"],["Структура","ER-диаграммы","Схема или окружение таблицы, только ключи, поиск, экспорт SVG.","Диаграммы объектов и зависимостей.","ER-диаграммы по схемам, переход к таблице.","Диаграммы и экспорт. Визуальная правка схемы есть в Enterprise и Ultimate.","creating-diagrams","gui-tools/diagram","ER-Diagrams","yes"],["Структура","Сравнение схем","Есть проверка изменения текущей таблицы перед применением. Нет сравнения двух схем и миграции по разнице.","Сравнение, выбор изменений и генерация миграционного скрипта.","Sync копирует базу или объекты. Генератор миграции по разнице не подтверждён.","В Community есть простое сравнение структур. Schema Compare со скриптом доступен в Enterprise и Ultimate.","schema-comparison-and-migration","gui-tools/sync-database","Schema-compare","no"],["Структура","Сравнение строк","Можно закрепить результаты. Нет сопоставления двух наборов по ключу.","Сравнение содержимого таблиц и результатов.","Копирование и синхронизация. Построчное сравнение не подтверждено.","Data Compare для таблиц и результатов в Enterprise и Ultimate.","compare-data","gui-tools/sync-database","!","no"],["Администрирование","Планы выполнения","Встроенные планы PostgreSQL и SQL Server. Для остальных доступна команда в консоли, если её поддерживает сервер.","Планы в табличном и графическом виде для ряда диалектов.","Можно запускать EXPLAIN. Сопоставимый встроенный визуализатор не подтвердил.","Планы для нескольких СУБД. Встроенный план SQL Server и ClickHouse требует PRO.","query-execution-plan","query-editor/editor-basics","Query-Execution-Plan","partial"],["Администрирование","Сессии и блокировки","Страница PostgreSQL с длинными транзакциями, блокировками, PID и переходом в консоль.","Просмотр и управление клиентскими сеансами. Аналог дашборда PostgreSQL не подтверждён.","Process List для PostgreSQL, MySQL, MariaDB и SQL Server, остановка запросов.","Session Manager и Lock Manager для поддерживаемых СУБД.","managing-connection-sessions","gui-tools/process-list","Session-Manager-Guide","partial"],["Администрирование","Роли и права","Роли, членство, GRANT и REVOKE в PostgreSQL, MySQL, MariaDB и SQL Server.","Объекты пользователей, ролей и права с учётом СУБД.","Управление пользователями для PostgreSQL, MySQL и MariaDB.","Редакторы объектов и средства администрирования зависят от драйвера.","database-users-and-roles","gui-tools/user-management","@","yes"],["Администрирование","Резервные копии","Нет графического запуска утилит резервного копирования и восстановления.","Запуск pg_dump, mysqldump и средств восстановления.","Резервное копирование, восстановление и задания по расписанию.","Backup and Restore через утилиты СУБД. Планировщик зависит от редакции.","export-data","gui-tools/backup-and-restore","Backup-Restore","no"],["Инструменты","Графики по результату","Метрики PostgreSQL и планы. Нет произвольного графика из SELECT.","Визуализация данных из результатов.","Metrics Board на основе запросов.","Аналитические графики и панели мониторинга с учётом редакции.","!","gui-tools/metrics-board","!","no"],["Инструменты","Помощник и расширения","Встроенного ИИ-помощника и каталога плагинов нет.","JetBrains AI, агенты и интеграция с IDE.","ИИ-помощник, плагины и сервер MCP.","Расширения и подключаемые поставщики ИИ. Состав зависит от редакции.","@","@","git","no"]];
+const id=x=>document.getElementById(x);
+const dbhero='https://github.com/dvislobokov/dbhero/';
+const dg='https://www.jetbrains.com/help/datagrip/';
+const tp='https://tableplus.com/docs/';
+const db='https://dbeaver.com/docs/dbeaver/';
+const heroUrl=[
+'connecting-to-a-database','connecting-to-a-database','edit-rows','connecting-to-a-database',
+'keyboard-shortcuts','keyboard-shortcuts','keyboard-shortcuts','try-it-in-the-demo',
+'edit-rows','work-with-results','json-and-enums','work-with-results','work-with-results','work-with-results',
+'create-a-table','er-diagrams','modify-a-table','work-with-results','postgresql-monitoring','postgresql-monitoring',
+'manage-access','connecting-to-a-database','postgresql-monitoring','run-from-source'
+];
+function url(i,j,a){
+  if(j===0)return dbhero+'blob/v0.1.'+id('ver').value+'/README.md#'+heroUrl[i];
+  const key=a[j+5];
+  if(j===1)return key==='@'?'https://www.jetbrains.com/datagrip/features/':key==='!'?'https://www.jetbrains.com/datagrip/':dg+key+'.html';
+  if(j===2)return key==='@'?'https://tableplus.com/':tp+key;
+  return key==='@'?'https://dbeaver.com/features/':key==='!'?'https://dbeaver.com/edition/':key==='git'?'https://github.com/dbeaver/dbeaver':db+key+'/';
+}
+function cell(tr,tag,label,cls,href){
+  const td=document.createElement(tag);if(tag==='th')td.scope='row';
+  if(href){const a=document.createElement('a');a.textContent=label;a.href=href;a.target='_blank';a.rel='noopener noreferrer';td.append(a);}
+  else td.textContent=label;
+  td.className=cls||'';tr.append(td);return td
+}
+function draw(which,records,accept,render,count) {
+  const panel=id(which),body=panel.querySelector('tbody'),frag=document.createDocumentFragment();
+  let n=0;
+  records.forEach((v,i)=>{if(!accept(v,i))return;const line=document.createElement('tr');render(v,line,i);frag.append(line);n++});
+  body.replaceChildren(frag);panel.querySelector('.table').scrollTop=0;panel.querySelector('.empty').hidden=n!==0;id(count).textContent=n+' из '+records.length;
+}
+const normalize=s=>s.toLowerCase().replace(/[\s._-]/g,'');
+function sources(){
+  const v=Number(id('ver').value),q=normalize(id('q').value),filter=id('coverage').value;
+  const active=a=>a[1]!==''&&(!a[1].startsWith('0.1.')||Number(a[1].at(-1))<=v);
+  id('herocount').textContent=drivers.filter(active).length+' движков';
+  id('version').textContent='DB Hero 0.1.'+v;
+  id('version').href=dbhero+'tree/v0.1.'+v;
+  const synonyms={'Microsoft SQL Server':'mssql sqlserver','PostgreSQL':'pgsql postgres','Apache Cassandra':'cql','SQLite':'sqlite3','IBM Db2':'db2 luw','Azure SQL Database':'sql azure','Cloud SQL':'google cloud sql','Microsoft Access':'msaccess','Amazon DynamoDB':'aws dynamodb','Amazon Redshift':'aws redshift','Snowflake':'snowflake','Google BigQuery':'bigquery','MariaDB':'maria'};
+  draw('drivers',drivers,a=>{
+    if(!normalize(a[0]+' '+(synonyms[a[0]]||'')).includes(q))return false;
+    switch(filter){
+      case 'here':return active(a);
+      case 'missing':return !active(a);
+      case 'common':return !active(a)&&a[2].startsWith('Полная')&&a[3]&&a[4];
+      case 'base':return a[2]==='Базовая';
+      case 'plus':return !!a[5]&&!a[4];
+      default:return true;
+    }
+  },(a,line)=>{
+    cell(line,'th',a[0]);
+    const state=active(a);
+    const v=a[1].startsWith('0.1.');
+    cell(line,'td',state?(v?(a[0]==='Redis'?'RESP':'MQL'):a[1]):(a[1]?'с '+a[1]:'—'), state?'yes':a[1]?'next':'no');
+    a.slice(2).forEach(val=>cell(line,'td',val||'—',!val?'no':val==='Базовая'?'partial':'yes'));
+  },'count');
+}
+function featureRows(v){
+  const rows=features.map(row=>row.slice());
+  if(v>=7){
+    rows[1][2]+=' В MongoDB у каждой консоли своя база и сессия.';
+    rows[4][2]+=' MongoDB подсказывает коллекции, поля и методы.';
+    rows[10][2]+=' Для MongoDB можно раскрыть весь BSON-документ.';
+    rows[11][2]='Видимые строки или весь набор в CSV, JSON и XLSX. Полный экспорт MongoDB в Extended JSON сохраняет вложенность, даты и ObjectId.';
+  }
+  if(v>=8){
+    rows[1][2]+=' Redis сохраняет SELECT, WATCH и MULTI внутри соединения вкладки.';
+    rows[4][2]+=' В Redis доступны команды и загруженные ключи текущей базы.';
+    rows[7][2]+=' Для Redis можно открыть шаблон команды из меню ключа и проверить его перед выполнением.';
+    rows[11][2]+=' Redis выгружает полученный ответ без повторной команды. Один ответ должен поместиться в памяти.';
+  }
+  return rows;
+}
+function tasks(){
+  const v=Number(id('ver').value);
+  id('featureVersion').textContent='DB Hero 0.1.'+v;
+  const filter=id('scope').value,q=normalize(id('feature').value);
+  draw('features',featureRows(v),a=>(filter==='all'||a[9]===filter)&&normalize(a.slice(0,6).join(' ')).includes(q),
+   (a,line,i)=>{
+     const head=cell(line,'th',a[1]);const sub=document.createElement('small');sub.textContent=a[0];head.prepend(sub);
+     a.slice(2,6).forEach((value,j)=>{const td=cell(line,'td',value,'',url(i,j,a));if(j===0){const status=document.createElement('small');status.className=a[9];status.textContent=({yes:'Есть',partial:'Частично',no:'Нет отдельной функции'})[a[9]];td.prepend(status)}});
+   },'fc');
+}
+const featureVer=id('ver').cloneNode(true);
+featureVer.id='featureVer';
+id('fc').before(featureVer);
+for(const picker of [id('ver'),featureVer])picker.addEventListener('input',()=>{
+  id('ver').value=featureVer.value=picker.value;
+  sources();tasks();
+});
+for(const key of ['q','coverage'])id(key).addEventListener('input',sources);
+for(const v of ['feature','scope'])id(v).addEventListener('input',tasks);
+
+const links={
+ "hero": [
+  "https://github.com/dvislobokov/dbhero/releases/tag/v0.1.8",
+  "https://github.com/dvislobokov/dbhero/blob/v0.1.8/README.md",
+  "https://github.com/dvislobokov/dbhero/tree/v0.1.8"
+ ],
+ "dbeaver": [
+  "https://dbeaver.com/edition/",
+  "https://dbeaver.com/docs/dbeaver/Database-drivers/",
+  "https://dbeaver.com/databases/"
+ ],
+ "ce": [
+  "https://dbeaver.io/about/",
+  "https://github.com/dbeaver/dbeaver#supported-databases",
+  "https://dbeaver.com/docs/dbeaver/Data-import/",
+  "https://dbeaver.com/docs/dbeaver/SSH-Configuration/"
+ ],
+ "jet": [
+  "https://www.jetbrains.com/store/?billing=yearly&section=commercial",
+  "https://www.jetbrains.com/help/datagrip/managing-data-sources.html",
+  "https://www.jetbrains.com/datagrip/features/",
+  "https://sales.jetbrains.com/hc/en-gb/articles/207241075-What-is-the-difference-between-commercial-and-personal-licenses"
+ ],
+ "student": [
+  "https://blog.jetbrains.com/datagrip/2025/10/01/datagrip-is-now-free-for-non-commercial-use/",
+  "https://www.jetbrains.com/help/datagrip/managing-data-sources.html",
+  "https://www.jetbrains.com/datagrip/features/"
+ ],
+ "table": [
+  "https://tableplus.com/pricing",
+  "https://tableplus.com/docs/overview",
+  "https://tableplus.com/docs/utilities/licensing",
+  "https://tableplus.com/docs/gui-tools/import-and-export",
+  "https://tableplus.com/docs/gui-tools/sync-database"
+ ],
+ "gate": [
+  "https://www.dbgate.io/pricing/",
+  "https://github.com/dbgate/dbgate#supported-databases",
+  "https://docs.dbgate.io/dbgate/"
+ ],
+ "bee": [
+  "https://www.beekeeperstudio.io/pricing/",
+  "https://www.beekeeperstudio.io/community/",
+  "https://docs.beekeeperstudio.io/support/how-to-upgrade/"
+ ],
+ "nav": [
+  "https://www.navicat.com/en/store/navicat-premium-plan",
+  "https://www.navicat.com/en/products/navicat-premium-feature-matrix",
+  "https://www.navicat.com/en/products/navicat-premium"
+ ],
+ "lite": [
+  "https://www.navicat.com/en/products/navicat-premium-lite",
+  "https://www.navicat.com/en/products/navicat-premium-feature-matrix"
+ ],
+ "vis": [
+  "https://www.dbvis.com/pricing/",
+  "https://www.dbvis.com/features/database-drivers/",
+  "https://www.dbvis.com/feature-dbvisualizer-editions/"
+ ],
+ "visfree": [
+  "https://www.dbvis.com/feature-dbvisualizer-editions/",
+  "https://www.dbvis.com/features/database-drivers/"
+ ],
+ "heidi": [
+  "https://www.heidisql.com/forum.php?t=398",
+  "https://www.heidisql.com/",
+  "https://www.heidisql.com/forum.php?t=46433",
+  "https://www.heidisql.com/help.php"
+ ],
+ "pg": [
+  "https://www.pgadmin.org/licence/",
+  "https://www.pgadmin.org/features/",
+  "https://www.pgadmin.org/docs/pgadmin4/latest/schema_diff.html",
+  "https://www.pgadmin.org/docs/pgadmin4/latest/server_dialog.html",
+  "https://www.pgadmin.org/docs/pgadmin4/latest/import_export_data.html"
+ ],
+ "ms": [
+  "https://learn.microsoft.com/en-us/sql/ssms/ssms-21/faq",
+  "https://learn.microsoft.com/en-us/ssms/components-features",
+  "https://learn.microsoft.com/en-us/sql/relational-databases/performance/display-an-actual-execution-plan",
+  "https://learn.microsoft.com/en-us/ssms/visual-db-tools/create-a-new-database-diagram-visual-database-tools",
+  "https://learn.microsoft.com/en-us/sql/relational-databases/import-export/import-flat-file-wizard?view=sql-server-ver17"
+ ],
+ "mongo": [
+  "https://www.mongodb.com/company/blog/product-release-announcements/compass-now-free-for-all",
+  "https://www.mongodb.com/docs/compass/",
+  "https://www.mongodb.com/docs/compass/current/query-plan/"
+ ],
+ "redis": [
+  "https://redis.io/insight/",
+  "https://redis.io/docs/latest/develop/tools/insight/",
+  "https://redis.io/legal/licenses/"
+ ],
+ "sqlite": [
+  "https://sqlitebrowser.org/",
+  "https://sqlitebrowser.org/dl/",
+  "https://github.com/sqlitebrowser/sqlitebrowser"
+ ],
+ "my": [
+  "https://dev.mysql.com/doc/workbench/en/wb-editions.html",
+  "https://www.mysql.com/products/workbench/",
+  "https://www.mysql.com/products/workbench/features.html",
+  "https://dev.mysql.com/doc/workbench/en/wb-design-schema.html"
+ ]
+};
+const products=[
+ [
+  "DB Hero",
+  "0.1.8",
+  "hero",
+  "own",
+  0,
+  "лицензия не указана",
+  "111111111",
+  "0101110",
+  "Правки с предпросмотром SQL, планы PostgreSQL и SQL Server. Встроенного SSH и мастера импорта пока нет.",
+  "Правка строк доступна для пяти основных SQL-движков. У MongoDB и Redis по одному адресу подключения. В репозитории версии 0.1.8 не указана лицензия на код."
+ ],
+ [
+  "DBeaver",
+  "Community",
+  "ce",
+  "free",
+  0,
+  "Apache 2.0",
+  "111111000",
+  "1111110",
+  "SQL, JDBC, SSH, ER-диаграммы, перенос таблиц и загрузка CSV.",
+  "В основной список Community входит ClickHouse. Cassandra, MongoDB и Redis указаны в коммерческой части каталога. Сторонние драйверы с отдельной лицензией здесь не учитываются."
+ ],
+ [
+  "DBeaver",
+  "Lite",
+  "dbeaver",
+  "paid",
+  113,
+  "за год",
+  "111111111",
+  "1111110",
+  "NoSQL, визуальная сборка запросов и графики. Нет мастера миграции по разнице схем.",
+  "Подходит для просмотра, запросов и правки данных. В матрице DBeaver инструменты администрирования и сравнение строк доступны начиная с Enterprise."
+ ],
+ [
+  "DBeaver",
+  "Enterprise",
+  "dbeaver",
+  "paid",
+  255,
+  "за год",
+  "111111111",
+  "1111111",
+  "Сравнение и миграция схем, сверка строк, планировщик задач и Git.",
+  "Включает функции Lite, администрирование и отладчик PostgreSQL. Для встроенного облачного проводника нужна Ultimate."
+ ],
+ [
+  "DBeaver",
+  "Ultimate",
+  "dbeaver",
+  "paid",
+  510,
+  "за год",
+  "111111111",
+  "1111111",
+  "Дополняет Enterprise проводником ресурсов AWS, Azure и Google Cloud.",
+  "В девяти рассматриваемых СУБД покрытие совпадает с Enterprise. Доплату определяет работа с облачными ресурсами."
+ ],
+ [
+  "DataGrip",
+  "Для личных проектов",
+  "student",
+  "personal",
+  0,
+  "некоммерческая",
+  "111111111",
+  "1111111",
+  "Полный набор функций IDE для учёбы и хобби. Для оплачиваемой работы нужна лицензия.",
+  "Некоммерческий режим включает функции платной версии. Обязательна отправка обезличенной статистики использования."
+ ],
+ [
+  "DataGrip",
+  "Индивидуальная",
+  "jet",
+  "paid",
+  109,
+  "первый год",
+  "111111111",
+  "1111111",
+  "SQL с учётом контекста, рефакторинг, сравнение структур и результатов.",
+  "Пользователь покупает подписку на свои средства. Допускается коммерческая разработка. Лицензия закреплена за покупателем."
+ ],
+ [
+  "DataGrip",
+  "Для организаций",
+  "jet",
+  "paid",
+  259,
+  "человек в год",
+  "111111111",
+  "1111111",
+  "Работодатель оплачивает подписку и управляет лицензиями команды.",
+  "Те же инструменты IDE. Для отдела разработки важно, кто приобретает лицензию и кому она назначена."
+ ],
+ [
+  "TablePlus",
+  "Free",
+  "table",
+  "limited",
+  0,
+  "с ограничениями",
+  "111111111",
+  "11111??",
+  "Одновременно до двух вкладок и двух окон. В Windows недоступны фильтры.",
+  "Без ограничения по сроку. На других платформах одновременно доступны два расширенных фильтра. Условия корпоративного использования проверяйте у поставщика."
+ ],
+ [
+  "TablePlus",
+  "Basic",
+  "table",
+  "paid",
+  99,
+  "за устройство",
+  "111111111",
+  "11111??",
+  "Без лимита бесплатной версии. Предпросмотр SQL и защищённый режим для правок.",
+  "Бессрочная лицензия на один компьютер. Обновления и поддержка включены на год. Продление нужно для получения новых версий."
+ ],
+ [
+  "DbGate",
+  "Community",
+  "gate",
+  "free",
+  0,
+  "GPL-3.0",
+  "111111111",
+  "?1111??",
+  "Все девять СУБД, импорт файлов и просмотр Redis. Есть настольный и веб-клиент.",
+  "Разработчик разрешает бесплатное использование для любых целей. Для старого MongoDB 4 в списке выделен отдельный платный драйвер."
+ ],
+ [
+  "DbGate",
+  "Premium",
+  "gate",
+  "paid",
+  120,
+  "за год",
+  "111111111",
+  "?1111??",
+  "Редактирование результатов запроса и представлений, пакетная загрузка файлов и сверка данных.",
+  "Тариф Desktop на одного пользователя. В него также входят визуальный конструктор запросов, диаграммы и инструменты ИИ."
+ ],
+ [
+  "Beekeeper Studio",
+  "Community",
+  "bee",
+  "free",
+  0,
+  "Community",
+  "111110001",
+  "1101???",
+  "SQL-редактор, SSH, правка таблиц и Redis. Вкладки и соединения без лимита.",
+  "Производитель называет Community бесплатной для всех, но просит крупные компании покупать лицензию. Критерии размера компании указаны в FAQ Community."
+ ],
+ [
+  "Beekeeper Studio",
+  "Indie",
+  "bee",
+  "paid",
+  108,
+  "человек в год",
+  "111110101",
+  "11?1???",
+  "Добавляет Cassandra, Oracle и DuckDB. Для MongoDB и ClickHouse нужна Professional.",
+  "Цена при оплате за год. До двух пользователей на лицензию. На странице редакций есть отдельный список баз для каждого тарифа."
+ ],
+ [
+  "Beekeeper Studio",
+  "Professional",
+  "bee",
+  "paid",
+  168,
+  "человек в год",
+  "111111111",
+  "1111???",
+  "Добавляет ClickHouse и MongoDB, расширяет импорт и экспорт таблиц.",
+  "Тариф рассчитан на индивидуальную работу и небольшие команды. До 20 пользователей на лицензию."
+ ],
+ [
+  "Beekeeper Studio",
+  "Business",
+  "bee",
+  "paid",
+  216,
+  "человек в год",
+  "111111111",
+  "1111???",
+  "Для организаций без ограничения на число пользователей в лицензии.",
+  "По выбранным девяти СУБД совпадает с Professional. Отличия касаются управления лицензиями и поддержки."
+ ],
+ [
+  "Navicat Premium",
+  "Lite",
+  "lite",
+  "limited",
+  0,
+  "до 5 аккаунтов",
+  "111110011",
+  "1111???",
+  "Бесплатен и для бизнеса. До пяти учётных записей на организацию.",
+  "Есть редакторы MongoDB и Redis, импорт и экспорт CSV, XML и JSON. Указана поддержка Redis Sentinel и Cluster."
+ ],
+ [
+  "Navicat Premium",
+  "Полная версия",
+  "nav",
+  "paid",
+  null,
+  "магазин Navicat",
+  "111110011",
+  "11111?1",
+  "Перенос и синхронизация данных, модели, автоматизация и совместная работа.",
+  "По семи движкам из этой выборки Lite уже подключается к тем же СУБД. Цена зависит от модели лицензии, см. магазин."
+ ],
+ [
+  "DbVisualizer",
+  "Free",
+  "visfree",
+  "free",
+  0,
+  "включая работу",
+  "111111111",
+  "100010?",
+  "SSH, история SQL, граф связей и мониторинг. Правка строк и импорт таблиц относятся к Pro.",
+  "Девять систем перечислены в каталоге драйверов. Глубина интеграции и требования к отдельным JDBC-драйверам различаются."
+ ],
+ [
+  "DbVisualizer",
+  "Pro Basic",
+  "vis",
+  "paid",
+  199,
+  "первый год",
+  "111111111",
+  "111111?",
+  "Добавляет редактирование таблиц, импорт и экспорт, планы и визуальный конструктор запросов.",
+  "Цена за пользователя с базовой поддержкой. Продление со второго года стоит 89 долларов."
+ ],
+ [
+  "HeidiSQL",
+  "Свободная версия",
+  "heidi",
+  "free",
+  0,
+  "GPL",
+  "11111~000",
+  "1111???",
+  "Правка строк и структуры. Для ClickHouse нужна совместимость с протоколом MySQL.",
+  "Базовая поддержка ClickHouse отмечена отдельно. Возможности версий под Windows, Linux и macOS различаются."
+ ],
+ [
+  "pgAdmin 4",
+  "PostgreSQL",
+  "pg",
+  "free",
+  0,
+  "PostgreSQL License",
+  "100000000",
+  "1111111",
+  "Графический EXPLAIN, мониторинг, обслуживание, ER-диаграммы и сравнение схем.",
+  "Для администратора PostgreSQL. Работает на рабочем столе или как веб-приложение."
+ ],
+ [
+  "SSMS",
+  "SQL Server",
+  "ms",
+  "free",
+  0,
+  "включая работу",
+  "000010000",
+  "?11111?",
+  "Средства администрирования SQL Server, T-SQL и фактические планы выполнения.",
+  "SQL Server Management Studio работает в Windows. Также поддерживает службы семейства Azure SQL."
+ ],
+ [
+  "DB Browser",
+  "SQLite",
+  "sqlite",
+  "free",
+  0,
+  "открытый код",
+  "010000000",
+  "?111???",
+  "Правка файла SQLite, импорт CSV и работа с SQL-дампами.",
+  "Для локального файла без сервера. Приложение также работает с SQLCipher."
+ ],
+ [
+  "MySQL Workbench",
+  "Community",
+  "my",
+  "free",
+  0,
+  "Community",
+  "001000000",
+  "1111111",
+  "Визуальная модель MySQL, разработка SQL, администрирование и анализ выполнения.",
+  "Поддержка других систем для переноса данных не засчитывается как полноценное соединение с ними."
+ ],
+ [
+  "MongoDB Compass",
+  "MongoDB",
+  "mongo",
+  "free",
+  0,
+  "бесплатно",
+  "000000010",
+  "?111?1?",
+  "Визуальные конвейеры агрегации, анализ структуры документов и план запроса.",
+  "Импортирует CSV и JSON, позволяет исследовать неоднородные документы. Для использования Compass не требуется подписка Atlas."
+ ],
+ [
+  "Redis Insight",
+  "Redis",
+  "redis",
+  "free",
+  0,
+  "бесплатно",
+  "000000001",
+  "?1?????",
+  "Исследование ключей, памяти и медленных команд. Есть Pub/Sub, Cluster и Sentinel.",
+  "Официальный клиент Redis с консолью и инструментами профилирования. Лицензия клиента и тариф сервера Redis рассматриваются отдельно."
+ ]
+];
+const engines=['PostgreSQL','SQLite','MySQL','MariaDB','SQL Server','ClickHouse','Cassandra','MongoDB','Redis'];
+const ops=['SSH','Правка строк','Импорт CSV','Экспорт','ER-схемы','План запроса','Сравнение схем'];
+const filters=new Set(), marked=new Set(),expanded=new Set();
+let mode='cost';
+const el=(tag,c,txt)=>{const a=document.createElement(tag);if(c)a.className=c;if(txt!=null)a.textContent=txt;return a};
+const namesOf=(bits,flag)=>engines.filter((_,i)=>bits[i]===flag).join(', ');
+function chooseDB(){
+  Array.from(id('chips').children).forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===9?filters.size===9:filters.has(i))));
+  showProducts();
+}
+[...engines,'Все 9'].forEach((name,i)=>{
+  const btn=el('button','',name);
+  btn.onclick=()=>{if(i===9){if(filters.size===9)filters.clear();else engines.forEach((_,n)=>filters.add(n));}else if(filters.has(i))filters.delete(i);else filters.add(i); chooseDB()};
+  id('chips').append(btn)
+});
+function drawDetails(p,n,tr){
+  const td=el('td');td.colSpan=n;
+  td.append(el('p','',p[9]));
+  const via=namesOf(p[6],'~');
+  td.append(el('p','', 'СУБД из выборки — '+namesOf(p[6],'1')+(via?'. Через совместимый протокол — '+via:'')+'.'));
+  td.append(el('p','',p[2]==='ms'?'Платформа — Windows.':p[2]==='hero'?'Сборки — Windows x64, Linux x64 и macOS ARM64. DMG без подписи.':'Настольные версии — Windows, macOS и Linux.'));
+  const refs=el('div'); links[p[2]].forEach((href,i)=>{
+    const a=el('a','',p[2]==='hero'?['Скачать 0.1.8','Возможности','Репозиторий'][i]:['Условия и цена','Список баз и функций','Документация','Подробнее',p[2]==='table'?'Синхронизация':'Дополнительно'][i]);
+    a.href=href;a.target='_blank';a.rel='noopener noreferrer';refs.append(a)
+  });
+  td.append(refs);tr.append(td)
+}
+function showProducts(){
+  const price=id('cost').value,cat=id('kind').value,q=normalize(id('client').value);
+  const t=id('productTable');t.className=mode;
+  const labels=mode==='cost'?['СУБД из 9','Возможности и ограничения']:mode==='ops'?ops:engines;
+  const hr=el('tr');for(const h of ['Клиент и редакция','Цена, USD',...labels]){let th=el('th','',h);th.scope='col';hr.append(th)}
+  t.tHead.replaceChildren(hr);
+  const out=document.createDocumentFragment();let count=0;
+  products.forEach((p,index)=>{
+    const [name,edition,key,tier,usd,unit,bits,operations,why]=p;
+    const specific=bits.split('1').length===2;
+    if(id('only').checked&&!marked.has(index))return;
+    if(cat==='general'&&specific||cat==='specific'&&!specific)return;
+    if(price==='work'&&(!['free','limited'].includes(tier)||key==='table')||price==='gratis'&&usd!==0||price==='paid'&&tier!=='paid'||price==='personal'&&tier!=='personal')return;
+    if([...filters].some(x=>bits[x]==='0'))return;
+    if(q&&!normalize(name+' '+edition+' '+(key==='ms'?'Microsoft SQL Server Management Studio':key==='hero'?'dbhero':'')).includes(q))return;
+    ++count;
+    const row=el('tr',key==='hero'?'hero':''), th=el('th'),wrap=el('div','pickrow'),pick=el('input','pick'),head=el('button','item'),title=el('span','',name);
+    th.scope='row';row.dataset.record=String(index);row.classList.toggle('chosen',marked.has(index));
+    pick.type='checkbox';pick.checked=marked.has(index);pick.setAttribute('aria-label','Выбрать '+name+' '+edition);
+    pick.onchange=()=>{
+      if(pick.checked)marked.add(index);else marked.delete(index);
+      if(!marked.size)id('only').checked=false;
+      if(id('only').checked||!marked.size){showProducts();return}
+      row.classList.toggle('chosen',pick.checked);labelMarks()
+    };
+    title.append(el('small','',edition));head.append(title);
+    head.insertAdjacentHTML('beforeend','<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg>');
+    const detail=el('tr','detail');detail.id='more-'+index;detail.hidden=!expanded.has(index);
+    head.setAttribute('aria-controls',detail.id);head.setAttribute('aria-expanded',String(!detail.hidden));head.onclick=()=>{
+      detail.hidden=!detail.hidden;if(detail.hidden)expanded.delete(index);else expanded.add(index);
+      head.setAttribute('aria-expanded',String(!detail.hidden))
+    };
+    wrap.append(pick,head);th.append(wrap);row.append(th);
+    const money=el('td');money.append(el('b','',usd===null?'По тарифу':tier==='own'?'Скачать за $0':usd===0?'Бесплатно':'$'+usd),el('small','',unit));row.append(money);
+    if(mode==='cost'){
+      const td=el('td'),m=el('div','meter'),segments=el('span','segments');
+      for(const bit of bits)segments.append(el('i',bit==='1'?'on':bit==='~'?'via':''));
+      const score=bits.split('1').length-1;
+      m.title=namesOf(bits,'1')+(bits.includes('~')?' + ClickHouse через MySQL':'');
+      m.append(segments,el('span','',score+(bits.includes('~')?' + 1':'')+' / 9'));td.append(m);row.append(td,el('td','',why))
+    }else{
+      const data=mode==='engines'?bits:operations;
+      Array.from(data).forEach((bit,i)=>{
+        const [cls,sign,label]=({'1':['yn','✓','Подтверждено'],'0':['miss','—','Не входит в редакцию или каталог'],'?':['na','?','Не подтверждено'],'~':['maybe','≈','Через совместимый протокол']})[bit];
+        const td=el('td',cls,sign);td.title=labels[i]+' · '+label;td.setAttribute('aria-label',td.title);row.append(td)
+      })
+    }
+    drawDetails(p,labels.length+2,detail);out.append(row,detail)
+  });
+  t.tBodies[0].replaceChildren(out);id('grid').scrollTop=0;id('grid').scrollLeft=0;
+  id('nothing').hidden=count>0;
+  id('howmany').textContent='Редакции · '+count+' из '+products.length;
+  labelMarks();
+  id('legend').textContent=mode==='cost'?'Нажмите на название, чтобы увидеть список баз, условия и источники. Синие деления показывают заявленную поддержку, охристое — совместимый протокол.':'✓ Подтверждено　 — Нет в редакции или каталоге　 ≈ Совместимый протокол　 ? Не подтверждено. Нажмите на название для подробностей.';
+}
+function labelMarks(){id('selected').textContent=marked.size?'Только отмеченные ('+marked.size+')':'Только отмеченные';id('only').disabled=!marked.size}
+for(const btn of document.querySelectorAll('[data-mode]'))btn.onclick=()=>{mode=btn.dataset.mode;for(const b of document.querySelectorAll('[data-mode]'))b.setAttribute('aria-pressed',String(b===btn));showProducts()};
+for(const key of ['client','cost','kind','only'])id(key).addEventListener('input',showProducts);
+id('clearSearch').onclick=id('reset').onclick=()=>{id('cost').value=id('kind').value='all';id('client').value='';id('only').checked=false;marked.clear();expanded.clear();filters.clear();chooseDB()};
+id('print').onclick=()=>window.print();
+const tabs=Array.from(document.querySelectorAll('nav a'));
+function positionTab(){
+ let active=tabs[0];
+ for(const a of tabs)if(document.querySelector(a.hash).getBoundingClientRect().top<=110)active=a;
+ if(window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-4)active=tabs[tabs.length-1];
+ for(const a of tabs)if(a===active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');
+}
+document.querySelectorAll('a[href^="https:"]').forEach(a=>{a.rel='noopener noreferrer';a.target='_blank'});
+chooseDB();sources();tasks();positionTab();
+window.addEventListener('scroll', positionTab,{passive:true});window.addEventListener('hashchange',positionTab);
+</script></main></body></html>

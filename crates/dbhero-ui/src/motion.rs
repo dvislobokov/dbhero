@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 const ENTER: Duration = Duration::from_millis(175);
 const EXIT: Duration = Duration::from_millis(130);
 
-pub(crate) fn set_enabled(on: bool, cx: &mut App) {
+pub fn set_enabled(on: bool, cx: &mut App) {
     if cx
         .try_global::<Motion>()
         .is_none_or(|motion| motion.0 != on)
@@ -74,7 +74,7 @@ impl Phase {
     }
 }
 
-pub(crate) fn dialog(panel: impl IntoElement) -> Div {
+pub fn dialog(panel: impl IntoElement) -> Div {
     div()
         .relative()
         .size_full()
@@ -87,7 +87,7 @@ pub(crate) fn dialog(panel: impl IntoElement) -> Div {
 
 type Outgoing<V> = Box<dyn Fn(&mut Context<V>) -> Div>;
 
-pub(crate) struct Layer<V: 'static> {
+pub struct Layer<V: 'static> {
     phase: Phase,
     outgoing: Option<Outgoing<V>>,
 }
@@ -124,7 +124,7 @@ impl<V: 'static> Layer<V> {
         }
         // Light dialogs need a light document behind them. Fading the entire
         // view exposes the desktop and turns white areas black on some backends.
-        let prefs = crate::Preferences::current(cx);
+        let prefs = crate::SurfacePrefs::current(cx);
         let dim = if !prefs.light && (prefs.translucent || prefs.editor_translucent) {
             0.82 * alpha
         } else {
@@ -171,7 +171,7 @@ fn lift(alpha: f32, scale: f32) -> f32 {
 
 /// Short entrances for non-modal panels. Keep their final size throughout so
 /// the grid and editor need only one layout change.
-pub(crate) fn reveal(id: &'static str, panel: Div, cx: &App) -> AnyElement {
+pub fn reveal(id: &'static str, panel: Div, cx: &App) -> AnyElement {
     if !enabled(cx) {
         return panel.into_any_element();
     }
