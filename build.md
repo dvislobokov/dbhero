@@ -128,6 +128,8 @@ Use the isolated scripts for repeatable driver tests. They start disposable cont
 
 The [test helper](dev/live-tests.sh) checks each filter against the ignored tests registered in its target before running the group. Driver tests live in `dbhero-engine`. The SQL fixture also runs application tests in `db-hero` with `ui-tests` enabled, including plan confirmation and editor shortcuts. A filter that matches zero tests fails the check.
 
+The Linux fixtures share an engine test binary with the `redis,mongo,cassandra,clickhouse` features. The Windows SQL Server 2019 check enables only `odbc`. Both use `--no-default-features` so these network tests skip compiling embedded DuckDB. The packaged application still includes all drivers.
+
 | Command from the repository root | Coverage |
 | --- | --- |
 | `bash dev/test-redis.sh` | ACLs, TLS, per-tab sessions, transactions, scan, cancellation and export |

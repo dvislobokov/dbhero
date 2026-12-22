@@ -57,6 +57,7 @@ $env:DBHERO_LOCAL_INSTANCE = ".\$instance"
 $env:DBHERO_EXPECTED_WINDOWS_USER = $account
 $env:DBHERO_ODBC_TEST_CONNECTION = "Driver={$driver};Server=lpc:.\$instance;Trusted_Connection=Yes;Encrypt=no;"
 $testArgs = @('test', '--locked', '--release', '-p', 'dbhero-engine', '--lib',
+    '--no-default-features', '--features', 'odbc',
     'server::mssql::local::tests::', '--', '--ignored')
 $tests = cargo @testArgs --list
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

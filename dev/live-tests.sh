@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Shared by the disposable database fixtures. Run from the repository root.
-engine_runner=(cargo test --locked --release -p dbhero-engine --lib --)
+# Reuse one engine test binary for all Linux fixtures.
+engine_runner=(cargo test --locked --release -p dbhero-engine --lib
+    --no-default-features --features redis,mongo,cassandra,clickhouse --)
 app_runner=(cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero --features ui-tests --)
 
 run_live_tests() {
