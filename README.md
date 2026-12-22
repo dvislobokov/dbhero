@@ -16,12 +16,12 @@
   <a href="docs/screenshots/workspace.png"><img src="docs/screenshots/workspace.png" width="720" alt="DB Hero with the SQLite object tree, a SQL console and customer revenue by city"></a>
 </p>
 
-## New in [0.1.9](docs/releases/0.1.9.md)
+## New in [0.1.10](docs/releases/0.1.10.md)
 
-- **[DuckDB](docs/guide.md#duckdb)** — query local Parquet and JSON files without a server.
-- **[Visual query builder](docs/guide.md#build-a-query)** — pick columns, follow foreign keys and preview the SQL.
-- **[Test data generator](docs/guide.md#generate-test-data)** — generate up to 10,000 rows using existing keys, sequences and sample values.
-- **[Model export](docs/guide.md#export-models)** — turn tables into Go, C#, Java, Kotlin, TypeScript, Rust, Python or Prisma models.
+- **[Table designer](docs/guide.md#modify-a-table)** — edit columns, primary keys and indexes in a tab with a live SQL preview.
+- **[ER diagrams](docs/guide.md#design-tables-on-a-diagram)** — draw foreign keys and create related tables in dependency order.
+- **[SQL Server plans](docs/guide.md#execution-plans)** — explore operators and warnings in a graph or tree, or open a saved `.sqlplan` offline.
+- **[Command palette](docs/guide.md#command-palette)** — press **Ctrl+K** (**⌘K** on macOS) to search actions for the current tab.
 
 ## Databases
 
@@ -48,7 +48,7 @@
   </tr>
 </table>
 
-**[Nine new presets in 0.1.9](docs/guide.md#connection-presets)** use the PostgreSQL, MySQL, Cassandra and MongoDB drivers.
+**[Nine connection presets](docs/guide.md#connection-presets)** use the PostgreSQL, MySQL, Cassandra and MongoDB drivers.
 
 <img src="design/icons/cockroachdb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;CockroachDB &nbsp; <img src="design/icons/redshift.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Redshift &nbsp; <img src="design/icons/greenplum.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Greenplum &nbsp; <img src="design/icons/yugabytedb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;YugabyteDB<br>
 <img src="design/icons/tidb.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;TiDB &nbsp; <img src="design/icons/aurora-mysql.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;Aurora&nbsp;MySQL &nbsp; <img src="design/icons/singlestore.svg" width="20" height="20" alt="" align="absmiddle">&nbsp;SingleStore<br>
@@ -57,9 +57,11 @@
 ## Features
 
 - **[Consoles](docs/guide.md#keyboard-shortcuts)** — schema-aware completion, query history, pinned results and restored tabs.
+- **[Query builder](docs/guide.md#build-a-query)** — select columns, follow foreign keys and preview the SQL.
 - **[Data editor](docs/guide.md#edit-rows)** — edit rows, JSON and enums, review the SQL and commit a batch together.
+- **[Test data](docs/guide.md#generate-test-data)** — generate up to 10,000 rows using existing keys, sequences and sample values.
 - **[Schema tools](docs/guide.md#structure-and-access)** — design tables, preview DDL, manage roles and explore [ER diagrams](docs/guide.md#er-diagrams).
 - **[Query analysis](docs/guide.md#postgresql-monitoring)** — inspect PostgreSQL and SQL Server plans and track PostgreSQL locks and long transactions.
-- **[Export](docs/guide.md#work-with-results)** — save a page or the full result as CSV, JSON or Excel.
+- **[Export](docs/guide.md#work-with-results)** — save results as CSV, JSON or Excel, or [generate source models](docs/guide.md#export-models) from table definitions.
 
-[Driver capabilities](docs/guide.md#connecting-to-a-database) · [Keyboard shortcuts](docs/guide.md#keyboard-shortcuts) · [Release notes](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.9)
+[Driver capabilities](docs/guide.md#connecting-to-a-database) · [Keyboard shortcuts](docs/guide.md#keyboard-shortcuts) · [Release notes](docs/releases/0.1.10.md)

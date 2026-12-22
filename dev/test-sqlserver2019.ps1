@@ -56,5 +56,12 @@ Write-Host "SQL Server 2019 Express, TCP/IP disabled, named pipes disabled, $dri
 $env:DBHERO_LOCAL_INSTANCE = ".\$instance"
 $env:DBHERO_EXPECTED_WINDOWS_USER = $account
 $env:DBHERO_ODBC_TEST_CONNECTION = "Driver={$driver};Server=lpc:.\$instance;Trusted_Connection=Yes;Encrypt=no;"
-cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero --features ui-tests db::server::mssql::local::tests:: -- --ignored --test-threads=1 --nocapture
+$testArgs = @('test', '--locked', '--release', '-p', 'dbhero-engine', '--lib',
+    'server::mssql::local::tests::', '--', '--ignored')
+$tests = cargo @testArgs --list
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if (-not ($tests -match '^server::mssql::local::tests::.+: test$')) {
+    throw 'No SQL Server Shared Memory tests were found.'
+}
+cargo @testArgs --test-threads=1 --nocapture
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

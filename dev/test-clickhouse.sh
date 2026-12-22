@@ -58,5 +58,5 @@ ch() { docker exec -i "$container" clickhouse-client --user dbhero --password "$
 ch <<<'CREATE DATABASE shop'
 ch < dev/fixtures/clickhouse.sql
 test "$(ch <<<'SELECT count() FROM shop.events')" = 1201
-cargo test --locked --release --config profile.release.package.db-hero.debug=1 \
-    --bin db-hero 'db::drivers::clickhouse::tests::live_' -- --ignored --test-threads=1
+source dev/live-tests.sh
+run_live_tests engine 'drivers::clickhouse::tests::live_'

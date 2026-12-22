@@ -60,5 +60,5 @@ unset DBHERO_MONGO_ADMIN
 mongo 'db.auth("dbhero", process.env.DBHERO_MONGO_PASSWORD);
     load("/opt/dbhero/shop.js");
     if (db.getSiblingDB("shop").orders.countDocuments({}) !== 3) quit(1)'
-cargo test --locked --release --config profile.release.package.db-hero.debug=1 \
-    --bin db-hero 'db::drivers::mongo::tests::live_' -- --ignored --test-threads=1
+source dev/live-tests.sh
+run_live_tests engine 'drivers::mongo::tests::live_'

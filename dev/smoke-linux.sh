@@ -14,7 +14,7 @@ workdir="$(mktemp -d /tmp/dbhero-ui.XXXXXXXX)"
 readonly workdir
 export HOME="$workdir"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/cache" XDG_RUNTIME_DIR="$HOME/runtime"
-export XDG_SESSION_TYPE=x11 RUST_LOG=db_hero=info
+export XDG_SESSION_TYPE=x11 RUST_LOG=db_hero=info,dbhero_engine=info
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
 mkdir -p "$XDG_CONFIG_HOME/dbhero" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME"
 echo '{"translucent":false,"editor_translucent":false}' >"$XDG_CONFIG_HOME/dbhero/settings.json"
@@ -68,11 +68,11 @@ xdotool mousemove --window "$window" 90 101 click 1 key --clearmodifiers ctrl+a 
 sleep 0.5
 echo "Catalog search found both customer_id columns and opened audit"
 
-# The demo connection is the first row in Objects. Its first three actions
-# are Create table, Export to models and ER diagram (26 px + 2 px gap).
-xdotool mousemove --window "$window" 94 134 click 3
+# Use the palette's language-independent keyword for the ER diagram.
+xdotool mousemove --window "$window" 555 175 click 1 key --clearmodifiers ctrl+k
 sleep 0.5
-xdotool mousemove --window "$window" 155 209 click 1
+xdotool type --clearmodifiers --delay 40 'relations'
+xdotool key --clearmodifiers Return
 wait_for_log 'engine="sqlite-demo" action="diagram".*count=4$'
 sleep 1
 xdotool key --clearmodifiers ctrl+f

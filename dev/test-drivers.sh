@@ -67,19 +67,23 @@ GO
 SQL
 { echo 'USE dbhero_test;'; echo 'GO'; cat dev/fixtures/mssql.sql; } | ms
 
-runner=(cargo test --locked --release --config profile.release.package.db-hero.debug=1 --bin db-hero --)
-if [[ $# -eq 1 ]]; then runner=("$1"); fi
-run_tests() { "${runner[@]}" "$@" --ignored --test-threads=1; }
-run_tests db::lab:: db::create:: db::edit::tests::server_transactions db::diagram:: db::server::diagram::
+source dev/live-tests.sh
+# Allow a local run to reuse prebuilt engine and application test binaries.
+if [[ $# -ge 1 ]]; then engine_runner=("$1"); fi
+if [[ $# -ge 2 ]]; then app_runner=("$2"); fi
+run_live_tests engine lab:: create:: edit::tests::server_transactions \
+    diagram::tests::postgres_diagram server::diagram::tests::
+run_live_tests app engine_tests::mssql_console engine_tests::postgres_run_shortcut \
+    engine_tests::pg_scopes_autocomplete
 
 # Keep the ordinary driver tests on their original restricted accounts.
-run_tests db::server::access::mysql::tests::restricted_
+run_live_tests engine server::access::mysql::tests::restricted_
 for db in maria my; do
     "$db" <<'SQL'
 GRANT ALTER, DROP, INSERT ON dbhero_test.* TO 'dbhero'@'%';
 SQL
 done
-run_tests db::alter::
+run_live_tests engine alter::server_tests::
 
 # Access management uses only the four temporary containers above. Never use
 # these grants to initialize a shared development account.
@@ -117,15 +121,15 @@ GRANT SELECT (Host,User,is_role) ON mysql.user TO 'dbhero'@'%';
 GRANT SELECT ON mysql.roles_mapping TO 'dbhero'@'%';
 GRANT CREATE USER ON *.* TO 'dbhero'@'%';
 SQL
-run_tests db::access:: db::server::access::mysql::tests::manage_
+run_live_tests engine access::server_tests:: server::access::mysql::tests::manage_
 
 # These grants and revocations apply only to the throwaway PostgreSQL container.
 pg <<<"GRANT pg_read_all_stats TO dbhero;"
-run_tests db::stats::tests::privileged_monitoring
+run_live_tests engine stats::tests::privileged_monitoring
 pg <<'SQL'
 REVOKE pg_read_all_stats FROM dbhero;
 REVOKE SELECT ON pg_catalog.pg_stat_activity, pg_catalog.pg_stat_database, pg_catalog.pg_database FROM PUBLIC;
 SQL
-run_tests db::stats::tests::restricted_catalog_still_opens
+run_live_tests engine stats::tests::restricted_catalog_still_opens
 pg <<<"REVOKE SELECT ON pg_catalog.pg_class, pg_catalog.pg_namespace FROM PUBLIC;"
-run_tests db::pg::console::restricted_object_catalog
+run_live_tests app engine_tests::restricted_object_catalog

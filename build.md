@@ -92,16 +92,18 @@ If the Metal tools are missing, install **Metal Toolchain** in Xcode's component
 | Type-check the application | `cargo check --locked` |
 | Check formatting without rewriting files | `cargo fmt --package db-hero -- --check` |
 | Lint the default targets | `cargo clippy --locked --all-targets` |
-| Run the default suite, including SQLite | `cargo test --locked` |
-| Include GPUI tests for shortcuts, search and pinned results | `cargo test --locked --features ui-tests` |
-| List tests that require explicit setup | `cargo test --locked --bin db-hero -- --ignored --list` |
+| Run the eight library suites, including SQLite | `cargo test --locked -p dbhero-core -p dbhero-sql -p dbhero-engine -p dbhero-export -p dbhero-ui -p dbhero-palette -p dbhero-editor -p dbhero-grid` |
+| Run the application tests | `cargo test --locked --bin db-hero` |
+| Include GPUI tests for shortcuts, search and pinned results | `cargo test --locked --bin db-hero --features ui-tests` |
+| List app tests that require explicit setup | `cargo test --locked --bin db-hero --features ui-tests -- --ignored --list` |
+| List driver tests that require explicit setup | `cargo test --locked -p dbhero-engine --lib -- --ignored --list` |
 
-If your toolchain lacks the formatting or linting components, run `rustup component add rustfmt clippy`. Scope `cargo fmt` to `db-hero` to exclude vendored dependencies. The UI command reruns the default suite with the `ui-tests` feature enabled. Neither local suite needs a database server.
+If your toolchain lacks the formatting or linting components, run `rustup component add rustfmt clippy`. Use `--package` for each crate you want to format to keep vendored dependencies untouched. The UI command reruns the application tests with the `ui-tests` feature enabled. The local suites do not need a database server.
 
 To run just one test and see its measurements, pass a name filter before `--`. This example creates 10,000 SQLite tables in memory and checks the first and last pages of a catalog search.
 
 ```sh
-cargo test --locked --features ui-tests search_pages_in_a_ten_thousand_table_catalog -- --nocapture
+cargo test --locked -p dbhero-engine --lib search_pages_in_a_ten_thousand_table_catalog -- --nocapture
 ```
 
 Check the test count when using a filter. A misspelled name can select zero tests and still exit successfully.
@@ -123,6 +125,8 @@ This test creates, reads and deletes a temporary entry in Windows Credential Man
 ## Live database tests
 
 Use the isolated scripts for repeatable driver tests. They start disposable containers on loopback ports, prepare fixtures, run the matching Rust tests and remove their own test resources on exit. Run them on Linux with Bash, Docker, OpenSSL and the build dependencies above. The ClickHouse script also uses curl. These scripts do not need a running Compose lab.
+
+The [test helper](dev/live-tests.sh) checks each filter against the ignored tests registered in its target before running the group. Driver tests live in `dbhero-engine`. The SQL fixture also runs application tests in `db-hero` with `ui-tests` enabled, including plan confirmation and editor shortcuts. A filter that matches zero tests fails the check.
 
 | Command from the repository root | Coverage |
 | --- | --- |
@@ -201,7 +205,7 @@ sudo apt-get install -y --no-install-recommends \
 bash dev/smoke-linux.sh
 ```
 
-The script uses a temporary home directory, runs a demo query, opens the ER diagram and saves `target/linux-diagram.png`.
+The script uses a temporary home directory, runs a demo query, checks the catalog search, opens the ER diagram through the command palette and saves `target/linux-diagram.png`.
 
 ### macOS arm64
 
@@ -237,6 +241,6 @@ The [release page](https://github.com/dvislobokov/dbhero/releases) has `dbhero-w
 | Saving credentials fails | Unlock the OS credential store or use a session-only connection. The Linux smoke test uses an isolated home. |
 | A profile or old query reappears after rebuilding | DB Hero stores settings, profiles and workspace drafts under `~/.config/dbhero/`, independently of Cargo's `target/`. SQL drafts are plain text. |
 
-To get more detail on stderr, run `RUST_LOG=db_hero=debug cargo run --locked` on Linux or macOS. In PowerShell, set `$env:RUST_LOG = 'db_hero=debug'` before running `cargo run --locked`. The default console filter is `db_hero=info`.
+To include debug events from the app and engine on stderr, run `RUST_LOG=db_hero=debug,dbhero_engine=debug cargo run --locked` on Linux or macOS. In PowerShell, set `$env:RUST_LOG = 'db_hero=debug,dbhero_engine=debug'` before running `cargo run --locked`. The default console filter is `db_hero=info,dbhero_engine=info`.
 
-Debug builds append application logs to `logs/db-hero.log` under the checkout used to compile the app. Release builds use stderr only. See [crates/dbhero-engine/src/logging.rs](crates/dbhero-engine/src/logging.rs). Review logs for sensitive data before sharing them.
+Debug builds append application logs to `crates/dbhero-engine/logs/db-hero.log` under the checkout used to compile the app. Release builds use stderr only. See [crates/dbhero-engine/src/logging.rs](crates/dbhero-engine/src/logging.rs). Review logs for sensitive data before sharing them.

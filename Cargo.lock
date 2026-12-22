@@ -1931,7 +1931,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "db-hero"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1966,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -1974,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-editor"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "dbhero-core",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-engine"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "bigdecimal",
@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-export"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "csv",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-grid"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-palette"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "dbhero-ui",
  "gpui",
@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-sql"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "dbhero-ui"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "gpui",
  "gpui-component",

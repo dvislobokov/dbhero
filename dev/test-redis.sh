@@ -51,5 +51,5 @@ for attempt in {1..30}; do
     fi
     sleep 1
 done
-cargo test --locked --release --config profile.release.package.db-hero.debug=1 \
-    --bin db-hero 'db::drivers::redisdb::tests::live_' -- --ignored --test-threads=1
+source dev/live-tests.sh
+run_live_tests engine 'drivers::redisdb::tests::live_'

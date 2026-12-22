@@ -1,24 +1,24 @@
 # DB Hero user guide
 
-[Overview](../README.md) · [Download](https://github.com/dvislobokov/dbhero/releases) · [Release notes](releases/0.1.9.md) · [Build and test](../build.md)
+[Overview](../README.md) · [Download](https://github.com/dvislobokov/dbhero/releases) · [Release notes](releases/0.1.10.md) · [Build and test](../build.md)
 
 - [Try the SQLite demo](#try-it-in-the-demo) and [build a query](#build-a-query).
 - [Connect to a database](#connecting-to-a-database), [browse results](#work-with-results) and [edit rows](#edit-rows).
 - [Generate test data](#generate-test-data), [export models](#export-models) and [manage schemas and permissions](#structure-and-access).
-- [Explore ER diagrams](#er-diagrams) and [monitor PostgreSQL](#postgresql-monitoring).
-- [Keyboard shortcuts](#keyboard-shortcuts) and [settings](#settings).
+- [Design tables on an ER diagram](#design-tables-on-a-diagram), [inspect SQL Server plans](#execution-plans) and [monitor PostgreSQL](#postgresql-monitoring).
+- [Command palette](#command-palette), [keyboard shortcuts](#keyboard-shortcuts) and [settings](#settings).
 
 ![DB Hero showing the SQLite catalog, a query and customer revenue by city](screenshots/workspace.png)
 
 ## Download DB Hero
 
-**[DB Hero 0.1.9](https://github.com/dvislobokov/dbhero/releases/tag/v0.1.9)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/SHA256SUMS.txt)
+**[Latest DB Hero release](https://github.com/dvislobokov/dbhero/releases/latest)** &nbsp;·&nbsp; [SHA-256 checksums](https://github.com/dvislobokov/dbhero/releases/latest/download/SHA256SUMS.txt)
 
 | Download | Start DB Hero |
 | --- | --- |
-| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
-| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/download/v0.1.9/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
+| [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 
@@ -120,6 +120,10 @@ In the demo, right-click `main.orders` and choose **Modify table**. Add a `statu
 
 Choose **Open in table designer** to edit the same table in a tab. The **Columns** and **Indexes** grids share one draft. Drag the divider to resize **SQL preview** or click its heading to collapse it. Expand **Warnings** to review dependencies before applying the changes. You can switch tabs without losing the draft. Closing a changed tab asks before discarding it.
 
+On PostgreSQL, MySQL, MariaDB and SQL Server, select **PK** on each column that belongs to the primary key. Check the preview for a dropped constraint, the new key and any `NOT NULL` changes. SQLite keeps the existing primary key because changing it would require rebuilding the table.
+
+**Before applying changes**, commit or discard pending edits in the data grid. A schema change can clear them. Use one editor per table and wait for the operation to finish before closing the tab. To keep unfinished work across restarts, use **Copy SQL** and save the text. Workspace recovery reopens the designer without its unapplied changes.
+
 | Columns | Indexes |
 | --- | --- |
 | [![Adding a column to customers](screenshots/table-designer-existing.png)](screenshots/table-designer-existing.png) | [![Choosing the columns of an index](screenshots/table-designer-indexes.png)](screenshots/table-designer-indexes.png) |
@@ -161,7 +165,7 @@ You can add new tables to a diagram and link them to each other or to existing c
 
 Use the [controls in the lower left of the canvas](screenshots/er-model.png) to show only keys, arrange tables, adjust zoom or fit the diagram in the available space. The [light theme example](screenshots/er-designer-light.png) shows the same draft with Russian labels.
 
-Draft tables, links and their positions are stored with the diagram tab and restored together with the workspace. If creation fails partway, the tables already created are removed from the draft and the error is shown; the remaining drafts can be fixed and created again.
+Draft tables, links and their positions are stored with the diagram tab and restored together with the workspace. Keep the diagram open until creation finishes. The statements run one table at a time. If creation stops partway through, tables already created remain in the database. Refresh the catalog and check **SQL preview** before retrying. Recreate any missing links to those tables and verify their `ON DELETE` actions.
 
 The diagram reads catalog metadata on demand. A tab keeps your layout and reloads the relationships when you reopen it. Each diagram has a limit of 120 tables, 8,192 columns and 4,096 relationships. If the catalog is larger, search for a table by its exact name or open it from **Objects** to see its immediate neighbors.
 
@@ -232,7 +236,7 @@ To preview a local Parquet file, replace the path with one on your machine and r
 SELECT * FROM read_parquet('C:/data/events.parquet') LIMIT 10;
 ```
 
-Consoles have separate transactions on the same file. You can browse tables and open ER diagrams. Use SQL to create tables and change rows. The table designer and grid editing are unavailable for DuckDB in 0.1.9.
+Consoles have separate transactions on the same file. You can browse tables and open ER diagrams. Use SQL to create tables and change rows. The table designer and grid editing are unavailable for DuckDB.
 
 ### ClickHouse
 
@@ -335,10 +339,18 @@ In PostgreSQL, **Auto** shows the first schema on the server's search path. The 
 
 The grid records the database, schema and time of execution. Changing schemas leaves the previous result intact. Console results larger than one page spill to a temporary file. Paging and exporting read that snapshot without executing the SQL again.
 
+## Command palette
+
+Press **Ctrl+K** or **Ctrl+Shift+P** (**⌘K** or **⌘⇧P** on macOS), or click the magnifying glass in the tab bar. Search by command name or keyword. For example, type `join` in the demo console to find **Query builder**, or `sqlplan` to open a saved SQL Server plan. Type several words to narrow the results.
+
+Use **↑** and **↓** to select a command and **Enter** to run it. **Esc** closes the palette. Available commands depend on the active tab and connection. A running query adds a stop command, and an idle SQL Server console offers estimated and actual plans.
+
 ## Keyboard shortcuts
 
 | Action | Shortcut |
 | --- | --- |
+| Open the command palette | Ctrl+K or Ctrl+Shift+P |
+| Open a script or a saved SQL Server plan | Ctrl+O |
 | New console in the active database | Ctrl+T |
 | Reopen the last closed tab | Ctrl+Shift+T |
 | Run selection or current statement | Ctrl+Enter |

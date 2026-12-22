@@ -60,5 +60,5 @@ GRANT ALL PERMISSIONS ON KEYSPACE dbhero_test TO dbhero;
 CQL
 docker exec "$container" cqlsh -u dbhero -p "$DBHERO_CQL_PASSWORD" \
     -e 'SELECT label FROM shop.events WHERE shop_id=7' | grep -q 'payment received'
-cargo test --locked --release --config profile.release.package.db-hero.debug=1 \
-    --bin db-hero 'db::drivers::cassandra::tests::live_' -- --ignored --test-threads=1
+source dev/live-tests.sh
+run_live_tests engine 'drivers::cassandra::tests::live_'
