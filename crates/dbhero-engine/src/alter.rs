@@ -52,6 +52,12 @@ pub struct Snapshot {
     pub can_alter: bool,
     pub can_rename: bool,
     pub can_index: bool,
+    /// Primary key changes are rendered as table-level ADD/DROP constraints.
+    /// SQLite needs a table rebuild, so its snapshot keeps this false.
+    pub can_primary: bool,
+    /// Constraint name (empty or "PRIMARY" when the dialect has no name) and
+    /// the key columns in key order.
+    pub(super) primary_key: Option<(String, Vec<String>)>,
     // Catalog details that cannot be edited still matter for stale drafts.
     pub(super) revision: Vec<String>,
     pub(super) dependencies: BTreeSet<String>,
@@ -201,7 +207,7 @@ impl Snapshot {
             column.can_modify &= self.can_alter && !column.primary;
             column.can_default &= self.can_alter && !column.primary;
             column.can_drop &= self.can_alter
-                && !column.primary
+                && (!column.primary || self.can_primary)
                 && !self
                     .indexes
                     .iter()

@@ -506,6 +506,7 @@ pub trait ResultsHost: GridHost {
             ] {
                 bar = bar.child(
                     p.button(id, icon, title)
+                        .debug_selector(move || id.to_string())
                         .when(out.plan.visible == show_plan, |tab| {
                             tab.bg(p.selected).text_color(p.blue)
                         })

@@ -72,6 +72,7 @@ pub(super) fn read(profile: &Profile, conn: &mut mssql::Session, id: &TableId) -
         msg::stale()
     );
     let mut snapshot = Snapshot::new(Dialect::Ms, id, table[5] == "1");
+    snapshot.can_primary = snapshot.can_alter;
     let args = [table[3].as_str()];
     snapshot.revision.extend_from_slice(&table[3..5]);
     for row in conn.metadata(COLUMNS, &args)? {

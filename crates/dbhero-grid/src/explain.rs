@@ -1,4 +1,5 @@
 //! Query plan panel shown in the result grid.
+mod graph;
 pub mod mssql;
 use super::*;
 use anyhow::{Context as _, Result};
@@ -13,6 +14,7 @@ pub struct Panel {
     pub scroll: UniformListScrollHandle,
     pub selected: Option<usize>,
     pub collapsed: HashSet<usize>,
+    pub graph: graph::View,
 }
 impl Panel {
     pub fn available(&self) -> bool {
@@ -31,7 +33,7 @@ pub enum PlanState {
 
 pub struct Plan {
     pub raw: String,
-    xml: bool,
+    graph: Option<graph::Layout>,
     pub sql: String,
     pub nodes: Vec<Node>,
     pub planning: Option<f64>,
@@ -44,7 +46,7 @@ pub struct Node {
     end: usize,
     name: String,
     object: String,
-    estimate: u64,
+    estimate: Option<f64>,
     rows: Option<f64>,
     loops: Option<u64>,
     cost: f64,
@@ -53,8 +55,44 @@ pub struct Node {
 }
 
 impl Node {
-    fn metric(&self) -> f64 {
-        self.time.unwrap_or(self.cost)
+    fn metric(&self, timed: bool) -> Option<f64> {
+        if timed { self.time } else { Some(self.cost) }
+    }
+
+    fn peak(nodes: &[Self]) -> f64 {
+        // A missing runtime in a partially instrumented plan isn't a cost in ms.
+        let timed = nodes.iter().any(|n| n.time.is_some());
+        nodes
+            .iter()
+            .filter_map(|n| n.metric(timed))
+            .fold(0., f64::max)
+    }
+
+    fn estimate_text(&self) -> String {
+        self.fields["EstimateRows"].as_str().map_or_else(
+            || self.estimate.map_or_else(|| "—".into(), |v| v.to_string()),
+            str::to_owned,
+        )
+    }
+
+    fn warned(&self) -> bool {
+        !self.fields["Warnings"].is_null() || !self.fields["QueryWarnings"].is_null()
+    }
+
+    fn icon(&self) -> &'static str {
+        if self.name.contains("Seek") || self.name.contains("Index") {
+            "index"
+        } else if self.name.contains("Scan") {
+            "grid"
+        } else if self.name.contains("Join") || self.name.starts_with("Nested Loop") {
+            "refs"
+        } else if self.name.contains("Filter") {
+            "filter"
+        } else if self.name.contains("Compute") || self.name.contains("Aggregate") {
+            "function"
+        } else {
+            "schema"
+        }
     }
 
     fn flatten(mut value: Value, depth: usize, nodes: &mut Vec<Node>) -> Result<()> {
@@ -74,7 +112,7 @@ impl Node {
             end: 0,
             name,
             object,
-            estimate: value["Plan Rows"].as_u64().unwrap_or_default(),
+            estimate: value["Plan Rows"].as_f64(),
             rows: value["Actual Rows"].as_f64(),
             loops: value["Actual Loops"].as_u64(),
             cost: value["Total Cost"].as_f64().unwrap_or_default(),
@@ -104,10 +142,10 @@ impl Plan {
             0,
             &mut nodes,
         )?;
-        let peak = nodes.iter().map(Node::metric).fold(0., f64::max);
+        let peak = Node::peak(&nodes);
         Ok(Self {
             raw: json,
-            xml: false,
+            graph: None,
             sql,
             nodes,
             peak,
@@ -145,7 +183,7 @@ pub trait PlanHost: GridHost {
                 return col().size_full().child(bar).child(message.p_4());
             }
         };
-        let analyzed = plan.nodes.iter().any(|n| n.rows.is_some());
+        let analyzed = plan.execution.is_some() || plan.nodes.iter().any(|n| n.rows.is_some());
         let timed = plan.nodes.iter().any(|n| n.time.is_some());
         let summary = |name: &str, ms: f64| {
             row()
@@ -172,13 +210,24 @@ pub trait PlanHost: GridHost {
                 bar.child(div().text_color(p.muted).child(tr::estimate_only()))
             })
             .child(
-                p.button("copy-plan", "copy", if plan.xml { "XML" } else { "JSON" })
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let PlanState::Ready(plan) = &s.doc().output().plan.state {
-                            cx.write_to_clipboard(ClipboardItem::new_string(plan.raw.clone()));
-                        }
-                    })),
+                p.button(
+                    "copy-plan",
+                    "copy",
+                    if plan.graph.is_some() { "XML" } else { "JSON" },
+                )
+                .on_click(cx.listener(|s, _, _, cx| {
+                    if let PlanState::Ready(plan) = &s.doc().output().plan.state {
+                        cx.write_to_clipboard(ClipboardItem::new_string(plan.raw.clone()));
+                    }
+                })),
             );
+        let mut body = col().size_full().child(bar);
+        if let Some(layout) = &plan.graph {
+            body = body.child(graph::controls(panel, layout, p, cx));
+            if !panel.graph.tree {
+                return body.child(graph::diagram(panel, plan, layout, p, cx));
+            }
+        }
         let head = row()
             .h(px(30.))
             .flex_none()
@@ -206,8 +255,9 @@ pub trait PlanHost: GridHost {
                     .map(|pos| {
                         let i = visible[pos];
                         let node = &plan.nodes[i];
+                        let metric = node.metric(timed);
                         let percentage = if plan.peak > 0. {
-                            node.metric() / plan.peak
+                            metric.unwrap_or_default() / plan.peak
                         } else {
                             0.
                         };
@@ -218,15 +268,10 @@ pub trait PlanHost: GridHost {
                         } else {
                             p.blue
                         };
-                        let symbol = if node.name.contains("Scan") {
-                            "grid"
-                        } else if node.name.contains("Join") || node.name == "Nested Loop" {
-                            "refs"
-                        } else {
-                            "schema"
-                        };
+                        let symbol = node.icon();
                         let mut line = row()
                             .id(("plan-row", i))
+                            .debug_selector(move || format!("plan-row-{i}"))
                             .h(px(34.))
                             .w_full()
                             .px_3()
@@ -280,6 +325,9 @@ pub trait PlanHost: GridHost {
                                         },
                                     ))
                                     .child(glyph(symbol).text_color(tint).flex_none())
+                                    .when(node.warned(), |row| {
+                                        row.child(bold("!").text_color(graph::warning_color(p)))
+                                    })
                                     .child(
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -293,17 +341,25 @@ pub trait PlanHost: GridHost {
                                             .child(node.object.clone()),
                                     ),
                             )
-                            .child(num(node.estimate.to_string(), 106.).text_color(p.muted));
+                            .child(num(node.estimate_text(), 106.).text_color(p.muted));
                         if analyzed {
                             let actual = node.rows.unwrap_or_default();
-                            let estimate = node.estimate as f64;
-                            let skew = actual.max(estimate) >= 10. * actual.min(estimate).max(1.);
+                            let skew = node.rows.is_some()
+                                && node.estimate.is_some_and(|estimate| {
+                                    actual.max(estimate) >= 10. * actual.min(estimate).max(1.)
+                                });
                             line = line
                                 .child(
-                                    num(actual.to_string(), 79.)
-                                        .when(skew, |d| d.text_color(p.bad)),
+                                    num(
+                                        node.rows.map_or_else(|| "—".into(), |n| n.to_string()),
+                                        79.,
+                                    )
+                                    .when(skew, |d| d.text_color(p.bad)),
                                 )
-                                .child(num(node.loops.unwrap_or_default().to_string(), 65.));
+                                .child(num(
+                                    node.loops.map_or_else(|| "—".into(), |n| n.to_string()),
+                                    65.,
+                                ));
                         }
                         line.child(
                             row()
@@ -319,8 +375,11 @@ pub trait PlanHost: GridHost {
                                     ),
                                 )
                                 .child(
-                                    num(format!("{:.3}", node.metric()), 86.)
-                                        .font_family(dbhero_ui::code_font()),
+                                    num(
+                                        metric.map_or_else(|| "—".into(), |n| format!("{n:.3}")),
+                                        86.,
+                                    )
+                                    .font_family(dbhero_ui::code_font()),
                                 ),
                         )
                     })
@@ -330,7 +389,7 @@ pub trait PlanHost: GridHost {
         .track_scroll(panel.scroll.clone())
         .flex_1()
         .min_h_0();
-        let mut body = col().size_full().child(bar).child(head).child(list);
+        body = body.child(head).child(list);
         if let Some(i) = panel.selected {
             let node = &plan.nodes[i];
             let mut details = col()
@@ -379,8 +438,12 @@ pub trait PlanHost: GridHost {
                 .border_color(p.line)
                 .text_color(p.muted)
                 .text_size(px(12.))
-                .child(div().flex_1().truncate().child(plan.sql.replace('\n', " ")))
-                .child(if analyzed && !plan.xml {
+                .child(div().flex_1().truncate().child(if plan.graph.is_some() {
+                    tr::plan_operators(plan.nodes.len())
+                } else {
+                    plan.sql.replace('\n', " ")
+                }))
+                .child(if analyzed && plan.graph.is_none() {
                     tr::plan_hint()
                 } else {
                     tr::node_hint()
@@ -420,7 +483,7 @@ mod tests {
         .unwrap();
         assert_eq!(plan.visible(&HashSet::from([1])), [0, 1, 3]);
         assert_eq!(plan.visible(&HashSet::from([0])), [0]);
-        assert_eq!(plan.nodes[3].metric(), 4.);
+        assert_eq!(plan.nodes[3].metric(true), Some(4.));
         assert_eq!(plan.peak, 6.);
         assert!(Plan::parse(json!([]), String::new()).is_err());
     }

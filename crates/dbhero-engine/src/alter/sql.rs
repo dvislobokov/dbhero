@@ -220,8 +220,7 @@ impl Builder<'_> {
         let null = old.not_null != new.not_null;
         let default = old.default != new.default;
         ensure!(
-            old.primary == new.primary
-                && old.can_rename == new.can_rename
+            old.can_rename == new.can_rename
                 && old.can_drop == new.can_drop
                 && old.can_modify == new.can_modify
                 && old.can_default == new.can_default,
@@ -386,6 +385,58 @@ pub(super) fn render(draft: &Draft) -> Result<Script> {
             .collect::<Vec<_>>(),
     );
 
+    let old_pk: Vec<String> = old
+        .primary_key
+        .as_ref()
+        .map(|(_, columns)| columns.clone())
+        .unwrap_or_else(|| {
+            old.columns
+                .iter()
+                .filter(|c| c.primary)
+                .map(|c| c.name.clone())
+                .collect()
+        });
+    let new_pk: Vec<String> = draft
+        .columns
+        .iter()
+        .filter(|c| c.primary)
+        .map(|c| c.name.clone())
+        .collect();
+    // Compare by column identity so renaming a key column is not a key change.
+    let new_pk_identity: Vec<String> = draft
+        .columns
+        .iter()
+        .filter(|c| c.primary)
+        .map(|c| match c.original {
+            Some(i) => old.columns[i].name.clone(),
+            None => c.name.clone(),
+        })
+        .collect();
+    let pk_changed = {
+        let mut before = old_pk.clone();
+        let mut after = new_pk_identity;
+        before.sort();
+        after.sort();
+        before != after
+    };
+    if pk_changed {
+        ensure!(old.can_primary, msg::locked());
+        if !old_pk.is_empty() {
+            let name = old
+                .primary_key
+                .as_ref()
+                .map(|(name, _)| name.as_str())
+                .unwrap_or("");
+            if d.mysql() {
+                b.alter("DROP PRIMARY KEY".into());
+            } else {
+                ensure!(!name.is_empty() && name != "PRIMARY", msg::locked());
+                b.alter(format!("DROP CONSTRAINT {}", create::ddl_ident(d, name)?));
+            }
+            b.preview.changes += 1;
+        }
+    }
+
     let existing = old
         .columns
         .iter()
@@ -409,7 +460,7 @@ pub(super) fn render(draft: &Draft) -> Result<Script> {
             next = i + 1;
             retained.insert(i);
         } else {
-            ensure!(!c.primary, msg::locked());
+            ensure!(!c.primary || old.can_primary, msg::locked());
             next = old.columns.len();
         }
     }
@@ -449,6 +500,13 @@ pub(super) fn render(draft: &Draft) -> Result<Script> {
             if original == c {
                 continue;
             }
+            // A primary key membership change is a table constraint, not a
+            // column definition change.
+            let mut definition = c.clone();
+            definition.primary = original.primary;
+            if &definition == original {
+                continue;
+            }
             b.modify(original, c)?;
             if original.data_type != c.data_type {
                 conversions.push(original.name.as_str());
@@ -474,7 +532,7 @@ pub(super) fn render(draft: &Draft) -> Result<Script> {
         if retained.contains(&i) {
             continue;
         }
-        ensure!(c.can_drop && !c.primary, msg::locked());
+        ensure!(c.can_drop && (!c.primary || pk_changed), msg::locked());
         ensure!(
             !indexes
                 .iter()
@@ -503,6 +561,25 @@ pub(super) fn render(draft: &Draft) -> Result<Script> {
     }
     if unique {
         b.preview.warnings.push(msg::unique().into());
+    }
+
+    if pk_changed && !new_pk.is_empty() {
+        let mut fields = Vec::with_capacity(new_pk.len());
+        for name in &new_pk {
+            fields.push(create::ddl_ident(d, name)?);
+        }
+        // SQL Server rejects a nullable column in a new primary key. The
+        // other dialects set NOT NULL implicitly, but keep the draft explicit
+        // where the column allows it so a reload matches what was edited.
+        if d == Ms {
+            for c in draft.columns.iter().filter(|c| c.primary && !c.not_null) {
+                let name = create::ddl_ident(d, &c.name)?;
+                let ty = column_type(old, &c.data_type)?;
+                b.alter(format!("ALTER COLUMN {name} {ty} NOT NULL"));
+            }
+        }
+        b.alter(format!("ADD PRIMARY KEY ({})", fields.join(", ")));
+        b.preview.changes += 1;
     }
 
     if draft.name != old.id.name {

@@ -11,6 +11,8 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) mod draft;
+mod form;
 mod interactions;
 mod layout;
 mod paint;
@@ -18,10 +20,37 @@ mod scene;
 mod svg;
 #[cfg(test)]
 mod tests;
+mod types;
 mod view;
 
+use form::Form;
+use interactions::Linking;
 use layout::{Pt, Rect};
 use scene::{Camera, Hit, Scene};
+
+fn existing_tables(tables: &[Table]) -> Vec<(String, String)> {
+    tables
+        .iter()
+        .filter(|t| !t.view)
+        .map(|t| (t.schema.clone(), t.name.clone()))
+        .collect()
+}
+
+/// DDL for the draft model, or a user-facing reason why it cannot be built.
+fn model_sql(
+    dialect: dbhero_editor::Dialect,
+    existing: &[(String, String)],
+    state: &SavedDiagram,
+    catalog: &Graph,
+) -> (String, Option<String>) {
+    if state.draft.is_empty() {
+        return (String::new(), None);
+    }
+    match draft::build(&state.draft, dialect, catalog, existing) {
+        Ok(built) => (built.sql, None),
+        Err(message) => (String::new(), Some(message)),
+    }
+}
 
 fn in_scope(dialect: dbhero_editor::Dialect, scope: &Scope, t: &Table) -> bool {
     !t.view
@@ -53,12 +82,16 @@ fn edge_label(graph: &Graph, e: &model::Edge) -> String {
     };
     let left = if e.unique { "0..1" } else { "0..*" };
     let right = if e.optional { "0..1" } else { "1" };
-    format!(
-        "{} · {}  {left} → {right}  {}",
-        e.name,
+    let body = format!(
+        "{}  {left} → {right}  {}",
         columns(e.from, true),
         columns(e.to, false)
-    )
+    );
+    if e.name.is_empty() {
+        body
+    } else {
+        format!("{} · {body}", e.name)
+    }
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +101,7 @@ pub struct SavedDiagram {
     keys_only: bool,
     positions: Vec<(TableId, Pt)>,
     expanded: Vec<TableId>,
+    pub draft: draft::Draft,
 }
 impl SavedDiagram {
     pub fn rename_table(&mut self, before: &TableId, after: &TableId) {
@@ -109,6 +143,15 @@ pub struct Diagram {
     selected: Option<Hit>,
     hover: Option<Hit>,
     drag: Option<interactions::Drag>,
+    linking: Linking,
+    form: Option<Form>,
+    type_catalog: Option<types::Catalog>,
+    inspector_scroll: ScrollHandle,
+    sql_input: Entity<InputState>,
+    sql: String,
+    sql_error: Option<String>,
+    creating: bool,
+    show_sql: bool,
     revision: Option<usize>,
     pending: Option<Task<()>>,
     error: Option<String>,
@@ -138,18 +181,15 @@ impl Diagram {
 
     fn set_scene(&mut self, scene: Scene, cx: &App) {
         let initial = self.scene.is_none();
+        let mut draft_selected = None;
         let selected = self.selected.and_then(|hit| {
             let idx = hit.table()?;
-            Some(
-                self.scene
-                    .as_ref()?
-                    .borrow()
-                    .graph
-                    .nodes
-                    .get(idx)?
-                    .id
-                    .clone(),
-            )
+            let old = self.scene.as_ref()?.borrow();
+            if let Some(draft) = old.draft_index(idx) {
+                draft_selected = Some(draft);
+                return None;
+            }
+            Some(old.graph.nodes.get(idx)?.id.clone())
         });
         let preferred = selected.as_ref().or_else(|| {
             if let Scope::Table(id) = self.scope() {
@@ -163,9 +203,14 @@ impl Diagram {
             .as_ref()
             .is_some_and(|rc| Arc::ptr_eq(&rc.borrow().graph, &scene.graph))
         {
-            self.selected = preferred
-                .and_then(|id| scene.graph.nodes.iter().position(|t| t.id == *id))
-                .map(Hit::Table);
+            self.selected = if let Some(draft) = draft_selected {
+                let node = scene.catalog_nodes + draft;
+                (scene.is_draft(node) && node < scene.graph.nodes.len()).then_some(Hit::Table(node))
+            } else {
+                preferred
+                    .and_then(|id| scene.graph.nodes.iter().position(|t| t.id == *id))
+                    .map(Hit::Table)
+            };
         }
         self.scene = Some(Rc::new(RefCell::new(scene)));
         self.hover = None;
@@ -231,6 +276,15 @@ impl Diagram {
             self.match_index = (self.match_index + if prev { count - 1 } else { 1 }) % count;
             self.focus_match();
         }
+    }
+    fn select_draft(&mut self, table: u64) {
+        if let Some(scene) = &self.scene
+            && let Some(index) = self.state.draft.tables.iter().position(|t| t.id == table)
+        {
+            let node = scene.borrow().catalog_nodes + index;
+            self.selected = Some(Hit::Table(node));
+        }
+        self.form = None;
     }
 }
 
@@ -313,6 +367,14 @@ impl Document {
             cx.notify();
         })
         .detach();
+        let sql_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .code_editor("sql")
+                .line_number(true)
+                .soft_wrap(true)
+                .rows(6)
+                .default_value("")
+        });
         let d = Diagram {
             state,
             scene: None,
@@ -325,6 +387,15 @@ impl Document {
             selected: None,
             hover: None,
             drag: None,
+            linking: Linking::Off,
+            form: None,
+            type_catalog: None,
+            inspector_scroll: ScrollHandle::new(),
+            sql_input,
+            sql: String::new(),
+            sql_error: None,
+            creating: false,
+            show_sql: false,
             revision: None,
             pending: None,
             error: None,
@@ -407,12 +478,15 @@ impl Workspace {
         });
         let d = self.doc_mut().diagram_mut().unwrap();
         d.revision = Some(revision);
+        d.type_catalog = None;
         d.error = None;
         d.notice = None;
         d.pending = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |v, cx| {
                 let current = v.catalog.revision;
+                let dialect = v.source.dialect();
+                let existing = existing_tables(&v.tables);
                 let Some(d) = v
                     .docs
                     .iter_mut()
@@ -429,7 +503,13 @@ impl Workspace {
                     return;
                 }
                 match result {
-                    Ok(scene) => d.set_scene(scene, cx),
+                    Ok(scene) => {
+                        let catalog = scene.catalog.clone();
+                        d.set_scene(scene, cx);
+                        let (sql, error) = model_sql(dialect, &existing, &d.state, &catalog);
+                        d.sql = sql;
+                        d.sql_error = error;
+                    }
                     Err(message) => {
                         d.error = Some(message);
                         d.scene = None;

@@ -92,6 +92,22 @@ fn demo_aligns_foreign_key_rows_and_separates_audit() {
 }
 
 #[test]
+fn four_table_chain_folds_toward_the_referenced_table() {
+    let sizes = [(238., 104.), (238., 204.), (238., 129.), (238., 154.)];
+    let joins = [
+        join(1, 0, 136., 62.),
+        join(2, 1, 87., 62.),
+        join(3, 2, 87., 62.),
+    ];
+    let cards = arrange(&sizes, &joins);
+    check_cards(&sizes, &cards);
+    check_paths(&cards, &joins);
+    assert!(cards[0].x < cards[1].x && cards[2].x > cards[3].x);
+    assert!(cards[2].y > cards[1].y + cards[1].h);
+    assert_eq!(cards[1].x, cards[2].x);
+}
+
+#[test]
 fn cycles_parallel_keys_and_self_references_have_distinct_paths() {
     let sizes = [(270., 160.); 4];
     let joins = [

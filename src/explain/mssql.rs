@@ -1,7 +1,7 @@
 //! Flatten ShowPlanXML in document order without building a recursive XML DOM.
 use super::{Node, Plan};
-use dbhero_core::i18n as tr;
 use anyhow::{Context, Result, ensure};
+use dbhero_core::i18n as tr;
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},

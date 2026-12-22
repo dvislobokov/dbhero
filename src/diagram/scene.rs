@@ -1,6 +1,8 @@
 use super::{
-    Graph, Pt, Rect, SavedDiagram,
+    Graph, Pt, Rect, SavedDiagram, TableId,
+    draft::NodeRef,
     layout::{self, Join},
+    model,
 };
 use std::sync::Arc;
 
@@ -116,9 +118,12 @@ impl Camera {
         self.size = size;
         if self.auto_fit {
             self.center = world.center();
+            // Leave room for the floating zoom tools below the fitted graph.
+            let controls = 40_f32.min(size.1 * 0.15);
             self.zoom = ((size.0 - 60.) / world.w.max(1.))
-                .min((size.1 - 52.) / world.h.max(1.))
+                .min((size.1 - 42. - controls) / world.h.max(1.))
                 .clamp(0.08, 1.15);
+            self.center.1 += controls * 0.5 / self.zoom;
         }
     }
     pub fn center_on(&mut self, r: Rect) {
@@ -193,6 +198,7 @@ pub struct Card {
     pub foreign: Vec<bool>,
     pub hidden: usize,
     pub expanded: bool,
+    pub draft: bool,
 }
 impl Card {
     pub fn footer(&self) -> bool {
@@ -209,7 +215,14 @@ impl Card {
 }
 #[derive(Clone)]
 pub struct Scene {
+    /// Catalog tables followed by draft tables.
     pub graph: Arc<Graph>,
+    /// The graph as loaded from the database, without draft tables or links.
+    pub catalog: Arc<Graph>,
+    /// Number of nodes that belong to the catalog.
+    pub catalog_nodes: usize,
+    /// For every merged edge the index of its draft link, if any.
+    pub edge_links: Vec<Option<usize>>,
     pub cards: Vec<Card>,
     pub nodes: Vec<Rect>,
     pub joins: Vec<Join>,
@@ -217,7 +230,57 @@ pub struct Scene {
     pub world: Rect,
 }
 impl Scene {
-    pub fn new(graph: Arc<Graph>, saved: &SavedDiagram) -> Self {
+    pub fn new(catalog: Arc<Graph>, saved: &SavedDiagram) -> Self {
+        let mut graph = (*catalog).clone();
+        let catalog_nodes = graph.nodes.len();
+        let draft = &saved.draft;
+        for t in &draft.tables {
+            graph.nodes.push(model::Node {
+                id: TableId::new(t.schema.trim(), t.name.trim()),
+                columns: t
+                    .columns
+                    .iter()
+                    .map(|c| model::Column {
+                        name: c.name.clone(),
+                        ty: c.ty.clone(),
+                        primary: c.primary,
+                        nullable: !c.not_null && !c.primary,
+                    })
+                    .collect(),
+            });
+        }
+        let node_of = |r: &NodeRef| match r {
+            NodeRef::Catalog(id) => catalog.nodes.iter().position(|n| &n.id == id),
+            NodeRef::Draft(id) => draft
+                .tables
+                .iter()
+                .position(|t| t.id == *id)
+                .map(|i| catalog_nodes + i),
+        };
+        let mut edge_links = vec![None; graph.edges.len()];
+        for (index, link) in draft.links.iter().enumerate() {
+            let (Some(from), Some(to)) = (node_of(&link.from), node_of(&link.to)) else {
+                continue;
+            };
+            if from >= graph.nodes.len() || to >= graph.nodes.len() {
+                continue;
+            }
+            let optional = graph.nodes[from]
+                .columns
+                .iter()
+                .find(|c| c.name == link.from_column)
+                .is_some_and(|c| c.nullable);
+            graph.edges.push(model::Edge {
+                name: String::new(),
+                from,
+                to,
+                columns: vec![(link.from_column.clone(), link.to_column.clone())],
+                unique: false,
+                optional,
+            });
+            edge_links.push(Some(index));
+        }
+        let graph = Arc::new(graph);
         let mut foreign: Vec<_> = graph
             .nodes
             .iter()
@@ -247,12 +310,16 @@ impl Scene {
         let mut cards = Vec::with_capacity(graph.nodes.len());
         let mut sizes = Vec::with_capacity(cards.capacity());
         for (i, (node, foreign)) in graph.nodes.iter().zip(foreign).enumerate() {
-            let expanded =
-                saved.expanded.contains(&node.id) && (node.columns.len() > SHOW || saved.keys_only);
+            let is_draft = i >= catalog_nodes;
+            let expanded = !is_draft
+                && saved.expanded.contains(&node.id)
+                && (node.columns.len() > SHOW || saved.keys_only);
             let mut visible: Vec<_> = (0..node.columns.len())
-                .filter(|&j| expanded || !saved.keys_only || node.columns[j].primary || key[i][j])
+                .filter(|&j| {
+                    is_draft || expanded || !saved.keys_only || node.columns[j].primary || key[i][j]
+                })
                 .collect();
-            if !expanded && visible.len() > SHOW {
+            if !is_draft && !expanded && visible.len() > SHOW {
                 visible.sort_by_key(|&j| !(node.columns[j].primary || key[i][j]));
                 visible.truncate(SHOW);
                 visible.sort_unstable();
@@ -263,6 +330,7 @@ impl Scene {
                 foreign,
                 hidden,
                 expanded,
+                draft: is_draft,
             };
             let field_width = node
                 .columns
@@ -289,18 +357,27 @@ impl Scene {
             })
             .collect();
         let mut nodes = layout::arrange(&sizes, &joins);
-        if !saved.positions.is_empty() {
+        let draft_count = graph.nodes.len() - catalog_nodes;
+        if !saved.positions.is_empty() || draft_count > 0 {
             // A refresh may introduce new nodes. Existing manual positions
             // take priority over the automatic locations of newcomers.
             let mut placed = Vec::with_capacity(nodes.len());
             let mut order = Vec::with_capacity(nodes.len());
             for (i, (rect, n)) in nodes.iter_mut().zip(&graph.nodes).enumerate() {
-                let saved = saved.positions.iter().find(|(id, _)| id == &n.id);
-                if let Some(&(_, (x, y))) = saved {
+                let manual = if i >= catalog_nodes {
+                    draft.tables[i - catalog_nodes].pos
+                } else {
+                    saved
+                        .positions
+                        .iter()
+                        .find(|(id, _)| id == &n.id)
+                        .map(|&(_, p)| p)
+                };
+                if let Some((x, y)) = manual {
                     rect.x = x;
                     rect.y = y;
                 }
-                order.push((saved.is_none(), i));
+                order.push((manual.is_none(), i));
             }
             order.sort_by(|(fresh, i), (new, j)| {
                 fresh.cmp(new).then(nodes[*i].y.total_cmp(&nodes[*j].y))
@@ -312,6 +389,9 @@ impl Scene {
         }
         let mut scene = Self {
             graph,
+            catalog,
+            catalog_nodes,
+            edge_links,
             cards,
             nodes,
             joins,
@@ -320,6 +400,17 @@ impl Scene {
         };
         scene.route();
         scene
+    }
+    pub fn is_draft(&self, node: usize) -> bool {
+        node >= self.catalog_nodes
+    }
+    /// Index of the draft table for a draft node.
+    pub fn draft_index(&self, node: usize) -> Option<usize> {
+        node.checked_sub(self.catalog_nodes)
+    }
+    /// Index of the draft link behind a merged edge.
+    pub fn link_index(&self, edge: usize) -> Option<usize> {
+        self.edge_links.get(edge).copied().flatten()
     }
     pub fn route(&mut self) {
         self.wires = layout::route(&self.nodes, &self.joins);

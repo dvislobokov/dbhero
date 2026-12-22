@@ -22,7 +22,9 @@ impl Workspace {
                 .keywords("query tab"),
             Command::new("connections", tr::connections(), "db")
                 .keywords("database connect profile"),
-            Command::new("open-sql", tr::open_sql_dialog(), "folder").hint(hint("Ctrl+O")),
+            Command::new("open-sql", tr::open_sql_dialog(), "folder")
+                .hint(hint("Ctrl+O"))
+                .keywords("sqlplan showplan xml mssql"),
         ];
         if sql {
             list.push(
@@ -37,6 +39,15 @@ impl Workspace {
             );
             if self.doc().busy() {
                 list.push(Command::new("stop", tr::stop_query(), "stop").hint("Esc"));
+            } else if d == dbhero_editor::Dialect::Ms {
+                list.push(
+                    Command::new("ms-estimate", tr::ms_estimate(), "schema")
+                        .keywords("execution plan explain showplan mssql"),
+                );
+                list.push(
+                    Command::new("ms-actual", tr::ms_actual(), "activity")
+                        .keywords("execution plan statistics xml mssql"),
+                );
             }
             list.push(Command::new("save-sql", tr::save_sql(), "save").hint(hint("Ctrl+S")));
             list.push(
@@ -154,6 +165,9 @@ impl Workspace {
             "connections" => cx.emit(shell::OpenConnections),
             "open-sql" => self.open_files(false, w, cx),
             "run" => self.request_batch(run::Mode::Current, w, cx),
+            "ms-estimate" | "ms-actual" if self.source.dialect() == dbhero_editor::Dialect::Ms => {
+                self.request_batch(run::Mode::Plan(id == "ms-actual"), w, cx)
+            }
             "run-script" => self.request_batch(run::Mode::Script, w, cx),
             "stop" => self.stop_job(cx),
             "save-sql" => self.save_sql(self.doc().id, false, None, w, cx),

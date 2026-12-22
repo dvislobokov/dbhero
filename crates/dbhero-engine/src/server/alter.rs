@@ -45,10 +45,14 @@ fn indexes(snapshot: &mut Snapshot, rows: Vec<Vec<String>>) {
         if let Some(index) = snapshot.indexes.last_mut() {
             index.columns.push(row[1].clone());
         }
-        if row[4] == "1"
-            && let Some(c) = snapshot.columns.iter_mut().find(|c| c.name == row[1])
-        {
-            c.primary = true;
+        if row[4] == "1" {
+            if let Some(c) = snapshot.columns.iter_mut().find(|c| c.name == row[1]) {
+                c.primary = true;
+            }
+            match &mut snapshot.primary_key {
+                Some((_, columns)) => columns.push(row[1].clone()),
+                slot => *slot = Some((row[0].clone(), vec![row[1].clone()])),
+            }
         }
         snapshot.revision.extend(row.into_iter().skip(5));
     }

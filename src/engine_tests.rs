@@ -81,6 +81,9 @@ fn mssql_console() -> Result<()> {
         };
         assert!(xml[0].contains("<RelOp"));
         assert_eq!(xml[0].contains("RunTimeCountersPerThread"), analyze);
+        let plan = dbhero_grid::explain::mssql::parse(xml, sql.to_owned())?;
+        assert!(!plan.nodes.is_empty());
+        assert_eq!(plan.sql, sql);
         assert_eq!(scalar(&session, &source, "SELECT id FROM #qa")?, "6");
     }
     assert!(
@@ -97,6 +100,66 @@ fn mssql_console() -> Result<()> {
     run("DELETE FROM #qa")?;
     run("DROP TABLE #qa")?;
     Ok(())
+}
+
+#[cfg(feature = "ui-tests")]
+#[gpui::test]
+#[ignore = "Requires SQL Server"]
+fn mssql_console_plan_confirmation(cx: &mut gpui::TestAppContext) {
+    use crate::{Root, Workspace, catalog, run, tr};
+    use dbhero_grid::explain::PlanState;
+    use gpui::AppContext;
+
+    cx.update(crate::init_components);
+    let mut workspace = None;
+    let (_, cx) = cx.add_window_view(|w, cx| {
+        let source = network(Engine::Ms).unwrap();
+        let catalog = catalog::Prepared::open(&source, &Cancel::default()).unwrap();
+        let view = cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
+        workspace = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let view = workspace.unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |s, cx| {
+            s.add_console(
+                "SELECT v.x FROM (VALUES (3), (2)) AS v(x) ORDER BY v.x;".into(),
+                None,
+                w,
+                cx,
+            );
+        })
+    });
+    let request = |actual, cx: &mut gpui::VisualTestContext| {
+        cx.update(|w, cx| view.update(cx, |s, cx| s.request_batch(run::Mode::Plan(actual), w, cx)));
+        cx.run_until_parked();
+    };
+    request(true, cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(tr::cancel());
+    cx.run_until_parked();
+    view.read_with(cx, |s, _| assert!(!s.doc().output.plan.available()));
+
+    for actual in [false, true] {
+        request(actual, cx);
+        assert_eq!(cx.has_pending_prompt(), actual);
+        if actual {
+            cx.simulate_prompt_answer(tr::run());
+        }
+        run::wait_for_console(&view, cx);
+        view.read_with(cx, |s, _| {
+            let panel = &s.doc().output.plan;
+            assert!(s.doc().is_sql() && panel.visible);
+            match &panel.state {
+                PlanState::Ready(plan) => {
+                    assert_eq!(plan.raw.contains("RunTimeCountersPerThread"), actual);
+                }
+                PlanState::Failed(e) => panic!("SQL Server plan failed: {e}"),
+                _ => panic!("plan was not published"),
+            }
+        });
+        assert!(cx.debug_bounds("plan-operator-0").is_some());
+    }
 }
 
 #[cfg(feature = "ui-tests")]

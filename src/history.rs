@@ -136,6 +136,45 @@ mod tests {
     }
 
     #[test]
+    fn table_rename_follows_designer_tabs_but_not_new_table_drafts() {
+        let before = dbhero_engine::diagram::TableId::new("app", "items");
+        let after = dbhero_engine::diagram::TableId::new("app", "stock");
+        let mut history = History::default();
+        for (name, table) in [("app.items", Some("items")), ("Draft", None)] {
+            let mut item = tab(0);
+            item.name = name.into();
+            item.content = Saved::Designer {
+                schema: "app".into(),
+                table: table.map(str::to_owned),
+            };
+            history.remember(item);
+        }
+        history.rename_table(&before, &after);
+        assert_eq!(history.closed[0].name, "Draft");
+        assert!(matches!(
+            &history.closed[0].content,
+            Saved::Designer { table: None, .. }
+        ));
+        assert_eq!(history.closed[1].name, "app.stock");
+        assert!(matches!(
+            &history.closed[1].content,
+            Saved::Designer { schema, table: Some(table) } if schema == "app" && table == "stock"
+        ));
+    }
+
+    #[test]
+    fn designer_recovery_shape_is_stable() {
+        let saved: Saved =
+            serde_json::from_str(r#"{"Designer":{"schema":"app","table":"items"}}"#).unwrap();
+        assert!(
+            matches!(saved, Saved::Designer { ref schema, table: Some(ref t) } if schema == "app" && t == "items")
+        );
+        let draft: Saved =
+            serde_json::from_str(r#"{"Designer":{"schema":"app","table":null}}"#).unwrap();
+        assert!(matches!(draft, Saved::Designer { table: None, .. }));
+    }
+
+    #[test]
     fn recent_tabs_are_bounded_and_newest_first() {
         let mut history = History::default();
         for i in 0..MAX_CLOSED + 2 {
@@ -189,6 +228,10 @@ enum Saved {
         table: String,
         page: Page,
     },
+    Designer {
+        schema: String,
+        table: Option<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -200,8 +243,9 @@ struct Snapshot {
 }
 
 impl Tab {
-    fn capture(doc: &Document, position: usize, tables: &[Table], cx: &App) -> Self {
+    fn capture(doc: &Document, position: usize, tables: &[Table], cx: &App) -> Option<Self> {
         let content = match &doc.content {
+            Content::PlanFile(_) => return None,
             Content::Monitor(_) => Saved::Monitor,
             Content::Diagram(view) => Saved::Diagram(view.snapshot()),
             Content::Sql(c) => {
@@ -219,13 +263,17 @@ impl Tab {
                 table: tables[*index].name.clone(),
                 page: *page,
             },
+            Content::Designer(d) => Saved::Designer {
+                schema: d.schema.clone(),
+                table: d.original.as_ref().map(|t| t.name.clone()),
+            },
         };
-        Self {
+        Some(Self {
             name: doc.name.clone(),
             pinned: doc.pinned,
             position,
             content,
-        }
+        })
     }
 
     fn restore(
@@ -280,6 +328,34 @@ impl Tab {
                     .position(|t| t.schema == *schema && t.name == *table)?;
                 Document::table(id, index, &workspace.tables[index], *page, w, cx)
             }
+            Saved::Designer { schema, table } => match table {
+                Some(name) => {
+                    let exists = workspace
+                        .tables
+                        .iter()
+                        .any(|t| t.schema == *schema && t.name == *name && !t.view);
+                    if !exists {
+                        return None;
+                    }
+                    let target = dbhero_engine::diagram::TableId::new(schema, name);
+                    Document::new_designer(
+                        id,
+                        workspace.source.clone(),
+                        schema.clone(),
+                        Some(target),
+                        w,
+                        cx,
+                    )
+                }
+                None => Document::new_designer(
+                    id,
+                    workspace.source.clone(),
+                    schema.clone(),
+                    None,
+                    w,
+                    cx,
+                ),
+            },
         };
         doc.pinned = self.pinned;
         Some(doc)
@@ -302,6 +378,7 @@ impl Tab {
                 self.name.clone()
             }
             Saved::Table { .. } => self.name.clone(),
+            Saved::Designer { .. } => self.name.clone(),
             Saved::Monitor => tr::statistics().into(),
             Saved::Diagram(saved) => saved.title(),
         }
@@ -422,6 +499,16 @@ impl History {
                     }
                     table.clone_from(&after.name);
                 }
+                Saved::Designer {
+                    schema,
+                    table: Some(table),
+                } if schema == &before.schema && table == &before.name => {
+                    if tab.name == format!("{schema}.{table}") {
+                        tab.name = format!("{}.{}", after.schema, after.name);
+                    }
+                    schema.clone_from(&after.schema);
+                    table.clone_from(&after.name);
+                }
                 Saved::Diagram(diagram) => {
                     let default_name = tab.name == diagram.title();
                     diagram.rename_table(before, after);
@@ -497,8 +584,9 @@ impl Workspace {
 
     pub(super) fn record_closed(&mut self, indices: Vec<usize>, cx: &App) {
         for index in indices {
-            let tab = Tab::capture(&self.docs[index], index, &self.tables, cx);
-            self.history.remember(tab);
+            if let Some(tab) = Tab::capture(&self.docs[index], index, &self.tables, cx) {
+                self.history.remember(tab);
+            }
         }
     }
 
@@ -559,12 +647,12 @@ impl Workspace {
     fn snapshot(&self, cx: &App) -> Snapshot {
         Snapshot {
             version: 1,
-            active: self.active,
+            active: self.saved_active(),
             open: self
                 .docs
                 .iter()
                 .enumerate()
-                .map(|(i, d)| Tab::capture(d, i, &self.tables, cx))
+                .filter_map(|(i, d)| Tab::capture(d, i, &self.tables, cx))
                 .collect(),
             closed: self.history.closed.clone(),
         }

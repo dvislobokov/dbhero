@@ -286,7 +286,8 @@ impl Workspace {
                     .child(
                         p.button("open-sql", "folder", "")
                             .tooltip(|w, cx| {
-                                gpui_component::tooltip::Tooltip::new(tr::open()).build(w, cx)
+                                gpui_component::tooltip::Tooltip::new(tr::open_sql_dialog())
+                                    .build(w, cx)
                             })
                             .on_click(cx.listener(|s, _, w, cx| s.open_files(false, w, cx))),
                     )
@@ -331,11 +332,23 @@ impl Render for Workspace {
             self.language.native.label().to_string()
         };
         let content = {
+            if self.doc().diagram().is_some() {
+                self.sync_diagram(w, cx);
+            }
             let page = match &self.doc().content {
                 Content::Sql(console) => self.sql(console, cx),
+                Content::PlanFile(_) => self
+                    .plan_panel(
+                        p.strip()
+                            .child(glyph("schema"))
+                            .child(bold(tr::ms_plan_title())),
+                        cx,
+                    )
+                    .track_focus(&self.doc().output.grid_focus),
                 Content::Monitor(view) => self.monitor_page(view, cx),
                 Content::Diagram(view) => self.diagram_page(view, cx),
                 Content::Table { index, page } => self.table_page(*index, *page, cx),
+                Content::Designer(designer) => self.designer_page(designer, cx),
             };
             col().flex_1().child(self.tabs(cx)).child(
                 col()
@@ -381,6 +394,8 @@ impl Render for Workspace {
                             Some(state) => state.showplan.unwrap_or_else(|| tr::console_live()),
                             None => tr::console_idle(),
                         }
+                    } else if self.doc().is_designer() {
+                        tr::table_designer()
                     } else if matches!(self.source, Source::Demo(_)) {
                         tr::demo()
                     } else if self.editable_table(cx) {

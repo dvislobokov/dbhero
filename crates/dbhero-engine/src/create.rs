@@ -55,7 +55,7 @@ pub fn supports(dialect: Dialect, schema: &str) -> bool {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Design {
     pub dialect: Dialect,
     pub schema: String,
@@ -78,7 +78,7 @@ pub struct Design {
     pub grants: Vec<Grant>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Column {
     pub name: String,
     pub data_type: String, // e.g. numeric(12,2), varchar(32)[], public.status
@@ -89,7 +89,7 @@ pub struct Column {
     pub comment: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Key {
     pub name: String,  // optional
     pub primary: bool, // false = unique
@@ -98,7 +98,7 @@ pub struct Key {
     pub initially_deferred: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForeignKey {
     pub name: String, // optional
     pub columns: Vec<String>,
@@ -111,7 +111,7 @@ pub struct ForeignKey {
     pub initially_deferred: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Index {
     pub name: String, // optional
     pub unique: bool,
@@ -121,13 +121,13 @@ pub struct Index {
     pub predicate: String, // optional SQL expression for WHERE
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Check {
     pub name: String, // optional
     pub expression: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grant {
     pub role: String,            // PUBLIC = pseudo-role
     pub privileges: Vec<String>, // SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, ALL

@@ -195,6 +195,7 @@ pub(super) struct View<'a> {
     pub zoom: f32,
     pub selected: Option<Hit>,
     pub hover: Option<Hit>,
+    pub linking: Option<Hit>,
     pub matches: &'a [Hit],
 }
 impl View<'_> {
@@ -266,11 +267,12 @@ impl View<'_> {
             }
             let node = &scene.graph.nodes[i];
             let card = &scene.cards[i];
+            let draft = card.draft;
             let selected = self.selected.and_then(Hit::table) == Some(i);
             let hovered = self.hover.and_then(Hit::table) == Some(i);
             let strong = selected || found[i];
             let emphasis = strong || hovered || highlighted[i];
-            let border = if emphasis {
+            let border = if emphasis || draft {
                 p.blue
             } else if p.light {
                 rgb(0xb9c9dd)
@@ -351,23 +353,39 @@ impl View<'_> {
                 canvas.line(&[(u, v + 5.), (u + 17., v + 5.)], 1.4, p.blue);
                 canvas.line(&[(u + 6., v + 5.), (u + 6., v + 15.)], 1.2, p.blue);
                 canvas.line(&[(u, v + 10.5), (u + 17., v + 10.5)], 1.2, p.blue);
-                if self.zoom >= 0.6 && !node.id.schema.is_empty() {
+                let schema = &node.id.schema;
+                let mut title_width = w - 50.;
+                if draft {
+                    let label = tr::er_draft();
+                    let width = label.chars().count() as f32 * 6.7 + 16.;
+                    let left = x + w - width - 10.;
+                    let fill = if strong { body } else { p.selected };
+                    canvas.rect(area(left, y + 12., width, 20.), 4., fill, None);
                     canvas.text(
-                        &node.id.schema,
-                        area(x + 40., y + 3., w - 50., 15.),
+                        label,
+                        area(left + 8., y + 12., width - 10., 20.),
+                        Style::Schema,
+                        p.blue,
+                    );
+                    title_width -= width + 6.;
+                }
+                if self.zoom >= 0.6 && !schema.is_empty() {
+                    canvas.text(
+                        schema,
+                        area(x + 40., y + 3., title_width, 15.),
                         Style::Schema,
                         p.muted,
                     );
                     canvas.text(
                         &node.id.name,
-                        area(x + 40., y + 16., w - 50., 23.),
+                        area(x + 40., y + 16., title_width, 23.),
                         Style::Name,
                         p.text,
                     );
                 } else {
                     canvas.text(
                         &node.id.name,
-                        area(x + 40., y, w - 50., HEADER),
+                        area(x + 40., y, title_width, HEADER),
                         Style::Name,
                         p.text,
                     );
@@ -384,7 +402,7 @@ impl View<'_> {
                         .iter()
                         .any(|&ei| scene.matches_edge(ei, Hit::Column(i, ci)));
                 let hit = Some(Hit::Column(i, ci));
-                let marked = lit || self.selected == hit;
+                let marked = lit || self.selected == hit || self.linking == hit;
                 if marked || self.hover == hit {
                     canvas.rect(
                         area(x + inset, pos, inner, ROW),

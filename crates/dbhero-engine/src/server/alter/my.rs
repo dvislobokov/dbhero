@@ -65,6 +65,7 @@ fn privileges(conn: &mut Conn, snapshot: &mut Snapshot, version: Version) -> Res
     let create = has("CREATE") && has("INSERT");
     snapshot.can_alter = has("ALTER") && (snapshot.dialect == Dialect::Maria || create);
     snapshot.can_index = snapshot.can_alter && has("INDEX");
+    snapshot.can_primary = snapshot.can_alter;
     snapshot.can_rename = snapshot.can_alter && create && has("DROP");
     Ok(())
 }

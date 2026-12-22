@@ -23,9 +23,15 @@ pub struct Console {
 
 pub enum Content {
     Sql(Box<Console>),
+    /// Local ShowPlanXML. Never owns an editor or a database session.
+    PlanFile(PathBuf),
     Monitor(Box<crate::monitor::Dashboard>),
     Diagram(Box<crate::diagram::Diagram>),
-    Table { index: usize, page: Page },
+    Table {
+        index: usize,
+        page: Page,
+    },
+    Designer(Box<crate::designer::TableDesigner>),
 }
 
 pub struct Document {
@@ -104,6 +110,35 @@ impl Document {
             structure_scroll: ScrollHandle::new(),
         }
     }
+    pub fn plan_file(
+        id: usize,
+        path: PathBuf,
+        plan: dbhero_grid::explain::Plan,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mut output = dbhero_grid::Output::new(w, cx);
+        output.plan.context = name.clone();
+        output.plan.visible = true;
+        output.plan.state = dbhero_grid::explain::PlanState::Ready(plan);
+        Self {
+            id,
+            name,
+            pinned: false,
+            content: Content::PlanFile(path),
+            output,
+            job: None,
+            member_focus: None,
+            scroll_to_member: Default::default(),
+            structure_scroll: ScrollHandle::new(),
+        }
+    }
+
     pub fn table(
         id: usize,
         index: usize,
@@ -117,6 +152,31 @@ impl Document {
             name: format!("{}.{}", table.schema, table.name),
             pinned: false,
             content: Content::Table { index, page },
+            output: dbhero_grid::Output::new(w, cx),
+            job: None,
+            member_focus: None,
+            scroll_to_member: Default::default(),
+            structure_scroll: ScrollHandle::new(),
+        }
+    }
+    pub fn new_designer(
+        id: usize,
+        source: Source,
+        schema: String,
+        original: Option<dbhero_engine::diagram::TableId>,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Self {
+        let name = match &original {
+            Some(t) => format!("{}.{}", t.schema, t.name),
+            None => tr::designer_new_table().to_owned(),
+        };
+        let designer = crate::designer::TableDesigner::new(id, source, schema, original, w, cx);
+        Self {
+            id,
+            name,
+            pinned: false,
+            content: Content::Designer(Box::new(designer)),
             output: dbhero_grid::Output::new(w, cx),
             job: None,
             member_focus: None,
@@ -139,6 +199,9 @@ impl Document {
     }
     pub fn is_sql(&self) -> bool {
         matches!(self.content, Content::Sql(_))
+    }
+    pub fn is_plan_file(&self) -> bool {
+        matches!(self.content, Content::PlanFile(_))
     }
     pub fn session_status(&self) -> Option<dbhero_engine::console::Status> {
         let Content::Sql(console) = &self.content else {
@@ -168,8 +231,21 @@ impl Document {
             _ => None,
         }
     }
+    pub fn is_designer(&self) -> bool {
+        matches!(self.content, Content::Designer(_))
+    }
+    pub fn designer(&self) -> Option<&crate::designer::TableDesigner> {
+        match &self.content {
+            Content::Designer(d) => Some(d),
+            _ => None,
+        }
+    }
     pub fn dirty(&self) -> bool {
-        matches!(&self.content,Content::Sql(c) if c.dirty)
+        match &self.content {
+            Content::Sql(c) => c.dirty,
+            Content::Designer(d) => d.dirty(),
+            _ => false,
+        }
     }
 }
 
@@ -184,6 +260,7 @@ struct Approval {
     discard: Option<SharedString>,
     busy: bool,
     transaction: bool,
+    designer_discard: bool,
 }
 
 impl CloseRequest {
@@ -247,6 +324,17 @@ impl Workspace {
         self.next_id += 1;
         id
     }
+    // Imported plans are transient results. Both workspace files and crash
+    // recovery omit them and use indices in the remaining tab order.
+    pub(super) fn saved_active(&self) -> usize {
+        self.docs
+            .iter()
+            .take(self.active + 1)
+            .filter(|d| !d.is_plan_file())
+            .count()
+            .saturating_sub(1)
+    }
+
     pub fn activate(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_completion(cx);
         self.pause_monitor();
@@ -270,6 +358,7 @@ impl Workspace {
                 w.focus(&self.tree_focus);
             }
             Content::Sql(c) => c.history.focus(w, cx),
+            Content::PlanFile(_) => w.focus(&self.docs[i].output.grid_focus),
             Content::Monitor(_) => {
                 w.focus(&self.docs[i].output.grid_focus);
                 self.resume_monitor(cx);
@@ -277,6 +366,13 @@ impl Workspace {
             Content::Diagram(view) => {
                 w.focus(&view.focus);
                 self.resume_diagram(cx);
+            }
+            Content::Designer(d) => {
+                if let Some(bound) = &d.table_name {
+                    bound.input.update(cx, |v, cx| v.focus(w, cx));
+                } else {
+                    w.focus(&self.tree_focus);
+                }
             }
         }
         cx.notify()
@@ -367,6 +463,38 @@ impl Workspace {
             self.run(w, cx);
         }
     }
+    pub fn open_table_designer(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((schema, id)) = self.tables.get(index).filter(|t| !t.view).map(|table| {
+            (
+                table.schema.clone(),
+                dbhero_engine::diagram::TableId::new(&table.schema, &table.name),
+            )
+        }) else {
+            return;
+        };
+        if let Some(i) = self.docs.iter().position(|d| {
+            d.designer()
+                .is_some_and(|v| v.original.as_ref() == Some(&id))
+        }) {
+            self.activate(i, w, cx);
+            return;
+        }
+        let doc_id = self.allocate_id();
+        let source = self.source.clone();
+        let doc = Document::new_designer(doc_id, source, schema, Some(id), w, cx);
+        self.add_doc(doc, w, cx);
+    }
+    pub fn open_new_table_designer(
+        &mut self,
+        schema: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let doc_id = self.allocate_id();
+        let source = self.source.clone();
+        let doc = Document::new_designer(doc_id, source, schema, None, w, cx);
+        self.add_doc(doc, w, cx);
+    }
     pub(crate) fn close_doc(&mut self, id: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.continue_close(
             CloseRequest {
@@ -416,12 +544,18 @@ impl Workspace {
                 Content::Sql(c) if c.dirty => Some(c.editor.read(cx).value()),
                 _ => None,
             };
-            let dirty = draft.is_some() && draft != approval.discard;
+            let sql_dirty = draft.is_some() && draft != approval.discard;
+            let designer_dirty = match &doc.content {
+                Content::Designer(d) => d.dirty() && !approval.designer_discard,
+                _ => false,
+            };
+            let dirty = sql_dirty || designer_dirty;
             let busy = doc.busy() && !approval.busy;
             let transaction = doc.transaction_open() && !approval.transaction;
             let mut message = match (dirty, busy) {
                 (false, false) if !transaction => continue,
                 (false, false) => "",
+                (true, _) if designer_dirty => tr::designer_unsaved(),
                 (true, false) => tr::unsaved_sql(),
                 (false, true) => tr::busy_close(),
                 (true, true) => tr::busy_unsaved(),
@@ -434,10 +568,12 @@ impl Workspace {
                 message.push_str(tr::console_discard_detail());
             }
             let transaction = doc.transaction_open();
-            let answers: &[&str] = if dirty && !self.history.failed {
+            let answers: &[&str] = if sql_dirty && !self.history.failed {
                 &[tr::save_file(), tr::keep_history(), tr::cancel()]
-            } else if dirty {
+            } else if sql_dirty {
                 &[tr::save(), tr::discard(), tr::cancel()]
+            } else if designer_dirty {
+                &[tr::designer_discard(), tr::cancel()]
             } else {
                 &[tr::close(), tr::cancel()]
             };
@@ -452,7 +588,7 @@ impl Workspace {
             cx.spawn_in(w, async move |this, cx| {
                 let answer = reply.await;
                 let _ = cx.update(|w, cx| {
-                    this.update(cx, |s, cx| match (dirty, answer) {
+                    this.update(cx, |s, cx| match (sql_dirty, answer) {
                         (true, Ok(0)) => {
                             request.targets.insert(
                                 id,
@@ -460,6 +596,7 @@ impl Workspace {
                                     discard: None,
                                     busy,
                                     transaction,
+                                    designer_discard: false,
                                 },
                             );
                             s.save_sql(id, false, Some(request), w, cx);
@@ -471,6 +608,7 @@ impl Workspace {
                                     discard: draft,
                                     busy,
                                     transaction,
+                                    designer_discard: designer_dirty,
                                 },
                             );
                             s.continue_close(request, w, cx);
@@ -690,7 +828,7 @@ impl Workspace {
             }
         } else if key == "f2" && !m.modified() {
             self.command(self.doc().id, Command::Rename, w, cx);
-        } else if key == "f5" && !self.doc().is_sql() {
+        } else if key == "f5" && !self.doc().is_sql() && !self.doc().is_plan_file() {
             self.command(self.doc().id, Command::Refresh, w, cx);
         } else if m.secondary() && !m.alt {
             match key {
@@ -735,6 +873,7 @@ impl Workspace {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
         let view = cx.weak_entity();
         let (id, sql, pinned) = (doc.id, doc.is_sql(), doc.pinned);
+        let plan_file = doc.is_plan_file();
 
         move |mut menu, w, cx| {
             let closed = view
@@ -760,7 +899,7 @@ impl Workspace {
                     .separator()
                     .item(item(tr::rename(), Command::Rename))
                     .item(item(tr::duplicate(), Command::Duplicate));
-            } else {
+            } else if !plan_file {
                 menu = menu.item(item(tr::refresh_data(), Command::Refresh));
             }
             menu = menu
@@ -821,8 +960,12 @@ impl Workspace {
                 "time"
             } else if d.is_monitor() {
                 "activity"
+            } else if d.is_plan_file() {
+                "schema"
             } else if d.diagram().is_some() {
                 "diagram"
+            } else if d.is_designer() {
+                "columns"
             } else if let Some(k) = d.table_index() {
                 if self.tables[k].view { "panel" } else { "grid" }
             } else {

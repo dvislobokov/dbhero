@@ -10,6 +10,8 @@ enum Action {
     OpenHit,
     CreateTable,
     ModifyTable,
+    DesignTable,
+    NewTableDesigner,
     Models,
     Generate,
     CreateSchema,
@@ -261,6 +263,7 @@ impl Shell {
             use self::Action::*;
             if table_schema(node, v).is_some() {
                 menu = menu.item(item(crate::designer::messages::create(), CreateTable));
+                menu = menu.item(item(tr::designer_create_table(), NewTableDesigner));
             }
             if !matches!(node, Table(_)) && model_scope(node, v).is_some() {
                 menu = menu.item(item(tr::export_models_menu(), Models));
@@ -437,6 +440,7 @@ impl Shell {
                         .item(item(tr::open_structure(), Structure));
                     if alter_target(node, v).is_some() {
                         menu = menu.item(item(tr::modify_table(), ModifyTable));
+                        menu = menu.item(item(tr::open_table_designer(), DesignTable));
                     }
                     if privilege_target(node, v).is_some() {
                         menu = menu.item(item(tr::manage_privileges(), Privileges));
@@ -642,6 +646,27 @@ impl Shell {
             ModifyTable => {
                 if let Some(request) = alter_target(node, self.sessions[s].view.read(cx)) {
                     self.administer(s, request, w, cx);
+                }
+            }
+            DesignTable => {
+                let allowed = alter_target(node, self.sessions[s].view.read(cx)).is_some();
+                if allowed && let Table(i) | Group(i, _) | Member(i, ..) = node {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.open_table_designer(i, w, cx));
+                }
+            }
+            NewTableDesigner => {
+                let schema = {
+                    let view = self.sessions[s].view.read(cx);
+                    table_schema(node, view).map(str::to_owned)
+                };
+                if let Some(schema) = schema {
+                    self.select(s, w, cx);
+                    self.sessions[s]
+                        .view
+                        .update(cx, |v, cx| v.open_new_table_designer(schema, w, cx));
                 }
             }
             CreateSchema => self.administer(s, Request::Schema, w, cx),

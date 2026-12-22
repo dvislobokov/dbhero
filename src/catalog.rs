@@ -423,6 +423,18 @@ impl Workspace {
                     doc.name = title
                 }
             }
+            if let Content::Designer(d) = &mut doc.content
+                && d.original.as_ref() == Some(before)
+            {
+                let default_name = doc.name == format!("{}.{}", before.schema, before.name)
+                    || doc.name == tr::designer_new_table();
+                d.schema.clone_from(&after.schema);
+                d.original = Some(after.clone());
+                d.reset(w, cx);
+                if default_name {
+                    doc.name = format!("{}.{}", after.schema, after.name);
+                }
+            }
         }
         if before != after {
             self.catalog.renamed.insert(index);

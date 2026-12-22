@@ -1,10 +1,11 @@
 use super::*;
 use anyhow::{Context as _, Result, ensure};
 use dbhero_core::i18n as tr;
+use dbhero_grid::explain::{Plan, mssql};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -36,6 +37,11 @@ enum SavedContent {
         schema: String,
         name: String,
         page: Page,
+    },
+    Designer {
+        schema: String,
+        #[serde(default)]
+        table: Option<String>,
     },
 }
 
@@ -190,40 +196,72 @@ impl Workspace {
                 .into(),
             ),
         });
-        cx.spawn_in(w,async move|this,cx|{
-            let paths=match dialog.await{
-                Ok(Ok(Some(paths)))=>paths,
-                Ok(Err(e))=>{let _=cx.update(|w,cx|report(e,w,cx));return},
-                _=>return,
+        cx.spawn_in(w, async move |this, cx| {
+            let paths = match dialog.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Err(e)) => {
+                    let _ = cx.update(|w, cx| report(e, w, cx));
+                    return;
+                }
+                _ => return,
             };
-            for path in paths{
-                let result=cx.background_executor().spawn(async move{
-                    if layout {
-                        let data:Layout=serde_json::from_slice(&fs::read(path)?)?;
-                        Ok::<_,anyhow::Error>(Opened::Layout(data))
-                    } else {
-                        let text=read_script(&path,ext)?;
-                        Ok(Opened::Sql(path,text))
-                    }
-                }).await;
-                let _=cx.update(|w,cx|this.update(cx,|s,cx|{
-                    match result{
-                        Err(e)=>report(e,w,cx),
-                        Ok(Opened::Layout(data))=>s.restore(data,w,cx),
-                        Ok(Opened::Sql(path,text))=>{
-                            if let Some(i)=s.docs.iter().position(|d|matches!(&d.content,Content::Sql(c) if c.path.as_ref()==Some(&path))){
-                                s.activate(i,w,cx);
-                                return;
-                            }
-                            let name=path.file_name().unwrap_or_default().to_string_lossy().to_string();
-                            let mut doc=Document::console(s.allocate_id(),name,text,s.source.dialect(),w,cx);
-                            if let Some(c)=doc.sql_mut(){c.path=Some(path);}
-                            s.add_doc(doc,w,cx)
-                        }
-                    }
-                }));
+            for path in paths {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { Opened::read(path, layout, ext) })
+                    .await;
+                let _ = cx.update(|w, cx| {
+                    this.update(cx, |s, cx| match result {
+                        Err(e) => report(e, w, cx),
+                        Ok(file) => s.show_file(file, w, cx),
+                    })
+                });
             }
-        }).detach();
+        })
+        .detach();
+    }
+
+    fn show_file(&mut self, file: Opened, w: &mut Window, cx: &mut Context<Self>) {
+        let doc = match file {
+            Opened::Layout(data) => return self.restore(data, w, cx),
+            Opened::Plan(path, plan) => {
+                if let Some(i) = self
+                    .docs
+                    .iter()
+                    .position(|d| matches!(&d.content,Content::PlanFile(p) if p == &path))
+                {
+                    // Reopening the same file refreshes its plan after a new capture.
+                    let doc = &mut self.docs[i];
+                    doc.output.plan = dbhero_grid::explain::Panel {
+                        visible: true,
+                        context: doc.name.clone(),
+                        state: dbhero_grid::explain::PlanState::Ready(plan),
+                        ..Default::default()
+                    };
+                    return self.activate(i, w, cx);
+                }
+                Document::plan_file(self.allocate_id(), path, plan, w, cx)
+            }
+            Opened::Sql(path, text) => {
+                if let Some(i) = self.docs.iter().position(
+                    |d| matches!(&d.content,Content::Sql(c) if c.path.as_ref()==Some(&path)),
+                ) {
+                    return self.activate(i, w, cx);
+                }
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let mut doc =
+                    Document::console(self.allocate_id(), name, text, self.source.dialect(), w, cx);
+                if let Some(c) = doc.sql_mut() {
+                    c.path = Some(path);
+                }
+                doc
+            }
+        };
+        self.add_doc(doc, w, cx);
     }
 
     pub fn save_layout(&self, w: &mut Window, cx: &mut Context<Self>) {
@@ -238,29 +276,36 @@ impl Workspace {
             database: self.source.label(),
             source_key: Some(history::source_key(&self.source)),
             postgres: self.source.pg(),
-            active: self.active,
+            active: self.saved_active(),
             tabs: self
                 .docs
                 .iter()
-                .map(|d| SavedTab {
-                    pinned: d.pinned,
-                    document: match &d.content {
-                        Content::Monitor(_) => SavedContent::Monitor,
-                        Content::Diagram(view) => SavedContent::Diagram(view.snapshot()),
-                        Content::Sql(c) => SavedContent::Sql {
-                            schema: c.schema.clone(),
-                            name: d.name.clone(),
-                            text: c.editor.read(cx).value().to_string(),
-                        },
-                        Content::Table { index, page } => {
-                            let table = &self.tables[*index];
-                            SavedContent::Table {
-                                schema: table.schema.clone(),
-                                name: table.name.clone(),
-                                page: *page,
+                .filter_map(|d| {
+                    Some(SavedTab {
+                        pinned: d.pinned,
+                        document: match &d.content {
+                            Content::PlanFile(_) => return None,
+                            Content::Monitor(_) => SavedContent::Monitor,
+                            Content::Diagram(view) => SavedContent::Diagram(view.snapshot()),
+                            Content::Sql(c) => SavedContent::Sql {
+                                schema: c.schema.clone(),
+                                name: d.name.clone(),
+                                text: c.editor.read(cx).value().to_string(),
+                            },
+                            Content::Table { index, page } => {
+                                let table = &self.tables[*index];
+                                SavedContent::Table {
+                                    schema: table.schema.clone(),
+                                    name: table.name.clone(),
+                                    page: *page,
+                                }
                             }
-                        }
-                    },
+                            Content::Designer(d) => SavedContent::Designer {
+                                schema: d.schema.clone(),
+                                table: d.original.as_ref().map(|t| t.name.clone()),
+                            },
+                        },
+                    })
                 })
                 .collect(),
         };
@@ -360,6 +405,45 @@ impl Workspace {
                     let id = self.allocate_id();
                     Document::table(id, idx, &self.tables[idx], page, w, cx)
                 }
+                SavedContent::Designer { schema, table } => match table {
+                    Some(name) => {
+                        let target = dbhero_engine::diagram::TableId::new(&schema, &name);
+                        if let Some(old) = self.docs.iter().find(|d| {
+                            d.designer()
+                                .is_some_and(|v| v.original.as_ref() == Some(&target))
+                        }) {
+                            if i == layout.active {
+                                selected = Some(old.id);
+                            }
+                            continue;
+                        }
+                        let Some(idx) = self
+                            .tables
+                            .iter()
+                            .position(|t| t.schema == schema && t.name == name && !t.view)
+                        else {
+                            missing += 1;
+                            continue;
+                        };
+                        let _ = idx;
+                        Document::new_designer(
+                            self.allocate_id(),
+                            self.source.clone(),
+                            schema,
+                            Some(target),
+                            w,
+                            cx,
+                        )
+                    }
+                    None => Document::new_designer(
+                        self.allocate_id(),
+                        self.source.clone(),
+                        schema,
+                        None,
+                        w,
+                        cx,
+                    ),
+                },
             };
             doc.pinned = saved.pinned;
             if i == layout.active {
@@ -386,12 +470,132 @@ impl Workspace {
 
 enum Opened {
     Sql(PathBuf, String),
+    Plan(PathBuf, Plan),
     Layout(Layout),
+}
+
+impl Opened {
+    fn read(path: PathBuf, layout: bool, ext: &str) -> Result<Self> {
+        if layout {
+            return Ok(Self::Layout(serde_json::from_slice(&fs::read(path)?)?));
+        }
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sqlplan"))
+        {
+            const LIMIT: u64 = 32 * 1024 * 1024;
+            let mut bytes = Vec::new();
+            fs::File::open(&path)?
+                .take(LIMIT + 1)
+                .read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= LIMIT, tr::ms_plan_large());
+            return Ok(Self::Plan(path, mssql::parse_file(bytes)?));
+        }
+        let text = read_script(&path, ext)?;
+        Ok(Self::Sql(path, text))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, Page, SavedContent, SavedTab, read_script, write_file};
+    use super::{Layout, Opened, Page, SavedContent, SavedTab, read_script, write_file};
+
+    const SHOWPLAN: &str = r#"<ShowPlanXML><StmtSimple StatementText="SELECT * FROM sales">
+        <QueryPlan CompileTime="1"><Warnings><PlanAffectingConvert Expression="total"/></Warnings>
+        <RelOp PhysicalOp="Nested Loops" EstimateRows="10">
+        <RelOp PhysicalOp="Index Seek"><Object Schema="[dbo]" Table="[sales]"/></RelOp>
+        <RelOp PhysicalOp="Table Scan"/>
+        </RelOp></QueryPlan></StmtSimple></ShowPlanXML>"#;
+
+    #[test]
+    fn sqlplan_is_a_result_even_in_other_dialects() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plan.SQLPLAN");
+        fs::write(&path, format!("\u{feff}{SHOWPLAN}")).unwrap();
+        let Opened::Plan(_, plan) = Opened::read(path.clone(), false, "cql").unwrap() else {
+            panic!("a plan must not become an executable script");
+        };
+        assert_eq!(plan.sql, "SELECT * FROM sales");
+        assert_eq!(plan.nodes.len(), 3);
+        fs::write(&path, "SELECT 1").unwrap();
+        assert!(Opened::read(path, false, "sql").is_err());
+    }
+
+    #[cfg(feature = "ui-tests")]
+    #[gpui::test]
+    fn sqlplan_graph_opens_offline_and_keeps_selection_in_tree(cx: &mut gpui::TestAppContext) {
+        use crate::{Root, Source, Workspace, catalog};
+        use gpui::{AppContext, Modifiers, VisualTestContext, px, size};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sales.sqlplan");
+        fs::write(&path, SHOWPLAN).unwrap();
+        cx.update(crate::init_components);
+        let mut workspace = None;
+        let (_, cx) = cx.add_window_view(|w, cx| {
+            let source = Source::demo();
+            let catalog = catalog::Prepared::new(&source, source.catalog().unwrap());
+            let view =
+                cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
+            workspace = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        cx.simulate_resize(size(px(1350.), px(800.)));
+        let view = workspace.unwrap();
+        let open = |cx: &mut VisualTestContext| {
+            let file = Opened::read(path.clone(), false, "sql").unwrap();
+            cx.update(|w, cx| view.update(cx, |s, cx| s.show_file(file, w, cx)));
+            cx.run_until_parked();
+        };
+        let click = |id: &'static str, cx: &mut VisualTestContext| {
+            let bounds = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            cx.run_until_parked();
+        };
+        open(cx);
+        cx.simulate_keystrokes("secondary-enter");
+        view.read_with(cx, |s, _| {
+            assert!(s.doc().is_plan_file());
+            assert!(s.doc().session_status().is_none());
+            assert!(!s.doc().busy());
+            assert_eq!(s.saved_active(), 0);
+        });
+        click("plan-operator-1", cx);
+        assert!(cx.debug_bounds("plan-properties").is_some());
+        let fields = cx.debug_bounds("plan-attributes").unwrap();
+        let estimate = cx.debug_bounds("plan-estimated-rows").unwrap();
+        assert!(
+            fields.size.width >= px(250.)
+                && estimate.size.width >= px(220.)
+                && estimate.size.height > px(12.)
+                && estimate.size.height <= px(32.),
+            "plan details collapsed: {fields:?} {estimate:?}"
+        );
+        click("plan-tree", cx);
+        assert!(cx.debug_bounds("plan-row-1").is_some());
+        view.read_with(cx, |s, _| assert_eq!(s.doc().output.plan.selected, Some(1)));
+        click("plan-graph", cx);
+        click("plan-warnings", cx);
+        view.read_with(cx, |s, _| assert_eq!(s.doc().output.plan.selected, Some(0)));
+        click("close-plan-properties", cx);
+        let before = cx.debug_bounds("plan-operator-0").unwrap().size.width;
+        click("plan-zoom-in", cx);
+        assert!(cx.debug_bounds("plan-operator-0").unwrap().size.width > before);
+        click("plan-fit", cx);
+        assert_eq!(
+            cx.debug_bounds("plan-operator-0").unwrap().size.width,
+            before
+        );
+        open(cx);
+        view.read_with(cx, |s, _| assert_eq!(s.docs.len(), 2));
+        cx.simulate_keystrokes("secondary-w");
+        cx.run_until_parked();
+        view.read_with(cx, |s, _| {
+            assert!(s.doc().is_sql());
+            assert!(s.history.labels().is_empty());
+        });
+    }
 
     #[test]
     fn scripts_stay_in_their_source_language() {
@@ -466,5 +670,22 @@ mod tests {
         assert!(
             matches!(&restored.tabs[1].document,SavedContent::Sql{name,text,schema:Some(ns)} if ns=="archive" && name=="Март" && text=="SELECT 42;")
         );
+    }
+
+    #[test]
+    fn designer_tabs_roundtrip_with_existing_and_new_tables() {
+        let existing: SavedContent =
+            serde_json::from_str(r#"{"Designer":{"schema":"app","table":"items"}}"#).unwrap();
+        assert!(matches!(
+            &existing,
+            SavedContent::Designer { schema, table: Some(table) } if schema == "app" && table == "items"
+        ));
+        let fresh: SavedContent = serde_json::from_str(r#"{"Designer":{"schema":"app"}}"#).unwrap();
+        assert!(matches!(
+            &fresh,
+            SavedContent::Designer { schema, table: None } if schema == "app"
+        ));
+        let json = serde_json::to_string(&existing).unwrap();
+        assert_eq!(json, r#"{"Designer":{"schema":"app","table":"items"}}"#);
     }
 }

@@ -55,6 +55,13 @@ const CONSTRAINTS: &str = "
     FROM pg_constraint k WHERE (k.conrelid=$1 OR k.confrelid=$1)
     AND k.contype IN ('f','p','u','x','c') ORDER BY k.oid";
 
+const PRIMARY: &str = "
+    SELECT k.conname,
+           ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY p(num,pos)
+                 JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attnum=p.num
+                 ORDER BY p.pos)
+    FROM pg_constraint k WHERE k.conrelid=$1 AND k.contype='p'";
+
 pub(super) fn load(source: &Source, id: &TableId) -> Result<Snapshot> {
     let mut conn = pg::connect(source)?;
     let mut tx = conn
@@ -78,7 +85,11 @@ fn read(source: &Source, tx: &mut Transaction<'_>, id: &TableId) -> Result<Snaps
     ensure!(row.try_get::<_, String>(1)? == source.label(), msg::stale());
     let mut snapshot = Snapshot::new(Dialect::Pg, id, row.try_get(2)?);
     snapshot.can_rename &= row.try_get::<_, bool>(3)?;
+    snapshot.can_primary = snapshot.can_alter;
     snapshot.revision.push(oid.to_string());
+    if let Some(r) = tx.query_opt(PRIMARY, &[&oid])? {
+        snapshot.primary_key = Some((r.try_get(0)?, r.try_get(1)?));
+    }
 
     for r in tx.query(COLUMNS, &[&oid])? {
         let ordinary: bool = r.try_get(5)?;

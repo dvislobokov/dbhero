@@ -1,5 +1,4 @@
-//! Table creation in a modal view. The catalog and the SQL tabs
-//! stay attached to their workspace for the full lifetime of the draft.
+//! Table design in workspace tabs and the advanced creation dialog.
 use crate::Workspace;
 use dbhero_editor::Dialect;
 use dbhero_engine::{
@@ -18,7 +17,14 @@ use std::collections::{HashMap, HashSet};
 mod draft;
 mod form;
 pub(crate) mod messages;
+pub(crate) mod preview;
+mod tab;
+mod tab_view;
+#[cfg(all(test, feature = "ui-tests"))]
+mod ui_tests;
 mod view;
+
+pub(crate) use tab::TableDesigner;
 
 use draft::{Group, Item, Preview};
 use form::Form;

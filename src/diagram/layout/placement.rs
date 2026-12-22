@@ -169,9 +169,11 @@ fn place_component(nodes: &[usize], graph: &mut [Vertex], cards: &mut [Rect]) ->
         .iter()
         .map(|ids| height(ids, cards))
         .fold(0., f32::max);
-    // Fold very long chains into reading-order bands. Short chains stay intact.
-    let bands = ((w / ((h + 4. * GAP_Y) * ASPECT)).sqrt().round() as usize)
-        .clamp(1, (lanes.len() / 4).max(1));
+    // Include the band gap, plus room for port alignment on long chains.
+    // A compact four-lane chain can already fit in two legible rows.
+    let band_height = h + if lanes.len() < 8 { 2. } else { 4. } * GAP_Y;
+    let bands =
+        ((w / (band_height * ASPECT)).sqrt().round() as usize).clamp(1, (lanes.len() / 2).max(1));
     let per_band = lanes.len().div_ceil(bands);
     let (mut widest, mut top) = (0_f32, 0.);
     for (band, columns) in lanes.chunks_mut(per_band).enumerate() {
@@ -208,6 +210,10 @@ fn place_component(nodes: &[usize], graph: &mut [Vertex], cards: &mut [Rect]) ->
             .fold(f32::INFINITY, f32::min);
         let mut bottom = top;
         for &i in columns.iter().flatten() {
+            // Keep the end of one band next to the start of the next one.
+            if band % 2 == 1 {
+                cards[i].x = x - GAP_X - cards[i].x - cards[i].w;
+            }
             cards[i].y += top - min_y;
             bottom = bottom.max(cards[i].y + cards[i].h);
         }

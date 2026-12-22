@@ -237,3 +237,78 @@ fn optional_self_join_with_quoted_names_executes_in_sqlite() {
     rows.sort();
     assert_eq!(rows, [(1, None), (2, Some(1))]);
 }
+
+fn draft_saved(pos: Option<(f32, f32)>) -> SavedDiagram {
+    use super::draft::{Draft, DraftColumn, DraftLink, DraftTable, NodeRef};
+    let column = |name: &str, primary, not_null| DraftColumn {
+        name: name.into(),
+        ty: "int".into(),
+        primary,
+        not_null,
+        ..Default::default()
+    };
+    SavedDiagram {
+        draft: Draft {
+            tables: vec![DraftTable {
+                id: 1,
+                schema: "app".into(),
+                name: "orders".into(),
+                columns: vec![column("id", true, true), column("item_id", false, false)],
+                pos,
+            }],
+            links: vec![DraftLink {
+                id: 2,
+                from: NodeRef::Draft(1),
+                from_column: "item_id".into(),
+                to: NodeRef::Catalog(TableId::new("app", "items")),
+                to_column: "tenant".into(),
+                on_delete: String::new(),
+            }],
+            next_id: 2,
+        },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn draft_tables_and_links_are_merged_into_the_scene() {
+    let scene = Scene::new(fixture(), &draft_saved(Some((1500., 900.))));
+    assert_eq!(scene.catalog_nodes, 3);
+    assert_eq!(scene.graph.nodes.len(), 4);
+    assert_eq!(scene.graph.edges.len(), 2);
+    assert!(scene.cards[3].draft && scene.cards[3].visible == [0, 1]);
+    assert!(!scene.cards[0].draft);
+    assert_eq!(scene.draft_index(3), Some(0));
+    assert_eq!(scene.draft_index(0), None);
+    assert!(scene.is_draft(3) && !scene.is_draft(2));
+    assert_eq!(scene.link_index(0), None);
+    assert_eq!(scene.link_index(1), Some(0));
+    assert_eq!(scene.link_index(2), None);
+    let edge = &scene.graph.edges[1];
+    assert_eq!((edge.from, edge.to), (3, 0));
+    assert_eq!(edge.columns, [("item_id".into(), "tenant".into())]);
+    assert!(edge.optional);
+    assert_eq!(scene.catalog.edges.len(), 1);
+    assert_eq!((scene.nodes[3].x, scene.nodes[3].y), (1500., 900.));
+    assert_eq!(scene.find("orders"), [Hit::Table(3)]);
+    assert_eq!(scene.find("APP.ORDERS.ITEM_ID"), [Hit::Column(3, 1)]);
+    let row = scene.cards[3].row_y(Some(1));
+    let r = scene.nodes[3];
+    assert_eq!(
+        scene.hit((r.x + 72., r.y + row), 1.),
+        Some(Hit::Column(3, 1))
+    );
+}
+
+#[test]
+fn draft_tables_without_a_position_are_placed_clear_of_other_cards() {
+    let scene = Scene::new(fixture(), &draft_saved(None));
+    let r = scene.nodes[3];
+    for (i, other) in scene.nodes.iter().enumerate() {
+        if i != 3 {
+            assert!(!other.overlaps(r), "draft overlaps card {i}");
+        }
+    }
+    assert!(scene.world.contains(r.center()));
+    assert!(scene.world.x <= 1500. || scene.world.y <= 900.);
+}

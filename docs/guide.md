@@ -87,6 +87,10 @@ For PostgreSQL enums and MySQL or MariaDB `ENUM` columns, double-click a cell an
 
 In **Objects**, right-click the target below or its **Tables** folder and choose **Create table**. Add columns, defaults, keys, foreign keys, checks and indexes. The SQL preview changes as you work. Choose **Review SQL**, check the database and statements, then click **Create table**.
 
+Choose **Create table in designer** to work in a tab. Type the table name, choose **Add ID** for an auto-incrementing primary key and use **Add column** for the other fields. Open **Indexes** to choose the columns of each index in order. Check **SQL preview** before you click **Create table**.
+
+[![A new SQLite table in the designer with a live CREATE TABLE preview](screenshots/table-designer-new.png)](screenshots/table-designer-new.png)
+
 | Engine | Where to start | Options |
 | --- | --- | --- |
 | SQLite | Connection or `main` | `STRICT`, `WITHOUT ROWID`, `AUTOINCREMENT` and partial indexes |
@@ -114,6 +118,12 @@ Try exporting the SQLite demo schema to Prisma to see both sides of the relation
 
 In the demo, right-click `main.orders` and choose **Modify table**. Add a `status` column of type `TEXT`, enter `'pending'` as its default and check **Required (NOT NULL)**. Add an index named `idx_orders_status` and select `status`. Click **Review SQL** to compare the changes with the current table. **Apply changes** runs the statements and reloads the open table.
 
+Choose **Open in table designer** to edit the same table in a tab. The **Columns** and **Indexes** grids share one draft. Drag the divider to resize **SQL preview** or click its heading to collapse it. Expand **Warnings** to review dependencies before applying the changes. You can switch tabs without losing the draft. Closing a changed tab asks before discarding it.
+
+| Columns | Indexes |
+| --- | --- |
+| [![Adding a column to customers](screenshots/table-designer-existing.png)](screenshots/table-designer-existing.png) | [![Choosing the columns of an index](screenshots/table-designer-indexes.png)](screenshots/table-designer-indexes.png) |
+
 On the five engines listed in the table designer section you can rename tables, add or drop indexes, and add, rename or drop columns. Select a column to see its indexes. SQLite uses native operations and disables changes that require rebuilding the table. MySQL and MariaDB combine the changes into one `ALTER TABLE` statement.
 
 DB Hero checks the table definition again before applying your changes. If another client changed it, copy the draft SQL and reopen the editor to review the new structure.
@@ -135,6 +145,23 @@ Right-click a database, schema or table in **Objects** and choose **ER diagram**
 - Select a line to see the constraint and column pairs. Click **JOIN** to draft a query in a new console. Check it before pressing **Ctrl+Enter**.
 - Search for a table or column with **Ctrl+F**. Press **Enter** to step through matches. Double-click a table to open its rows.
 - Drag tables or the background, scroll to zoom and press **0** to fit the diagram. **Keys only** hides fields outside primary and foreign keys. **SVG** exports the whole diagram with the current layout and field visibility.
+
+### Design tables on a diagram
+
+You can add new tables to a diagram and link them to each other or to existing catalog tables, then create them in one step.
+
+1. Choose **New table**. Select the [card marked *draft*](screenshots/er-inspector.png) to edit the schema, table name and columns in the right panel. Set each column's name, type and default, then choose **PK**, **NOT NULL** or **Auto** as needed. Closing the panel keeps the draft. The delete action is in the footer.
+2. Click the [type selector](screenshots/er-column-types.png) under a column name. Pick a type for the current database or narrow the list by typing. For a custom declaration such as `varchar(120)`, type it in the search box and choose **Use “varchar(120)”**. Press **Esc** to keep the previous value.
+3. Choose **Create relationship**. Click the foreign key column in the draft and then the column it references. The target can belong to an existing table or a draft, including the same table. Press **Esc** to cancel. Select a draft relationship to change **ON DELETE** or remove the link.
+4. Open **SQL preview** to inspect the `CREATE TABLE` statements in dependency order. The preview flags incomplete names, duplicates and cycles. Use **Copy SQL** to save the script or **Create tables** to run it. DB Hero refreshes the catalog and removes the created drafts.
+
+| Draft and SQL preview | Foreign key |
+| --- | --- |
+| [![Editing the shipments draft alongside the generated SQL](screenshots/er-table-draft.png)](screenshots/er-table-draft.png) | [![Selecting the link from shipments to orders to inspect ON DELETE](screenshots/er-relationship.png)](screenshots/er-relationship.png) |
+
+Use the [controls in the lower left of the canvas](screenshots/er-model.png) to show only keys, arrange tables, adjust zoom or fit the diagram in the available space. The [light theme example](screenshots/er-designer-light.png) shows the same draft with Russian labels.
+
+Draft tables, links and their positions are stored with the diagram tab and restored together with the workspace. If creation fails partway, the tables already created are removed from the draft and the error is shown; the remaining drafts can be fixed and created again.
 
 The diagram reads catalog metadata on demand. A tab keeps your layout and reloads the relationships when you reopen it. Each diagram has a limit of 120 tables, 8,192 columns and 4,096 relationships. If the catalog is larger, search for a table by its exact name or open it from **Objects** to see its immediate neighbors.
 
@@ -292,7 +319,15 @@ Leave **Database** blank to use the login's default database. On Windows, choose
 
 Right-click a table, view or routine in **Objects** and choose **Open script in new console** to inspect its definition. DB Hero leaves the script in the editor for review. Your account needs access to the definition.
 
-Choose **Plan → Estimated plan** to inspect a batch without executing it. **Actual plan** runs the batch after confirmation, including any writes. Both views let you inspect individual operations and copy the plan XML.
+#### Execution plans
+
+Select one batch in a SQL Server console, or leave the cursor in the query. Choose **Plan → Estimated plan** to inspect it without execution. **Plan → Actual plan** asks for confirmation, then runs the batch in the console session, including any writes. Omit `GO` and manual `SHOWPLAN` commands. Your login needs [SHOWPLAN permission](https://learn.microsoft.com/en-us/sql/relational-databases/performance/save-an-execution-plan-in-xml-format) on the databases the query references.
+
+In **Graph**, follow the arrows from inputs on the right to the result on the left. Click an operator to inspect its object, row estimates and runtime counters. **Warnings** jumps to the next affected operator. Query-level warnings appear on the root. Drag the background to pan, scroll to zoom, or use **Fit diagram to window**.
+
+Switch to **Tree** to compare operators in columns. Both views keep the selected operator. **XML** copies the source plan. **Result** returns to the previous result grid.
+
+To inspect a saved plan, press **Ctrl+O** (**⌘O** on macOS) and choose a `.sqlplan` file in UTF-8 or UTF-16, up to 32 MiB. This works from the SQLite demo as well. The file opens in a read-only tab. DB Hero does not execute its SQL or include the plan in tab recovery.
 
 ### Choose a schema
 

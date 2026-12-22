@@ -18,7 +18,7 @@ impl Drop for Job {
 }
 impl Document {
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.output.writing()
+        self.job.is_some() || self.output.writing() || self.designer().is_some_and(|d| d.applying)
     }
 }
 

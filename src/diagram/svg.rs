@@ -129,6 +129,7 @@ fn encode(scene: &Scene, p: Palette) -> String {
         zoom: 1.,
         selected: None,
         hover: None,
+        linking: None,
         matches: &[],
     }
     .draw(&mut svg, scene);

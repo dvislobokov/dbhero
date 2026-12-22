@@ -372,3 +372,129 @@ fn invalid_originals_locked_fields_and_duplicate_names_fail_closed() {
         assert!(draft.preview().is_err());
     }
 }
+
+fn pk_draft(dialect: Dialect, name: &str, columns: &[&str]) -> Draft {
+    let schema = if dialect == Sqlite {
+        "main"
+    } else {
+        "workbench"
+    };
+    let mut snapshot = Snapshot::new(dialect, &TableId::new(schema, "orders"), true);
+    snapshot.can_primary = dialect != Sqlite;
+    snapshot.columns = vec![
+        Column {
+            name: "id".into(),
+            data_type: "int".into(),
+            not_null: true,
+            primary: true,
+            can_rename: true,
+            can_drop: true,
+            can_modify: dialect != Sqlite,
+            can_default: dialect != Sqlite,
+            ..Default::default()
+        },
+        Column {
+            name: "code".into(),
+            data_type: if dialect == Ms {
+                "nvarchar(20)".into()
+            } else if dialect == Sqlite {
+                "TEXT".into()
+            } else {
+                "text".into()
+            },
+            can_rename: true,
+            can_drop: true,
+            can_modify: dialect != Sqlite,
+            can_default: dialect != Sqlite,
+            ..Default::default()
+        },
+    ];
+    snapshot.primary_key = Some((
+        name.into(),
+        columns.iter().map(|c| (*c).to_owned()).collect(),
+    ));
+    let original = snapshot.finish();
+    Draft {
+        name: original.id.name.clone(),
+        columns: original.columns.clone(),
+        original,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn primary_key_changes_are_table_constraints_per_dialect() -> Result<()> {
+    let mut pg = pk_draft(Pg, "orders_pkey", &["id"]);
+    pg.columns[1].primary = true;
+    let preview = pg.preview()?;
+    assert_eq!(preview.changes, 2);
+    assert!(
+        preview
+            .sql
+            .contains(r#"ALTER TABLE "workbench"."orders" DROP CONSTRAINT "orders_pkey";"#)
+    );
+    assert!(
+        preview
+            .sql
+            .contains(r#"ALTER TABLE "workbench"."orders" ADD PRIMARY KEY ("id", "code");"#)
+    );
+
+    let mut my = pk_draft(Mysql, "PRIMARY", &["id"]);
+    my.columns[1].primary = true;
+    let preview = my.preview()?;
+    assert_eq!(preview.changes, 2);
+    assert!(preview.sql.contains("DROP PRIMARY KEY"));
+    assert!(preview.sql.contains("ADD PRIMARY KEY (`id`, `code`)"));
+    assert!(preview.sql.starts_with("ALTER TABLE `workbench`.`orders`"));
+
+    let mut ms = pk_draft(Ms, "PK_orders", &["id"]);
+    ms.columns[1].primary = true;
+    let preview = ms.preview()?;
+    assert_eq!(preview.changes, 2);
+    assert!(
+        preview
+            .sql
+            .contains("ALTER TABLE [workbench].[orders] DROP CONSTRAINT [PK_orders];")
+    );
+    assert!(
+        preview.sql.contains(
+            "ALTER TABLE [workbench].[orders] ALTER COLUMN [code] NVARCHAR(20) NOT NULL;"
+        ),
+        "{}",
+        preview.sql
+    );
+    assert!(
+        preview
+            .sql
+            .contains("ALTER TABLE [workbench].[orders] ADD PRIMARY KEY ([id], [code]);")
+    );
+    Ok(())
+}
+
+#[test]
+fn dropping_and_removing_a_primary_key_column_is_allowed_only_when_supported() -> Result<()> {
+    let mut pg = pk_draft(Pg, "orders_pkey", &["id"]);
+    pg.columns.remove(0);
+    let preview = pg.preview()?;
+    assert!(preview.destructive);
+    assert!(
+        preview
+            .sql
+            .contains(r#"ALTER TABLE "workbench"."orders" DROP CONSTRAINT "orders_pkey";"#)
+    );
+    assert!(
+        preview
+            .sql
+            .contains(r#"ALTER TABLE "workbench"."orders" DROP COLUMN "id";"#)
+    );
+
+    let mut sqlite = pk_draft(Sqlite, "", &["id"]);
+    sqlite.columns[1].primary = true;
+    assert!(sqlite.preview().is_err());
+
+    let mut unchanged = pk_draft(Pg, "orders_pkey", &["id"]);
+    assert!(!unchanged.changed());
+    unchanged.columns[0].not_null = true;
+    assert!(unchanged.preview()?.sql.is_empty());
+    Ok(())
+}

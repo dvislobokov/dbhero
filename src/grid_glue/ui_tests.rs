@@ -69,6 +69,38 @@ fn set_input(input: &Entity<InputState>, value: &str, cx: &mut VisualTestContext
 }
 
 #[gpui::test]
+fn sql_server_plan_and_results_stay_in_the_same_console(cx: &mut TestAppContext) {
+    use dbhero_grid::explain::{PlanState, mssql};
+    let (view, cx) = setup(cx, "");
+    let grid = view.read_with(cx, |s, _| s.doc().output.grid.clone());
+    let xml = r#"<ShowPlanXML><QueryPlan><RelOp PhysicalOp="Index Seek" EstimateRows="4"/></QueryPlan></ShowPlanXML>"#;
+    let parsed = mssql::parse(vec![xml.to_owned()], "SELECT 1".into()).unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |s, cx| {
+            let panel = &mut s.doc_mut().output.plan;
+            panel.state = PlanState::Ready(parsed);
+            panel.visible = true;
+            cx.notify();
+        })
+    });
+    settle(cx);
+    click("plan-operator-0", cx);
+    click("show-result", cx);
+    view.read_with(cx, |s, _| {
+        assert_eq!(s.docs.len(), 1);
+        assert!(s.doc().is_sql());
+        assert!(!s.doc().output.plan.visible);
+        assert!(std::sync::Arc::ptr_eq(&s.doc().output.grid, &grid));
+    });
+    click("show-plan", cx);
+    view.read_with(cx, |s, _| {
+        assert!(s.doc().output.plan.visible);
+        assert_eq!(s.doc().output.plan.selected, Some(0));
+        assert!(s.doc().session_status().is_none());
+    });
+}
+
+#[gpui::test]
 fn complete_mongo_document_opens_the_json_viewer(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, "customers");
     cx.update(|w, cx| {

@@ -76,6 +76,16 @@ impl Workspace {
                         });
                     }));
                 }
+                if ms {
+                    let view = view.clone();
+                    menu = menu
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(tr::ms_plan_open()).on_click(move |_, w, cx| {
+                                let _ = view.update(cx, |s, cx| s.open_files(false, w, cx));
+                            }),
+                        );
+                }
                 menu
             })
     }
