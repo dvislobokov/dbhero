@@ -26,6 +26,7 @@ enum Action {
     Definition,
     Connections,
     Close,
+    RemoveConnection,
     Reload,
     Data,
     Structure,
@@ -171,6 +172,7 @@ impl Shell {
         let workspace = self.sessions[s].view.downgrade();
         let revision = self.sessions[s].view.read(cx).catalog.revision;
         let self_active = s == self.active;
+        let removable = self.sessions[s].profile.is_some();
         let searching = !self.tree.query.is_empty();
         move |mut menu, _, cx| {
             let Some(view) = workspace.upgrade() else {
@@ -582,6 +584,9 @@ impl Shell {
                     .separator()
                     .item(item(tr::manage_connections(), Connections))
                     .item(item(tr::disconnect(), Close));
+                if removable {
+                    menu = menu.item(item(tr::remove_connection(), RemoveConnection));
+                }
             }
             menu
         }
@@ -682,7 +687,7 @@ impl Shell {
                     .view
                     .update(cx, |v, cx| v.open_monitor(None, w, cx))
             }
-            Connections => self.manage(crate::connect::Start::Saved, w, cx),
+            Connections => self.manage(crate::connect::Start::Connections, w, cx),
             Script(copy) => {
                 self.select(s, w, cx);
                 self.sessions[s].view.update(cx, |v, cx| match node {
@@ -754,6 +759,11 @@ impl Shell {
                 })
             }
             Close => self.close(s, w, cx),
+            RemoveConnection => {
+                if let Some(id) = self.sessions[s].profile {
+                    self.remove_connection(id, w, cx);
+                }
+            }
             Reload => self.sessions[s]
                 .view
                 .update(cx, |v, cx| v.refresh_catalog(cx)),

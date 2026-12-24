@@ -33,6 +33,8 @@ impl Workspace {
 
 pub enum ManagerEvent {
     Close,
+    Activate(uuid::Uuid),
+    Remove(uuid::Uuid),
     Connected(String, Entity<Workspace>, Option<uuid::Uuid>),
 }
 impl EventEmitter<ManagerEvent> for Manager {}
@@ -50,6 +52,7 @@ struct Session {
 pub struct Shell {
     sessions: Vec<Session>,
     saved: saved::SavedConnections,
+    store: profiles::Store,
     active: usize,
     manager: Option<Entity<Manager>>,
     designer: Option<Entity<designer::Designer>>,
@@ -63,7 +66,11 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let loaded = settings::Preferences::load();
+        Self::open(profiles::Store::default(), w, cx)
+    }
+
+    fn open(store: profiles::Store, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let loaded = settings::Preferences::load(&store);
         let settings_unreadable = loaded.is_err();
         if settings_unreadable {
             tracing::warn!("Could not read settings.json");
@@ -71,18 +78,17 @@ impl Shell {
         let preferences = loaded.unwrap_or_default();
         preferences.apply(cx);
         dbhero_ui::apply_backdrop(preferences.surface(), w, cx);
-        let mut shell = Self::empty(preferences, settings_unreadable, w, cx);
+        let mut shell = Self::empty(store, preferences, settings_unreadable, w, cx);
         shell.demo(w, cx);
-        if preferences.show_saved_connections {
-            shell.reload_saved(cx);
-            if !shell.saved.visible.is_empty() {
-                shell.set_connection_open(0, false, cx);
-            }
+        shell.reload_saved(cx);
+        if !shell.saved.visible.is_empty() {
+            shell.set_connection_open(0, false, cx);
         }
         shell
     }
 
     fn empty(
+        store: profiles::Store,
         preferences: Preferences,
         settings_unreadable: bool,
         w: &mut Window,
@@ -91,6 +97,7 @@ impl Shell {
         Self {
             sessions: vec![],
             saved: Default::default(),
+            store,
             active: 0,
             manager: None,
             designer: None,
@@ -105,7 +112,7 @@ impl Shell {
     fn demo(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let src = Source::demo();
         let tables = catalog::Prepared::new(&src, src.catalog().expect("Схема демобазы"));
-        let history = history::History::load(&src);
+        let history = history::History::load(&src, &self.store);
         let label = src.label();
         let view = cx.new(|cx| Workspace::new(src, tables, history, self.preferences.light, w, cx));
         self.add(label, view, None, w, cx)
@@ -140,7 +147,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> usize {
         let subscription = cx.subscribe_in(&view, w, |s, _, _: &OpenConnections, w, cx| {
-            s.manage(connect::Start::Saved, w, cx)
+            s.manage(connect::Start::Connections, w, cx)
         });
         let request = cx.subscribe_in(&view, w, |s, _, event: &ShellRequest, w, cx| {
             match event.0 {
@@ -288,8 +295,14 @@ impl Shell {
         .detach();
         false
     }
-    fn close(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let id = self.sessions[index].view.entity_id();
+    // Disconnecting and removing a connection must protect the same child workspaces.
+    fn disconnect_notice(
+        &self,
+        id: EntityId,
+        notice: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let docs = || {
             self.sessions
                 .iter()
@@ -304,7 +317,7 @@ impl Shell {
                 &[tr::back()],
                 cx,
             );
-            return;
+            return None;
         }
         let pending = docs().any(|d| d.output.pending_edits());
         let transaction = docs().any(Document::transaction_open);
@@ -315,17 +328,42 @@ impl Shell {
         let message = if !saved {
             tr::disconnect_unsaved()
         } else {
-            tr::disconnect_notice()
+            notice
         };
         let message = if pending {
             format!("{message} {}", tr::edit_unsaved())
         } else {
             message.to_owned()
         };
-        let message = if transaction {
+        Some(if transaction {
             format!("{message} {}", tr::console_discard_detail())
         } else {
             message
+        })
+    }
+
+    fn disconnect(&mut self, id: EntityId, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.sessions.iter().position(|v| v.view.entity_id() == id) {
+            let active = self.sessions[self.active].view.entity_id();
+            self.sessions.retain(|v| !v.belongs_to(id));
+            self.reindex(cx);
+            if self.sessions.is_empty() {
+                self.demo(w, cx);
+            } else {
+                let next = self
+                    .sessions
+                    .iter()
+                    .position(|v| v.view.entity_id() == active)
+                    .unwrap_or(i.min(self.sessions.len() - 1));
+                self.select(next, w, cx);
+            }
+        }
+    }
+
+    fn close(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let id = self.sessions[index].view.entity_id();
+        let Some(message) = self.disconnect_notice(id, tr::disconnect_notice(), w, cx) else {
+            return;
         };
         let reply = w.prompt(
             PromptLevel::Warning,
@@ -336,25 +374,7 @@ impl Shell {
         );
         cx.spawn_in(w, async move |this, cx| {
             if matches!(reply.await, Ok(1)) {
-                let _ = cx.update(|w, cx| {
-                    this.update(cx, |s, cx| {
-                        if let Some(i) = s.sessions.iter().position(|v| v.view.entity_id() == id) {
-                            let active = s.sessions[s.active].view.entity_id();
-                            s.sessions.retain(|v| !v.belongs_to(id));
-                            s.reindex(cx);
-                            if s.sessions.is_empty() {
-                                s.demo(w, cx);
-                            } else {
-                                let next = s
-                                    .sessions
-                                    .iter()
-                                    .position(|v| v.view.entity_id() == active)
-                                    .unwrap_or(i.min(s.sessions.len() - 1));
-                                s.select(next, w, cx);
-                            }
-                        }
-                    })
-                });
+                let _ = cx.update(|w, cx| this.update(cx, |s, cx| s.disconnect(id, w, cx)));
             }
         })
         .detach()
@@ -421,20 +441,45 @@ impl Shell {
         self.sessions[self.active]
             .view
             .update(cx, |v, cx| v.dismiss_completion(cx));
-        let dialog = cx.new(|cx| Manager::new(start, self.preferences.light, w, cx));
+        let (choices, open) = match start {
+            connect::Start::New => (vec![], Default::default()),
+            connect::Start::Connections => {
+                self.reload_saved(cx);
+                (
+                    self.saved.choices(),
+                    self.sessions.iter().filter_map(|s| s.profile).collect(),
+                )
+            }
+        };
+        let dialog = cx.new(|cx| {
+            Manager::new(
+                choices,
+                open,
+                self.store.clone(),
+                self.preferences.light,
+                w,
+                cx,
+            )
+        });
         cx.subscribe_in(&dialog, w, move |s, sender, event: &ManagerEvent, w, cx| {
             if s.manager.as_ref() != Some(sender) {
+                return;
+            }
+            if let ManagerEvent::Remove(id) = event {
+                s.remove_connection(*id, w, cx);
                 return;
             }
             let manager = s.manager.take().unwrap();
             let p = Palette::new(s.preferences.light);
             s.dialogs
                 .close(cx, move |_| Self::manager_panel(&manager, p));
-            if s.preferences.show_saved_connections {
-                s.reload_saved(cx);
-            }
+            s.reload_saved(cx);
             if let ManagerEvent::Connected(name, view, profile) = event {
                 s.add(name.clone(), view.clone(), *profile, w, cx);
+            } else if let ManagerEvent::Activate(id) = event
+                && let Some(i) = s.sessions.iter().position(|v| v.profile == Some(*id))
+            {
+                s.select(i, w, cx);
             } else if let Some(focus) = &previous {
                 w.focus(focus);
             } else {

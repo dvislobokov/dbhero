@@ -14,7 +14,6 @@ pub(super) enum Tab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
     Locale,
-    SavedConnections,
     Theme,
     Motion,
     Panels,
@@ -88,7 +87,7 @@ impl Tab {
         use Field::*;
         match self {
             Self::General => vec![
-                (tr::grid_interface(), &[Locale, SavedConnections]),
+                (tr::grid_interface(), &[Locale]),
                 (tr::history(), &[History]),
             ],
             Self::Appearance => vec![
@@ -134,7 +133,6 @@ impl Tab {
         match self {
             Self::General => {
                 prefs.language = base.language;
-                prefs.show_saved_connections = base.show_saved_connections;
                 prefs.history_size = base.history_size;
             }
             Self::Appearance => {
@@ -189,7 +187,6 @@ impl Field {
         use Field::*;
         match self {
             Locale => tr::language(),
-            SavedConnections => tr::show_saved_connections(),
             Theme => tr::theme(),
             Motion => tr::style_motion(),
             Panels => tr::style_panels(),
@@ -228,7 +225,6 @@ impl Field {
         use Field::*;
         Some(match self {
             Theme => tr::grid_theme_note(),
-            SavedConnections => tr::show_saved_connections_note(),
             Motion => tr::style_motion_note(),
             History => tr::runs_note(),
             PageSize => tr::page_new_query(),
@@ -246,9 +242,6 @@ impl Field {
         use Field::*;
         match self {
             Locale => "language english русский английский язык",
-            SavedConnections => {
-                "profiles startup database tree профили запуск подключения дерево объектов"
-            }
             Theme => "theme dark light тёмная темная светлая тема",
             Motion => {
                 "animations motion effects transitions dialogs menus анимации движение эффекты переходы окна меню плавность"
@@ -318,8 +311,8 @@ mod tests {
         assert!(Tab::Behavior.matches("primary key"));
         assert!(Tab::Formats.matches("utc"));
         assert!(Tab::Values.matches("логические"));
-        assert!(Tab::General.matches("профили"));
-        assert!(Tab::General.matches("profiles startup"));
+        assert!(Tab::General.matches("история запросы"));
+        assert!(Tab::General.matches("history sql"));
         assert!(!Tab::General.matches("null"));
         assert!(!Tab::ALL.into_iter().any(|tab| tab.matches("zzz-unknown")));
     }
@@ -327,7 +320,7 @@ mod tests {
     fn reset_changes_only_the_chosen_group() {
         let mut p = Preferences {
             page_size: 444,
-            show_saved_connections: true,
+            history_size: 100,
             compact: true,
             light: true,
             ..Default::default()
@@ -338,8 +331,8 @@ mod tests {
         assert_eq!(p.page_size, dbhero_engine::LIMIT);
         assert!(!p.compact && !p.grid.pager_bottom);
         assert!(p.light && p.grid.read_only);
-        assert!(p.show_saved_connections);
+        assert_eq!(p.history_size, 100);
         Tab::General.reset(&mut p);
-        assert!(!p.show_saved_connections);
+        assert_eq!(p.history_size, Preferences::default().history_size);
     }
 }

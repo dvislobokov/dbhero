@@ -1,4 +1,4 @@
-use super::{Database, File, Manager, Port, Profile, Root, Settings, Source, Start, Tls, User};
+use super::{Database, File, Manager, Port, Profile, Root, Settings, Source, Tls, User};
 use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 
 fn setup(cx: &mut TestAppContext) -> (Entity<Manager>, &mut VisualTestContext) {
@@ -16,10 +16,14 @@ fn window_with_profiles(
     let mut manager = None;
     let (_, cx) = cx.add_window_view(|w, cx| {
         let view = cx.new(|cx| {
-            let mut view = Manager::new(Start::New, false, w, cx);
-            assert!(view.profiles.is_empty());
-            view.profiles = profiles;
-            view
+            Manager::new(
+                profiles,
+                Default::default(),
+                Default::default(),
+                false,
+                w,
+                cx,
+            )
         });
         manager = Some(view.clone());
         Root::new(view, w, cx)

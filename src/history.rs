@@ -521,13 +521,10 @@ impl History {
         }
     }
 
-    pub fn load(source: &Source) -> Self {
-        let loaded = profiles::path().and_then(|path| {
-            Store::open(
-                path.with_file_name("workspaces")
-                    .join(format!("{}.json", source_key(source))),
-            )
-        });
+    pub fn load(source: &Source, config: &profiles::Store) -> Self {
+        let loaded = config
+            .file("workspaces")
+            .and_then(|path| Store::open(path.join(format!("{}.json", source_key(source)))));
         match loaded {
             Ok((store, initial)) => Self {
                 store: Some(Arc::new(store)),

@@ -8,6 +8,7 @@ use gpui_component::input::InputEvent;
 use postgres::config::ChannelBinding;
 use profiles::{Binding, Client, Profile, Secrets, Settings};
 use shell::ManagerEvent;
+use std::collections::HashSet;
 #[cfg(all(test, feature = "ui-tests"))]
 mod tests;
 
@@ -385,7 +386,7 @@ impl Form {
 
 pub(super) enum Start {
     New,
-    Saved,
+    Connections,
 }
 
 pub(super) struct Manager {
@@ -393,31 +394,32 @@ pub(super) struct Manager {
     busy: bool,
     light: bool,
     profiles: Vec<Profile>,
+    open: HashSet<uuid::Uuid>,
+    store: profiles::Store,
     editing: Option<uuid::Uuid>,
-    remember: bool,
 }
 
 impl Manager {
-    pub(super) fn new(start: Start, light: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut form = Form::new(w, cx);
-        let profiles = match start {
-            Start::New => vec![],
-            Start::Saved => profiles::list().unwrap_or_else(|e| {
-                form.message = e.to_string();
-                form.error = true;
-                vec![]
-            }),
-        };
+    pub(super) fn new(
+        profiles: Vec<Profile>,
+        open: HashSet<uuid::Uuid>,
+        store: profiles::Store,
+        light: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let form = Form::new(w, cx);
         if profiles.is_empty() {
             form.field(Name).update(cx, |input, cx| input.focus(w, cx));
         }
         Self {
             form,
             profiles,
+            open,
+            store,
             busy: false,
             light,
             editing: None,
-            remember: true,
         }
     }
     pub(super) fn dismiss(&self, cx: &mut Context<Self>) {
@@ -439,10 +441,18 @@ impl Manager {
         if self.busy {
             return;
         }
+        let Some(profile) = self.profiles.get(i) else {
+            return;
+        };
+        let id = profile.id;
+        if self.open.contains(&id) {
+            cx.emit(ManagerEvent::Activate(id));
+            return;
+        }
         self.busy = true;
         self.form.error = false;
-        self.form.message = tr::reading_profile().into();
-        let profile = self.profiles[i].clone();
+        self.form.message = tr::reading_connection().into();
+        let profile = profile.clone();
         let read = cx.background_executor().spawn(async move {
             let secrets = profile.read_secrets();
             (profile, secrets)
@@ -453,7 +463,6 @@ impl Manager {
                 this.update(cx, |s, cx| {
                     s.busy = false;
                     s.editing = Some(profile.id);
-                    s.remember = true;
                     let mut error = None;
                     s.form = Form::from_profile(
                         &profile,
@@ -467,59 +476,6 @@ impl Manager {
                     if let Some(message) = error {
                         s.form.message = message;
                         s.form.error = true;
-                    }
-                    cx.notify()
-                })
-            });
-        })
-        .detach();
-        cx.notify()
-    }
-    fn delete(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let Some(profile) = self
-            .profiles
-            .iter()
-            .find(|p| Some(p.id) == self.editing)
-            .cloned()
-        else {
-            return;
-        };
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            tr::delete_question(),
-            Some(tr::delete_notice()),
-            &[tr::delete(), tr::cancel()],
-            cx,
-        );
-        self.busy = true;
-        cx.spawn_in(w, async move |this, cx| {
-            let id = profile.id;
-            let result = if matches!(answer.await, Ok(0)) {
-                Some(
-                    cx.background_executor()
-                        .spawn(async move { profile.delete() })
-                        .await,
-                )
-            } else {
-                None
-            };
-            let _ = cx.update(|w, cx| {
-                this.update(cx, |s, cx| {
-                    s.busy = false;
-                    match result {
-                        Some(Ok(())) => {
-                            s.profiles.retain(|p| p.id != id);
-                            s.editing = None;
-                            s.form = Form::new(w, cx);
-                        }
-                        Some(Err(e)) => {
-                            s.form.error = true;
-                            s.form.message = e.to_string();
-                        }
-                        None => (),
                     }
                     cx.notify()
                 })
@@ -629,9 +585,9 @@ impl Manager {
         self.busy = true;
         self.form.error = false;
         self.form.message = tr::testing().into();
-        let remember = self.remember;
         let editing = self.editing;
-        let saved_id = draft.as_ref().filter(|_| remember).map(|(p, _)| p.id);
+        let store = self.store.clone();
+        let saved_id = draft.as_ref().map(|(p, _)| p.id);
         let task = cx.background_executor().spawn(async move {
             let src = match &draft {
                 Some((profile, secrets)) => profile.prepare(secrets)?,
@@ -653,9 +609,7 @@ impl Manager {
             let prepared = catalog::Prepared::open(&src, &dbhero_engine::Cancel::default())?;
             let text = if apply {
                 if let Some((profile, secrets)) = draft {
-                    if remember {
-                        profile.save(secrets, editing)?;
-                    }
+                    store.save(&profile, secrets, editing)?;
                     profile.name
                 } else {
                     src.label()
@@ -664,7 +618,7 @@ impl Manager {
                 tr::connected_objects(prepared.tables.len())
             };
             let history = if apply {
-                history::History::load(&src)
+                history::History::load(&src, &store)
             } else {
                 history::History::default()
             };
@@ -724,6 +678,14 @@ impl Manager {
                                     .text_color(p.muted)
                                     .child(driver_name(profile.driver())),
                             )
+                            .when(s.open.contains(&profile.id), |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.blue)
+                                        .child(tr::switch_connection()),
+                                )
+                            })
                             .child(glyph("right").text_color(p.muted))
                             .on_click(cx.listener(move |s, _, w, cx| s.select(i, w, cx)))
                     })
@@ -739,7 +701,7 @@ impl Manager {
             .child(
                 row()
                     .gap_3()
-                    .child(bold(tr::saved_profiles()).text_lg())
+                    .child(bold(tr::connections()).text_lg())
                     .child(div().flex_1())
                     .when(self.busy, |r| {
                         r.child(div().text_color(p.muted).child(self.form.message.clone()))
@@ -749,7 +711,14 @@ impl Manager {
                             .debug_selector(|| "connection-create".into())
                             .on_click(cx.listener(|s, _, w, cx| {
                                 if !s.busy {
-                                    *s = Self::new(Start::New, s.light, w, cx);
+                                    *s = Self::new(
+                                        vec![],
+                                        HashSet::new(),
+                                        s.store.clone(),
+                                        s.light,
+                                        w,
+                                        cx,
+                                    );
                                     cx.notify();
                                 }
                             })),
@@ -846,7 +815,6 @@ impl Render for Manager {
                                         // Switching drivers starts a new profile, never an edit.
                                         s.profiles.clear();
                                         s.editing = None;
-                                        s.remember = true;
                                     }
                                     s.form.driver = i;
                                     s.form.message.clear();
@@ -905,10 +873,9 @@ impl Render for Manager {
                                         .field(field)
                                         .update(cx, |v, cx| v.set_value(value, w, cx));
                                 }
-                                // Switching presets starts a new profile, never an edit.
+                                // Switching presets starts a new connection.
                                 s.profiles.clear();
                                 s.editing = None;
-                                s.remember = true;
                             }
                             s.form.message.clear();
                             cx.notify()
@@ -936,9 +903,16 @@ impl Render for Manager {
                     .child(div().flex_1())
                     .when(self.editing.is_some(), |d| {
                         d.child(
-                            p.button("delete-profile", "", tr::delete_profile())
+                            p.button("remove-connection", "trash", tr::remove_connection())
+                                .debug_selector(|| "connection-remove".into())
                                 .text_color(p.bad)
-                                .on_click(cx.listener(|s, _, w, cx| s.delete(w, cx))),
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if !s.busy
+                                        && let Some(id) = s.editing
+                                    {
+                                        cx.emit(ManagerEvent::Remove(id));
+                                    }
+                                })),
                         )
                     })
                     .child(
@@ -954,6 +928,12 @@ impl Render for Manager {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .when(key == File, |d| {
+                            d.debug_selector(|| "connection-file".into())
+                        })
+                        .when(key == Name, |d| {
+                            d.debug_selector(|| "connection-name".into())
+                        })
                         .child(Input::new(f.field(key)).disabled(self.busy)),
                 )
                 .when(matches!(key, File | Ca | Cert | Key | Pfx), |d| {
@@ -1302,35 +1282,18 @@ impl Render for Manager {
                     .pt_4()
                     .child(
                         p.button("test", "run", tr::test())
+                            .debug_selector(|| "connection-test".into())
                             .on_click(cx.listener(|s, _, w, cx| s.connect(false, w, cx))),
                     )
-                    .when(f.driver != 0, |d| {
-                        d.child(
-                            p.button(
-                                "remember",
-                                if self.remember { "check" } else { "time" },
-                                if self.remember {
-                                    tr::save_profile()
-                                } else {
-                                    tr::session_only()
-                                },
-                            )
-                            .when(self.remember, |d| d.text_color(p.blue))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if !s.busy {
-                                    s.remember = !s.remember;
-                                    cx.notify()
-                                }
-                            })),
-                        )
-                    })
                     .child(div().flex_1())
                     .child(
                         p.button("cancel", "", tr::cancel())
+                            .debug_selector(|| "connection-cancel".into())
                             .on_click(cx.listener(|s, _, _, cx| s.dismiss(cx))),
                     )
                     .child(
                         p.primary_button("connect", tr::connect())
+                            .debug_selector(|| "connection-connect".into())
                             .on_click(cx.listener(|s, _, w, cx| s.connect(true, w, cx))),
                     ),
             );

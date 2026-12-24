@@ -409,17 +409,14 @@ messages! {
     check_query_timeout => "Check the query timeout", "Проверьте тайм-аут запроса";
     check_keepalive => "Check the keepalive interval", "Проверьте интервал keepalive";
     driver_unavailable => "Driver unavailable", "Драйвер недоступен";
-    reading_profile => "Reading profile…", "Чтение профиля…";
-    delete_question => "Delete saved connection?", "Удалить сохранённое подключение?";
-    delete_notice => "The profile and credentials will be deleted. Open tabs will stay open.", "Профиль и данные входа будут удалены. Открытые вкладки останутся.";
+    reading_connection => "Reading connection settings…", "Чтение настроек подключения…";
+    delete_question(name) => "Remove “{name}” from DB Hero?", "Удалить подключение «{name}» из DB Hero?";
+    delete_notice => "DB Hero will remove the connection and its credentials. The database will remain intact.", "DB Hero удалит подключение и данные входа. Сама база данных останется без изменений.";
     delete => "Delete", "Удалить";
 
     testing => "Testing connection…", "Проверка соединения…";
     connected(detail) => "Connected · {detail}", "Подключено · {detail}";
     connected_objects(count) => "Connected · objects: {count}", "Соединение установлено · объектов {count}";
-    saved_profiles => "Saved", "Сохранённые";
-    show_saved_connections => "Show saved connections in Objects", "Показывать сохранённые подключения в «Объектах»";
-    show_saved_connections_note => "DB Hero connects only when you click a profile.", "DB Hero подключается к базе только при нажатии на профиль.";
     edit_connection => "Edit connection", "Изменить подключение";
     new_connection => "New connection", "Новое подключение";
     redis_database_index => "Database index", "Номер базы";
@@ -470,7 +467,10 @@ messages! {
     cql_scan => "Use a table tab to browse data. Run CQL in a console.", "Для просмотра откройте таблицу. Запускайте CQL в консоли.";
     cql_filter => "Enter a CQL value that matches the column type. Use the console for collection and null predicates.", "Введите значение CQL подходящего типа. Условия для коллекций и NULL задавайте в консоли.";
     clickhouse_connection => "Use the HTTP interface. HTTPS usually uses port 8443. For local HTTP, select disable under SSL / TLS to switch to 8123.", "Используйте интерфейс HTTP. Для HTTPS обычно нужен порт 8443. Для локального HTTP выберите disable на вкладке SSL / TLS, порт сменится на 8123.";
-    delete_profile => "Delete profile", "Удалить профиль";
+    remove_connection => "Remove connection", "Удалить подключение";
+    remove_open_notice => "The connection and its tabs will close.", "Подключение и его вкладки будут закрыты.";
+    removing_connection => "Removing…", "Удаление…";
+    remove_failed => "Could not remove the connection", "Не удалось удалить подключение";
     browse => "Browse", "Обзор";
     general => "General", "Основные";
     advanced => "Advanced", "Дополнительно";
@@ -521,8 +521,6 @@ messages! {
     send_sni => "Send server name (SNI)", "Передавать имя сервера (SNI)";
     sni_disabled => "Server name (SNI) disabled", "Имя сервера (SNI) отключено";
     test => "Test", "Проверить";
-    save_profile => "Save profile", "Сохранить профиль";
-    session_only => "Session only", "Только сеанс";
     connect => "Connect", "Подключиться";
 
     no_home => "Home directory not found", "Не найден домашний каталог";
@@ -534,11 +532,11 @@ messages! {
     unlock_vault => "Unlock the system keychain or enter your credentials again.", "Не удалось получить данные входа. Разблокируйте хранилище или введите их заново.";
     read_credentials => "Could not read credentials", "Невозможно прочитать данные входа";
     settings_changed => "Settings changed outside DB Hero. Enter your credentials again.", "Настройки изменились вне DB Hero. Введите данные входа заново.";
-    profile_exists => "Profile ID already in use", "Идентификатор профиля уже занят";
-    profile_changed => "Profile changed. Reopen connection settings.", "Профиль уже изменён. Откройте настройки заново.";
-    save_credentials => "Could not save credentials. Unlock the system keychain or choose “Session only”.", "Не удалось сохранить данные входа. Разблокируйте системное хранилище или выберите «Только сеанс».";
+    connection_exists => "Connection ID already in use", "Идентификатор подключения уже занят";
+    connection_changed => "Connection changed. Reopen connection settings.", "Подключение уже изменено. Откройте настройки заново.";
+    save_credentials => "Could not save credentials. Unlock the system keychain and try again.", "Не удалось сохранить данные входа. Разблокируйте системное хранилище и повторите попытку.";
     delete_credentials => "Could not delete credentials from the system keychain", "Не удалось удалить данные входа из системного хранилища";
-    profile_removed => "Profile already deleted", "Профиль уже удалён";
+    connection_removed => "Connection already removed", "Подключение уже удалено";
 
     columns => "Columns", "Столбцы";
     keys => "Keys", "Ключи";

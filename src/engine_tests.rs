@@ -283,7 +283,8 @@ fn restricted_object_catalog() -> Result<()> {
 #[test]
 #[ignore = "Requires db-hero-lab"]
 fn postgres_lab() {
-    let profile = crate::profiles::list()
+    let profile = crate::profiles::Store::default()
+        .list()
         .unwrap()
         .into_iter()
         .find(|item| item.name == "Стенд DB Hero")
@@ -380,7 +381,8 @@ fn pg_scopes_autocomplete() -> Result<()> {
 #[test]
 #[ignore = "Requires db-hero-lab"]
 fn postgres_lab_editor() {
-    let profile = crate::profiles::list()
+    let profile = crate::profiles::Store::default()
+        .list()
         .unwrap()
         .into_iter()
         .find(|p| p.name == "Стенд DB Hero")

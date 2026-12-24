@@ -14,7 +14,6 @@ use sections::Tab;
 #[serde(default)]
 pub(crate) struct Preferences {
     language: Language,
-    pub show_saved_connections: bool,
     pub light: bool,
     pub motion: bool,
     pub translucent: bool,
@@ -34,15 +33,15 @@ pub(crate) struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
+        let surface = dbhero_ui::SurfacePrefs::default();
         Self {
             language: Language::default(),
-            show_saved_connections: false,
-            light: false,
-            motion: true,
-            translucent: true,
-            editor_translucent: true,
-            translucency: 2,
-            blur: true,
+            light: surface.light,
+            motion: surface.motion,
+            translucent: surface.translucent,
+            editor_translucent: surface.editor_translucent,
+            translucency: surface.translucency,
+            blur: surface.blur,
             font_size: 15,
             compact: false,
             grid: GridOptions::default(),
@@ -62,8 +61,8 @@ impl Preferences {
     pub fn current(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or_default()
     }
-    pub(super) fn load() -> Result<Self> {
-        Self::read(&profiles::path()?.with_file_name("settings.json"))
+    pub(super) fn load(store: &profiles::Store) -> Result<Self> {
+        Self::read(&store.file("settings.json")?)
     }
 
     fn read(path: &Path) -> Result<Self> {
@@ -296,8 +295,10 @@ impl Shell {
             cx.notify();
             return;
         }
-        if let Err(e) =
-            profiles::path().and_then(|path| draft.write(&path.with_file_name("settings.json")))
+        if let Err(e) = self
+            .store
+            .file("settings.json")
+            .and_then(|path| draft.write(&path))
         {
             self.open_settings(w, cx);
             if let Some(dialog) = &mut self.settings {
@@ -312,9 +313,6 @@ impl Shell {
         self.settings_unreadable = false;
         self.preferences = draft;
         draft.apply(cx);
-        if draft.show_saved_connections != old.show_saved_connections {
-            self.reload_saved(cx);
-        }
         dbhero_ui::apply_backdrop(draft.surface(), w, cx);
         for session in &self.sessions {
             session.view.update(cx, |v, cx| {
@@ -389,7 +387,6 @@ mod tests {
         assert_eq!(Preferences::read(&path)?.language, Language::En);
         let prefs = Preferences {
             language: Language::Ru,
-            show_saved_connections: true,
             light: true,
             font_size: 19,
             compact: true,
@@ -403,6 +400,18 @@ mod tests {
         };
         prefs.write(&path)?;
         assert_eq!(Preferences::read(&path)?, prefs);
+        for old_value in [false, true] {
+            let mut legacy = serde_json::to_value(prefs)?;
+            legacy["show_saved_connections"] = old_value.into();
+            fs::write(&path, serde_json::to_vec(&legacy)?)?;
+            let restored = Preferences::read(&path)?;
+            assert_eq!(restored, prefs);
+            assert!(
+                serde_json::to_value(restored)?
+                    .get("show_saved_connections")
+                    .is_none()
+            );
+        }
         fs::write(&path, r#"{"language":"en"}"#)?;
         assert_eq!(
             Preferences::read(&path)?,
@@ -426,6 +435,31 @@ mod tests {
     }
 
     #[test]
+    fn appearance_keeps_explicit_values_until_reset() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let path = home.path().join("settings.json");
+        let defaults = dbhero_ui::SurfacePrefs::default();
+        let initial = Preferences::read(&path)?.surface();
+        assert_eq!(initial, defaults);
+        assert!(initial.motion);
+        let translucent = !cfg!(target_os = "linux");
+        assert_eq!(initial.translucent, translucent);
+        assert_eq!(initial.editor_translucent, translucent);
+        assert_eq!(initial.blur, translucent);
+        fs::write(
+            &path,
+            r#"{"motion":false,"translucent":true,"editor_translucent":true,"blur":true,"translucency":3,"font_size":18}"#,
+        )?;
+        let mut prefs = Preferences::read(&path)?;
+        assert!(!prefs.motion && prefs.translucent && prefs.editor_translucent && prefs.blur);
+        assert_eq!(prefs.translucency, 3);
+        super::Tab::Appearance.reset(&mut prefs);
+        assert_eq!(prefs.surface(), defaults);
+        assert_eq!(prefs.font_size, 18);
+        Ok(())
+    }
+
+    #[test]
     fn old_preferences_keep_sensible_styles_and_new_values_round_trip() -> Result<()> {
         use dbhero_grid::presentation::{DateStyle, EnterAction, Grouping, TimeZone};
         let tmp = tempfile::tempdir()?;
@@ -437,13 +471,15 @@ mod tests {
         let mut prefs = Preferences::read(&path)?;
         assert_eq!(prefs.language, Language::Ru);
         assert_eq!(prefs.page_size, 217);
-        assert!(
-            prefs.light
-                && prefs.motion
-                && prefs.blur
-                && prefs.translucent
-                && prefs.editor_translucent
+        assert_eq!(
+            prefs.surface(),
+            dbhero_ui::SurfacePrefs {
+                light: true,
+                ..Default::default()
+            }
         );
+        prefs.translucent = true;
+        prefs.editor_translucent = true;
         assert_eq!(
             (
                 prefs.surface().panel_alpha(),

@@ -16,10 +16,10 @@
   <a href="docs/screenshots/workspace.png"><img src="docs/screenshots/workspace.png" width="720" alt="DB Hero with the SQLite object tree, a SQL console and customer revenue by city"></a>
 </p>
 
-## New in [0.1.11](docs/releases/0.1.11.md)
+## New in [0.1.12](docs/releases/0.1.12.md)
 
-- **[SQL results](docs/guide.md#work-with-results)** reuse rows already in memory when you change the page size, even when cells contain large JSON documents.
-- **[PostgreSQL tables](docs/guide.md#browse-and-edit)** stream rows as you browse and export. You can keep a small page open and export the entire filtered table.
+- **[Connections](docs/guide.md#connecting-to-a-database)** stay in **Objects** after you disconnect or restart DB Hero. Click a connection to reopen it, or remove it when you no longer need it.
+- **[Linux appearance](docs/guide.md#settings)** now starts with opaque panels and an opaque SQL editor. Animations stay on. Your saved appearance settings still apply.
 
 ## Databases
 

@@ -65,12 +65,13 @@ impl Shell {
         let source = workspace.source.clone();
         let database = name.clone();
         let worker = cancel.clone();
+        let store = self.store.clone();
         let task = cx.background_executor().spawn(async move {
             worker.check()?;
             let source = source.in_database(&database)?;
             let catalog = catalog::Prepared::open(&source, &worker)?;
             worker.check()?;
-            let history = history::History::load(&source);
+            let history = history::History::load(&source, &store);
             Ok::<_, anyhow::Error>((source, catalog, history))
         });
         cx.spawn_in(w, async move |this, cx| {

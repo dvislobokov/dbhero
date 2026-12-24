@@ -352,7 +352,7 @@ mod tests {
             let view =
                 cx.new(|cx| Workspace::new(source, catalog, Default::default(), false, w, cx));
             let shell = cx.new(|cx| {
-                let mut s = Shell::empty(Default::default(), false, w, cx);
+                let mut s = Shell::empty(Default::default(), Default::default(), false, w, cx);
                 s.add("Demo".into(), view.clone(), None, w, cx);
                 s
             });

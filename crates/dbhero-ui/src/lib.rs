@@ -20,13 +20,14 @@ impl Global for SurfacePrefs {}
 
 impl Default for SurfacePrefs {
     fn default() -> Self {
+        let translucent = !cfg!(target_os = "linux");
         Self {
             light: false,
             motion: true,
-            translucent: true,
-            editor_translucent: true,
+            translucent,
+            editor_translucent: translucent,
             translucency: 2,
-            blur: true,
+            blur: translucent,
         }
     }
 }
@@ -561,6 +562,20 @@ mod tests {
     }
 
     #[test]
+    fn default_backdrop_keeps_animations_on_every_platform() {
+        let prefs = SurfacePrefs::default();
+        assert!(prefs.motion);
+        if cfg!(target_os = "linux") {
+            assert!(!prefs.translucent && !prefs.editor_translucent && !prefs.blur);
+            assert_eq!((prefs.panel_alpha(), prefs.editor_alpha()), (1., 1.));
+            assert_eq!(backdrop(prefs), WindowBackgroundAppearance::Opaque);
+        } else {
+            assert!(prefs.translucent && prefs.editor_translucent && prefs.blur);
+            assert_eq!(backdrop(prefs), WindowBackgroundAppearance::Blurred);
+        }
+    }
+
+    #[test]
     fn backdrop_follows_each_surface_and_blur_setting() {
         use WindowBackgroundAppearance::*;
         let mut p = SurfacePrefs::default();
@@ -587,7 +602,11 @@ mod tests {
 
     #[test]
     fn light_surfaces_remain_light_even_over_black() {
-        let mut p = SurfacePrefs::default();
+        let mut p = SurfacePrefs {
+            translucent: true,
+            editor_translucent: true,
+            ..Default::default()
+        };
         let light = Palette::new(true);
         let mut last = (1., 1.);
         for level in 1..=3 {

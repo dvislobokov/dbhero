@@ -1,6 +1,6 @@
 # DB Hero user guide
 
-[Overview](../README.md) · [Download](https://github.com/dvislobokov/dbhero/releases) · [Release notes](releases/0.1.11.md) · [Build and test](../build.md)
+[Overview](../README.md) · [Download](https://github.com/dvislobokov/dbhero/releases) · [Release notes](releases/0.1.12.md) · [Build and test](../build.md)
 
 - [Try the SQLite demo](#try-it-in-the-demo) and [build a query](#build-a-query).
 - [Connect to a database](#connecting-to-a-database), [browse results](#work-with-results) and [edit rows](#edit-rows).
@@ -196,6 +196,12 @@ Choose **Plan → EXPLAIN** for an estimate. **Plan → EXPLAIN ANALYZE** asks f
 
 ## Connecting to a database
 
+In **Objects**, click **+ Connection**, choose a driver and enter the connection details. **Test** checks the settings. **Connect** adds the connection to **Objects** once it succeeds. Cancelling the dialog, a failed connection attempt and the built-in demo leave the list unchanged.
+
+- **Reconnect** by clicking the connection in **Objects**. After a restart, DB Hero lists your connections and waits for you to open one. It reads no credentials at startup.
+- **Disconnect** from the connection’s context menu to close the session and keep the entry. Click the pencil beside a disconnected entry to edit it, then click **Connect** to apply the changes.
+- **Remove a connection** with the trash icon beside a disconnected entry or **Remove connection** in an open connection’s context menu. Confirm to remove its settings and credentials from DB Hero. The database and its files stay intact.
+
 Each SQL console opens a connection on its first run and keeps it until you disconnect or close the tab. Temporary tables, session settings and open transactions stay in that tab. A second console gets a separate connection.
 
 **Run executes SQL with your database permissions.** This includes writes, schema changes and stored procedures. The grid's read-only setting only affects edits made in the grid.
@@ -304,7 +310,7 @@ GET dbhero:example
 TTL dbhero:example
 ```
 
-Each tab has its own connection. `SELECT`, `WATCH` and transactions stay in that tab. Cancelling a blocking command drops the connection. The next command reconnects to the database in the profile.
+Each tab has its own connection. `SELECT`, `WATCH` and transactions stay in that tab. Cancelling a blocking command drops the connection. The next command reconnects to the database specified in the connection settings.
 
 Export uses the captured reply, so exporting an `INCR` result won't increment the counter again. A single reply must fit in memory. Prefer `GETRANGE`, `LRANGE` and cursor-based commands for large values. DB Hero connects to one endpoint and doesn't route requests across a cluster or discover a primary through Sentinel.
 
@@ -377,7 +383,7 @@ On macOS use Command for the primary modifier. A script runs in the current cons
 Open **Settings** with the sliders next to **Objects**. Search in English or Russian.
 
 - **General** controls how many recent runs each console keeps in memory.
-- **Appearance** lets you preview light and dark themes, adjust panel and editor transparency independently and turn off blur or interface animations. The desktop compositor determines which background effects are visible.
+- **Appearance** lets you preview light and dark themes, adjust panel and editor transparency independently and turn off blur or interface animations. On Linux, panels and the SQL editor are opaque by default, blur is off and animations are on. Upgrades keep your saved choices. To use the defaults, choose **Reset this section** in **Appearance**, then **Save**. The desktop compositor determines which background effects are visible.
 - **Editor** controls font size, completion, diagnostics and SQL formatting.
 - The four grid sections cover pagination, row spacing, grid lines, fonts, NULL and Boolean values, date and number formats, sorting and editing. Formatting affects the display. Editing and export use the original values.
 
@@ -385,6 +391,6 @@ Changes apply to all open connections and persist in `~/.config/dbhero/settings.
 
 ### Local files
 
-Connection settings live in `~/.config/dbhero/databases.json`. Saved usernames and passwords go to Windows Credential Manager, macOS Keychain, or a Linux Secret Service provider.
+Connection settings live in `~/.config/dbhero/databases.json`. Usernames and passwords go to Windows Credential Manager, macOS Keychain, or a Linux Secret Service provider.
 
 DB Hero stores open tabs and up to 30 recently closed tabs per source in `~/.config/dbhero/workspaces/`. **SQL drafts are plain text.** Any secrets typed into a query will be in the draft too. Restoring a workspace doesn't run its SQL or reload result rows.

@@ -152,22 +152,50 @@ struct Config {
     databases: Vec<Profile>,
 }
 
-pub fn path() -> Result<PathBuf> {
-    Ok(std::env::home_dir()
-        .context(tr::no_home())?
-        .join(".config")
-        .join("dbhero")
-        .join("databases.json"))
+/// One configuration directory per window, shared by connections, preferences and tab recovery.
+#[derive(Clone)]
+pub struct Store(Option<PathBuf>);
+
+impl Default for Store {
+    fn default() -> Self {
+        Self::new(std::env::home_dir())
+    }
 }
+
+impl Store {
+    pub fn new(home: Option<PathBuf>) -> Self {
+        Self(home.map(|p| p.join(".config").join("dbhero")))
+    }
+
+    pub fn file(&self, name: &str) -> Result<PathBuf> {
+        Ok(self.0.as_ref().context(tr::no_home())?.join(name))
+    }
+
+    pub fn list(&self) -> Result<Vec<Profile>> {
+        Ok(load(&self.file("databases.json")?)?.databases)
+    }
+
+    pub fn save(&self, profile: &Profile, secrets: Secrets, previous: Option<Uuid>) -> Result<()> {
+        profile.save_at(&self.file("databases.json")?, secrets, previous)
+    }
+
+    pub fn remove(&self, id: Uuid) -> Result<()> {
+        update(&self.file("databases.json")?, |items| {
+            let index = items
+                .iter()
+                .position(|p| p.id == id)
+                .context(tr::connection_removed())?;
+            items.remove(index).remove_secret()
+        })
+    }
+}
+
 fn load(path: &Path) -> Result<Config> {
     match fs::read(path) {
         Ok(data) => serde_json::from_slice(&data).context(tr::check_profiles()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e).context(tr::read_profiles()),
     }
-}
-pub fn list() -> Result<Vec<Profile>> {
-    Ok(load(&path()?)?.databases)
 }
 
 fn update(path: &Path, change: impl FnOnce(&mut Vec<Profile>) -> Result<()>) -> Result<()> {
@@ -238,9 +266,6 @@ impl Profile {
         Ok(cred.secrets)
     }
 
-    pub fn save(&self, secrets: Secrets, previous: Option<Uuid>) -> Result<()> {
-        self.save_at(&path()?, secrets, previous)
-    }
     fn save_at(&self, path: &Path, secrets: Secrets, previous: Option<Uuid>) -> Result<()> {
         // Stage under a fresh key. The previous credentials stay usable until the file commits.
         let mut old = None;
@@ -248,13 +273,13 @@ impl Profile {
         let result = update(path, |items| {
             ensure!(
                 !items.iter().any(|item| item.id == self.id),
-                tr::profile_exists()
+                tr::connection_exists()
             );
             if let Some(id) = previous {
                 let item = items
                     .iter_mut()
                     .find(|p| p.id == id)
-                    .context(tr::profile_changed())?;
+                    .context(tr::connection_changed())?;
                 old = Some(std::mem::replace(item, self.clone()));
             } else {
                 items.push(self.clone());
@@ -290,15 +315,6 @@ impl Profile {
             }
         }
         Ok(())
-    }
-    pub fn delete(&self) -> Result<()> {
-        update(&path()?, |items| {
-            let index = items
-                .iter()
-                .position(|p| p.id == self.id)
-                .context(tr::profile_removed())?;
-            items.remove(index).remove_secret()
-        })
     }
 }
 
@@ -776,7 +792,10 @@ mod tests {
     fn provision_lab() -> Result<()> {
         let p = lab();
         ensure!(
-            !list()?.iter().any(|item| item.name == p.name),
+            !Store::default()
+                .list()?
+                .iter()
+                .any(|item| item.name == p.name),
             "Профиль уже существует"
         );
         let secrets = Secrets {
@@ -785,7 +804,7 @@ mod tests {
             key_password: String::new(),
         };
         dbhero_engine::pg::check(&p.prepare(&secrets)?)?;
-        p.save(secrets, None)?;
+        Store::default().save(&p, secrets, None)?;
         dbhero_engine::pg::check(&p.prepare(&p.read_secrets()?)?)?;
         Ok(())
     }

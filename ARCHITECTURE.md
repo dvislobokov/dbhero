@@ -47,13 +47,13 @@ When adding a feature to one of these crates:
 ## Application map (`src/`)
 
 - **Boot** — `main.rs`: `--version` shortcut, logging and TLS init, `init_components` (GPUI, editor, designer, grid, syntax grammars), opens `shell::Shell` inside `Root`.
-- **Window and sessions** — `shell.rs`: `Shell` owns sessions (one per connection `Workspace`), the active session, the connection manager, saved connections, settings and dialogs.
+- **Window and sessions** — `shell.rs`: `Shell` owns sessions (one per connection `Workspace`), the active session, the connection manager, persistent connection list, settings and dialogs.
   - `shell/tree.rs` (+ `menu.rs`, `search.rs`, `databases.rs`, `schema_actions.rs`): Objects tree, context menu, server-side prefix search, sibling databases, schema actions.
-  - `shell/saved.rs`: saved profile shortcuts (credentials are read only on an explicit click).
+  - `shell/saved.rs` lists disconnected entries at startup, hides IDs with an open session and handles reconnect and explicit removal. Reading the list requires no credentials or network access.
   - `shell/settings.rs` (+ `settings/view.rs`, `sections.rs`, `controls.rs`): preferences dialog and `Preferences::current(cx)`.
 - **Connection workspace** — Each `Workspace` (`main.rs`) owns one connection's catalog, tabs (`Document` in `documents.rs` with `Content::{Sql, PlanFile, Monitor, Diagram, Table, Designer}` and `Page`), history and dialogs.
-  - `profiles.rs`: profile `Settings` variants, saved profiles, OS credential store. Saved JSON shape must stay stable.
-  - `connect.rs`: new connection dialog (drivers, presets, TLS, saved profiles).
+  - `profiles.rs` defines connection `Settings` and the per-window `Store` for configuration paths and atomic updates to `databases.json`. The JSON shape stays compatible with existing connections. Credentials live in the OS credential store.
+  - `connect.rs` adds or updates an entry after a successful **Connect**. **Test** and the built-in demo skip persistence.
   - `scope.rs`: per-console PostgreSQL search path.
   - `catalog.rs`, `catalog/cache.rs`: catalog loading, tree state, completion index, detail cache.
   - `run.rs`, `run/journal.rs`: one in-flight job per tab, cancellation, run history.

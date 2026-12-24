@@ -674,6 +674,25 @@ impl Shell {
                             })),
                     ),
             )
+            .when(self.saved.unreadable, |d| {
+                d.child(
+                    row()
+                        .px_2()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(p.bad)
+                                .child(tr::read_profiles()),
+                        )
+                        .child(
+                            p.button("retry-connections", "", tr::retry())
+                                .debug_selector(|| "retry-connections".into())
+                                .on_click(cx.listener(|s, _, _, cx| s.reload_saved(cx))),
+                        ),
+                )
+            })
             .child(
                 div()
                     .id("object-scroll")
