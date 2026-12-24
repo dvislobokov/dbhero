@@ -1,6 +1,6 @@
 # DB Hero user guide
 
-[Overview](../README.md) · [Download](https://github.com/dvislobokov/dbhero/releases) · [Release notes](releases/0.1.10.md) · [Build and test](../build.md)
+[Overview](../README.md) · [Download](https://github.com/dvislobokov/dbhero/releases) · [Release notes](releases/0.1.11.md) · [Build and test](../build.md)
 
 - [Try the SQLite demo](#try-it-in-the-demo) and [build a query](#build-a-query).
 - [Connect to a database](#connecting-to-a-database), [browse results](#work-with-results) and [edit rows](#edit-rows).
@@ -60,6 +60,7 @@ The builder supports PostgreSQL, SQLite, DuckDB, MySQL, MariaDB, SQL Server and 
 - Drag across cells or extend a selection with Shift and the arrow keys. Ctrl+C copies the range as tab-separated text. Ctrl+Shift+C includes the headings.
 - Drag a column edge to resize it, or double-click to fit the values. Right-click a heading to pin or hide it. In a query result, double-click a value to inspect JSON, XML, binary data or long text. In a table, right-click a row to follow a foreign key.
 - Open **Export**, choose the visible rows or the full result, then pick CSV, JSON or Excel. A page export uses the visible columns in display order. A full export from the SQL console uses the rows captured during the run. A full export from a table reads the database again with the current server-side filters.
+- For a PostgreSQL table with large JSON or binary values, keep a small page open and choose the full export. DB Hero processes rows as they arrive and adjusts how many it requests at a time. The page size does not limit the number of exported rows.
 
 ### Edit rows
 
@@ -337,7 +338,7 @@ To inspect a saved plan, press **Ctrl+O** (**⌘O** on macOS) and choose a `.sql
 
 In PostgreSQL, **Auto** shows the first schema on the server's search path. The menu shows the configured path and the order in which the server resolves names. Choose a schema for one console, or right-click a schema in **Objects** to create a console there. Browsing the tree leaves the current console unchanged.
 
-The grid records the database, schema and time of execution. Changing schemas leaves the previous result intact. Console results larger than one page spill to a temporary file. Paging and exporting read that snapshot without executing the SQL again.
+The grid records the database, schema and time of execution. Changing schemas leaves the previous result intact. When the result fits on the first page, changing the page size reuses the saved rows. Larger results spill to a temporary file. Paging and exporting read that snapshot without executing the SQL again.
 
 ## Command palette
 

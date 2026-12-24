@@ -79,11 +79,20 @@ pub enum Temporal {
     TimestampWithZone,
 }
 
+/// Storage shared by a result grid and its in-memory console snapshot.
+pub type SharedRow = std::sync::Arc<Vec<Cell>>;
+
 pub trait RowSink {
     fn affected(&mut self, _n: u64) {}
     fn temporal_columns(&mut self, _types: Vec<Option<Temporal>>) {}
     fn columns(&mut self, names: Vec<String>) -> Result<()>;
     fn row(&mut self, cells: Vec<Cell>) -> Result<()>;
+
+    /// A snapshot can reuse its existing row. Sinks that require ownership of
+    /// individual cells can keep using the ordinary row path.
+    fn shared_row(&mut self, row: SharedRow) -> Result<()> {
+        self.row(SharedRow::unwrap_or_clone(row))
+    }
 }
 
 #[derive(Default, Debug, Clone)]
@@ -91,7 +100,7 @@ pub struct Grid {
     /// Zero-based result number, including earlier results already discarded.
     pub result_index: usize,
     pub columns: Vec<String>,
-    pub rows: Vec<std::sync::Arc<Vec<Cell>>>,
+    pub rows: Vec<SharedRow>,
     pub truncated: bool,
     pub request: Read,
     temporal: Vec<Option<Temporal>>,
@@ -111,8 +120,11 @@ impl RowSink for Grid {
         Ok(())
     }
     fn row(&mut self, cells: Vec<Cell>) -> Result<()> {
+        self.shared_row(SharedRow::new(cells))
+    }
+    fn shared_row(&mut self, row: SharedRow) -> Result<()> {
         if self.limit == 0 || self.rows.len() < self.limit {
-            self.rows.push(std::sync::Arc::new(cells));
+            self.rows.push(row);
         } else {
             self.truncated = true;
         }

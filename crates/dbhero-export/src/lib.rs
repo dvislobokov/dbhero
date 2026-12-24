@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use dbhero_core::i18n as tr;
-use dbhero_engine::{Grid, RowSink, Source};
+use dbhero_engine::{Grid, RowSink, SharedRow, Source};
 use dbhero_sql::catalog::{Cell, Kind};
 use rust_xlsxwriter::{Format as Style, Workbook};
 use std::{
@@ -219,6 +219,24 @@ impl<'a> Output<'a> {
         Ok(())
     }
 
+    fn write_full_row(&mut self, cells: &[Cell]) -> Result<()> {
+        // Full JSON exports preserve heterogeneous documents. Exporting a
+        // visible selection still honors the selected grid columns.
+        if let Writer::Json(out) = &mut self.writer
+            && let Some(cell) = cells.last().filter(|c| c.kind == Kind::Document)
+        {
+            self.progress.check()?;
+            if self.progress.written.load(Relaxed) > 0 {
+                out.write_all(b",")?;
+            }
+            out.write_all(b"\n  ")?;
+            out.write_all(cell.as_bytes())?;
+            self.progress.written.fetch_add(1, Relaxed);
+            return Ok(());
+        }
+        self.write_row(cells.iter())
+    }
+
     fn finish(self) -> Result<()> {
         match self.writer {
             Writer::Json(mut out) => {
@@ -272,21 +290,10 @@ impl RowSink for Output<'_> {
         Ok(())
     }
     fn row(&mut self, cells: Vec<Cell>) -> Result<()> {
-        // Full JSON exports preserve heterogeneous documents. Exporting a
-        // visible selection still honors the selected grid columns.
-        if let Writer::Json(out) = &mut self.writer
-            && let Some(cell) = cells.last().filter(|c| c.kind == Kind::Document)
-        {
-            self.progress.check()?;
-            if self.progress.written.load(Relaxed) > 0 {
-                out.write_all(b",")?;
-            }
-            out.write_all(b"\n  ")?;
-            out.write_all(cell.as_bytes())?;
-            self.progress.written.fetch_add(1, Relaxed);
-            return Ok(());
-        }
-        self.write_row(cells.iter())
+        self.write_full_row(&cells)
+    }
+    fn shared_row(&mut self, row: SharedRow) -> Result<()> {
+        self.write_full_row(&row)
     }
 }
 
@@ -304,6 +311,28 @@ mod tests {
         SELECT i, 'Казань, \"город\"' AS name, NULL AS missing, '001' AS code FROM n"
                 .into(),
         )
+    }
+
+    #[test]
+    fn full_json_preserves_documents_from_shared_and_owned_rows() -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        let progress = Progress::default();
+        let mut output = Output::new(&mut file, Format::Json, &progress)?;
+        output.columns(vec!["document".into()])?;
+        output.row(vec![Cell::new(r#"{"id":1}"#, Kind::Document)])?;
+        output.shared_row(Arc::new(vec![Cell::new(
+            r#"{"id":2,"note":"тест","missing":null}"#,
+            Kind::Document,
+        )]))?;
+        output.finish()?;
+        std::io::Seek::rewind(&mut file)?;
+        let rows: serde_json::Value = serde_json::from_reader(file)?;
+        assert_eq!(
+            rows,
+            serde_json::json!([{"id":1}, {"id":2, "note":"тест", "missing":null}])
+        );
+        assert_eq!(progress.written.load(Relaxed), 2);
+        Ok(())
     }
 
     #[test]
@@ -457,6 +486,26 @@ mod tests {
         assert_eq!(&record[1], "-10");
         Ok(())
     }
+    #[test]
+    #[ignore = "Requires PostgreSQL"]
+    fn postgres_error_after_partial_export_preserves_previous_file() -> Result<()> {
+        let source = dbhero_engine::lab::postgres()?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("existing.json");
+        fs::write(&path, "previous")?;
+        let progress = Progress::default();
+        // Division by zero in a later FETCH, after some rows have been written.
+        let rows = Rows::all(
+            source,
+            "SELECT i, 42 / (i - 600) FROM generate_series(1, 1000) AS i".into(),
+        );
+        assert!(save(&path, Format::Json, rows, &progress).is_err());
+        assert!((1..600).contains(&progress.written.load(Relaxed)));
+        assert_eq!(fs::read_to_string(&path)?, "previous");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
     #[test]
     #[ignore = "Requires PostgreSQL"]
     fn exported_page_pages_through_the_remaining_rows() -> Result<()> {

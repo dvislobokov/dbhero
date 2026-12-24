@@ -325,6 +325,82 @@ fn mysql_driver() -> Result<()> {
 }
 #[test]
 #[ignore = "Requires isolated PostgreSQL fixture"]
+fn pg_batch_pages_and_full_scan_keep_order_and_types() -> Result<()> {
+    let source = postgres()?;
+    let cancel = Cancel::default();
+    let sql = "SELECT i, repeat('я', CASE WHEN i <= 18 THEN 70000 ELSE 2 END) AS body,
+                      NULL::int AS missing, 'ready'::archive.status AS state, date '2026-01-02' AS day
+               FROM generate_series(1, 550) AS i ORDER BY i";
+    let page = source.page(
+        Read {
+            offset: 2,
+            limit: 32,
+            ..Read::from(sql)
+        },
+        &cancel,
+    )?;
+    assert_eq!(page.rows.len(), 32);
+    assert!(page.truncated);
+    assert_eq!(page.rows[0][0], "3");
+    assert_eq!(page.rows[31][0], "34");
+    assert_eq!(page.temporal(4), Some(Temporal::Date));
+    let last = source.page(
+        Read {
+            offset: 534,
+            limit: 16,
+            ..page.request.clone()
+        },
+        &cancel,
+    )?;
+    assert_eq!(last.rows.len(), 16);
+    assert!(!last.truncated);
+    assert_eq!(last.rows[15][0], "550");
+    let mut all = Grid::default();
+    source.scan(&last.request, false, &cancel, &mut all)?;
+    assert_eq!(all.rows.len(), 550);
+    for (n, row) in all.rows.iter().enumerate() {
+        assert_eq!(row[0].kind, Kind::Number);
+        assert_eq!(row[0].text, (n + 1).to_string());
+        assert_eq!(row[1].text.len(), if n < 18 { 140000 } else { 4 });
+        assert_eq!(row[2].kind, Kind::Null);
+        assert_eq!(row[3], "ready");
+        assert_eq!(row[4], "2026-01-02");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires isolated PostgreSQL fixture"]
+fn pg_batch_cancellation_stops_within_a_fetch() -> Result<()> {
+    struct StopAfterFirst {
+        cancel: Cancel,
+        seen: usize,
+    }
+    impl RowSink for StopAfterFirst {
+        fn columns(&mut self, _: Vec<String>) -> Result<()> {
+            Ok(())
+        }
+        fn row(&mut self, _: Vec<Cell>) -> Result<()> {
+            self.seen += 1;
+            self.cancel.request();
+            Ok(())
+        }
+    }
+
+    let source = postgres()?;
+    let cancel = Cancel::default();
+    let mut sink = StopAfterFirst {
+        cancel: cancel.clone(),
+        seen: 0,
+    };
+    let read = Read::from("SELECT generate_series(1, 1000)");
+    assert!(source.scan(&read, false, &cancel, &mut sink).is_err());
+    assert_eq!(sink.seen, 1);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires isolated PostgreSQL fixture"]
 fn pg_scopes() -> Result<()> {
     let source = postgres()?;
     run(source.clone(), "public", catalog::PG)?;

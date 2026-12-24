@@ -7,11 +7,10 @@ use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex};
 
 const STRIDE: usize = 128;
-type Row = Arc<Vec<Cell>>;
 
 #[derive(Debug)]
 enum Rows {
-    Page(Vec<Row>),
+    Page(Vec<SharedRow>),
     File {
         file: Mutex<File>,
         offsets: Vec<u64>,
@@ -49,7 +48,7 @@ impl Snapshot {
                 Rows::Page(rows) => {
                     for row in &rows[start..end] {
                         cancel.check()?;
-                        sink.row(row.as_ref().clone())?;
+                        sink.shared_row(Arc::clone(row))?;
                     }
                 }
                 Rows::File { file, offsets } => {

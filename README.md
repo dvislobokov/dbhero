@@ -16,12 +16,10 @@
   <a href="docs/screenshots/workspace.png"><img src="docs/screenshots/workspace.png" width="720" alt="DB Hero with the SQLite object tree, a SQL console and customer revenue by city"></a>
 </p>
 
-## New in [0.1.10](docs/releases/0.1.10.md)
+## New in [0.1.11](docs/releases/0.1.11.md)
 
-- **[Table designer](docs/guide.md#modify-a-table)** — edit columns, primary keys and indexes in a tab with a live SQL preview.
-- **[ER diagrams](docs/guide.md#design-tables-on-a-diagram)** — draw foreign keys and create related tables in dependency order.
-- **[SQL Server plans](docs/guide.md#execution-plans)** — explore operators and warnings in a graph or tree, or open a saved `.sqlplan` offline.
-- **[Command palette](docs/guide.md#command-palette)** — press **Ctrl+K** (**⌘K** on macOS) to search actions for the current tab.
+- **[SQL results](docs/guide.md#work-with-results)** reuse rows already in memory when you change the page size, even when cells contain large JSON documents.
+- **[PostgreSQL tables](docs/guide.md#browse-and-edit)** stream rows as you browse and export. You can keep a small page open and export the entire filtered table.
 
 ## Databases
 
@@ -64,4 +62,4 @@
 - **[Query analysis](docs/guide.md#postgresql-monitoring)** — inspect PostgreSQL and SQL Server plans and track PostgreSQL locks and long transactions.
 - **[Export](docs/guide.md#work-with-results)** — save results as CSV, JSON or Excel, or [generate source models](docs/guide.md#export-models) from table definitions.
 
-[Driver capabilities](docs/guide.md#connecting-to-a-database) · [Keyboard shortcuts](docs/guide.md#keyboard-shortcuts) · [Release notes](docs/releases/0.1.10.md)
+[Driver capabilities](docs/guide.md#connecting-to-a-database) · [Keyboard shortcuts](docs/guide.md#keyboard-shortcuts) · [Release notes](docs/releases/0.1.11.md)

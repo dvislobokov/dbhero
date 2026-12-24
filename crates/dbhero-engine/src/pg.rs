@@ -6,8 +6,10 @@ use postgres::{
 };
 use tokio_postgres::Config;
 mod console;
+mod streaming;
 pub(super) use console::Console;
 use std::{net::IpAddr, sync::Arc};
+pub(super) use streaming::scan;
 use tokio_postgres_rustls::MakeRustlsConnect;
 mod tls;
 pub use tls::{Identity, Mode};
@@ -136,17 +138,23 @@ impl Options {
         })))
     }
 }
+
+fn read_config(profile: &Profile) -> Config {
+    // Catalog reads and table previews keep their read-only default. A console
+    // uses the login's own transaction settings.
+    let mut config = profile.config.clone();
+    config.options(format!(
+        "-c default_transaction_read_only=on {}",
+        profile.config.get_options().unwrap_or_default()
+    ));
+    config
+}
+
 pub(super) fn connect(src: &Source) -> Result<Client> {
     let Source::Postgres(profile) = src else {
         bail!(tr::expect_pg())
     };
-    // Catalog reads and table previews keep their read-only default. A console
-    // uses the login's own transaction settings.
-    let mut config = postgres::Config::from(profile.config.clone());
-    config.options(&format!(
-        "-c default_transaction_read_only=on {}",
-        profile.config.get_options().unwrap_or_default()
-    ));
+    let mut config = postgres::Config::from(read_config(profile));
     tracing::debug!(sslmode = profile.mode.name(), "Подключение PostgreSQL");
     if matches!(profile.mode, Mode::Disable | Mode::Allow) {
         match config.ssl_mode(SslMode::Disable).connect(postgres::NoTls) {
@@ -188,28 +196,31 @@ pub fn check(source: &Source) -> Result<String> {
         }
     ))
 }
+
+const CURRENT_NAMESPACE: &str =
+    "SELECT pg_catalog.current_database()::text,pg_catalog.current_schema()::text,
+        pg_catalog.current_setting('search_path'),pg_catalog.current_schemas(true)::text[]";
+const SET_LOCAL_SCHEMA: &str =
+    "SELECT pg_catalog.set_config('search_path',pg_catalog.quote_ident($1),true)";
+
+fn decode_namespace(row: postgres::Row) -> Result<Namespace> {
+    Ok(Namespace {
+        database: row.try_get(0)?,
+        current: row.try_get(1)?,
+        configured: row.try_get(2)?,
+        path: row.try_get(3)?,
+    })
+}
+
 pub(super) fn namespace(
     tx: &mut postgres::Transaction<'_>,
     schema: Option<&str>,
 ) -> Result<Namespace> {
     if let Some(schema) = schema {
         // quote_ident and a parameter keep even commas and quotes inside a single schema.
-        tx.query_one(
-            "SELECT pg_catalog.set_config('search_path',pg_catalog.quote_ident($1),true)",
-            &[&schema],
-        )?;
+        tx.query_one(SET_LOCAL_SCHEMA, &[&schema])?;
     }
-    let row = tx.query_one(
-        "SELECT pg_catalog.current_database()::text,pg_catalog.current_schema()::text,
-        pg_catalog.current_setting('search_path'),pg_catalog.current_schemas(true)::text[]",
-        &[],
-    )?;
-    let ns = Namespace {
-        database: row.try_get(0)?,
-        current: row.try_get(1)?,
-        configured: row.try_get(2)?,
-        path: row.try_get(3)?,
-    };
+    let ns = decode_namespace(tx.query_one(CURRENT_NAMESPACE, &[])?)?;
     if let Some(requested) = schema {
         ensure!(
             ns.current.as_deref() == Some(requested),
@@ -294,80 +305,6 @@ fn kind(ty: &postgres::types::Type) -> Kind {
         }
         _ => Kind::Text,
     }
-}
-
-pub(super) fn scan(
-    src: &Source,
-    read: &Read,
-    preview: bool,
-    cancel: &Cancel,
-    sink: &mut dyn RowSink,
-) -> Result<Namespace> {
-    let mut client = connect(src)?;
-    let _registration = register(src, &client, cancel)?;
-    let mut tx = client.build_transaction().read_only(true).start()?;
-    let ns = namespace(&mut tx, read.schema.as_deref())?;
-    ns.check(read)?;
-    cancel.check()?;
-    let text = read.text();
-    let mut select = format!("SELECT * FROM (\n{text}\n) AS db_hero_result");
-    if preview {
-        select.push_str(&format!(" LIMIT {} OFFSET {}", read.limit + 1, read.offset));
-    }
-    // Parse a single read-only SELECT and get its types before using text results.
-    let statement = tx.prepare(&select)?;
-    ensure!(statement.params().is_empty(), tr::missing_parameters());
-    sink.columns(
-        statement
-            .columns()
-            .iter()
-            .map(|c| c.name().into())
-            .collect(),
-    )?;
-    if preview {
-        sink.temporal_columns(
-            statement
-                .columns()
-                .iter()
-                .map(|column| temporal(column.type_()))
-                .collect(),
-        );
-    }
-    cancel.check()?;
-    if !preview {
-        tx.execute(
-            &format!("DECLARE dbhero_rows NO SCROLL CURSOR FOR {select}"),
-            &[],
-        )?;
-    }
-    loop {
-        cancel.check()?;
-        let batch = if preview {
-            &select
-        } else {
-            "FETCH FORWARD 128 FROM dbhero_rows"
-        };
-        let mut fetched = 0;
-        for msg in tx.simple_query(batch)? {
-            if let SimpleQueryMessage::Row(row) = msg {
-                let mut cells = Vec::with_capacity(row.len());
-                for (i, column) in statement.columns().iter().enumerate() {
-                    let kind = kind(column.type_());
-                    cells.push(match row.try_get(i)? {
-                        Some(value) => Cell::new(value, kind),
-                        None => Cell::new("NULL", Kind::Null),
-                    });
-                }
-                sink.row(cells)?;
-                fetched += 1;
-            }
-        }
-        if preview || fetched < 128 {
-            break;
-        }
-    }
-    tx.rollback()?;
-    Ok(ns)
 }
 
 fn relation(schema: &str, name: String, kind: &str) -> Table {

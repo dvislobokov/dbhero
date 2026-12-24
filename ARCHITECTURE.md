@@ -81,7 +81,7 @@ When adding a feature to one of these crates:
 | `Demo(Arc<Demo>)` | In-memory SQLite demo database with sample schema. |
 | `File(PathBuf)` | SQLite file via `rusqlite` (`lib.rs`, `console/sqlite.rs`). |
 | `DuckDb(PathBuf)` (`cfg(feature = "duckdb")`) | Embedded DuckDB (`duck.rs`, `console/duck.rs`, `diagram/duck.rs`). |
-| `Postgres(Arc<pg::Profile>)` | Native PostgreSQL (`pg.rs`, `pg/console.rs`, `pg/tls.rs`). |
+| `Postgres(Arc<pg::Profile>)` | Native PostgreSQL (`pg.rs`, `pg/console.rs`, `pg/streaming.rs`, `pg/tls.rs`). |
 | `Server(Arc<server::Profile>)` | MySQL, MariaDB and SQL Server (`server/`: `metadata.rs`, `console.rs`, `create/`, `alter/`, `access/`, `diagram/`, `mssql/` with TDS and Windows Shared Memory via ODBC). |
 | `Driver(Arc<drivers::Profile>)` | Network drivers with their own query protocol. |
 
@@ -113,7 +113,8 @@ Optional drivers must be gated consistently: the module, `DRIVERS` entry, `Serve
 - **Edit rows:** `dbhero_grid::editing` draft modal → `dbhero_engine::edit` commits one transaction, checking original values → reload page.
 - **Create/alter table:** `designer` draft (modal or `TableDesigner` tab) → `dbhero_engine::create`/`alter` renders SQL from the typed diff → preview → console.
 - **Design tables on a diagram:** ER draft tables/links in `SavedDiagram.draft` → `diagram::draft::build` renders `CREATE TABLE` statements (dependency order, validation errors) → **Create tables** applies them sequentially in the background → catalog refresh and created drafts removed.
-- **Export:** `dbhero_grid::export_menu` → `dbhero_export::save(path, Format, Rows, Progress)`; `Rows::All` re-reads the query through `dbhero_engine::Read`.
+- **Result pages** use `RowSink::shared_row` to share `Arc<Vec<Cell>>` between a console's in-memory snapshot and its grid. If the result exceeds the initial page size, the snapshot spills to a temporary file with a sparse row index.
+- **Export** goes through `dbhero_grid::export_menu` → `dbhero_export::save(path, Format, Rows, Progress)`. For `Rows::All`, a console reads the captured result without executing SQL again. A table runs a fresh scan with the current filters. PostgreSQL streams table pages and exports one row at a time through `pg/streaming.rs`. Previews use `LIMIT` and `OFFSET`. Full exports start with 16 rows and adjust the next cursor fetch to the observed row size, targeting 16 MiB per round trip with a maximum of 512 rows. The driver can deliver a row larger than that target.
 - **Completion:** `dbhero_editor` combines `dbhero_sql::context` with `dbhero_engine::symbols` metadata cached in `Index`.
 
 ## Where to change what

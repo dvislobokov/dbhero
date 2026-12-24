@@ -57,6 +57,59 @@ fn result_retention_never_truncates_a_driver_batch() -> Result<()> {
 }
 
 #[test]
+fn in_memory_pages_and_full_scan_share_snapshot_rows() -> Result<()> {
+    let source = Source::demo();
+    let cancel = Cancel::default();
+    let mut results = Results::new(4, Namespace::default());
+    results.columns(vec!["date".into(), "payload".into()])?;
+    results.temporal_columns(vec![Some(Temporal::Date), None]);
+    for i in 1..=4 {
+        results.row(vec![
+            Cell::new(format!("2026-01-0{i}"), Kind::Text),
+            Cell::new("я".repeat(28_000), Kind::Text),
+        ])?;
+    }
+    let first = results.finish()?.remove(0);
+    let short = source.page(
+        Read {
+            offset: 1,
+            limit: 2,
+            ..first.request.clone()
+        },
+        &cancel,
+    )?;
+    assert_eq!(short.rows.len(), 2);
+    assert!(short.truncated);
+    assert_eq!(short.temporal(0), Some(Temporal::Date));
+    assert!(Arc::ptr_eq(&short.rows[0], &first.rows[1]));
+    assert!(Arc::ptr_eq(&short.rows[1], &first.rows[2]));
+
+    let mut all = Grid::default();
+    source.scan(&short.request, false, &cancel, &mut all)?;
+    let mut restored = source.page(
+        Read {
+            offset: 0,
+            limit: 4,
+            ..short.request
+        },
+        &cancel,
+    )?;
+    for grid in [&restored, &all] {
+        assert_eq!(grid.rows.len(), 4);
+        assert!(!grid.truncated);
+        for (row, original) in grid.rows.iter().zip(&first.rows) {
+            assert!(Arc::ptr_eq(row, original));
+        }
+    }
+    Arc::make_mut(&mut restored.rows[0])[0] = Cell::null();
+    assert_eq!(
+        source.page(restored.request, &cancel)?.rows[0][0],
+        "2026-01-01"
+    );
+    Ok(())
+}
+
+#[test]
 fn pages_and_export_never_replay_a_mutating_statement() -> Result<()> {
     let source = Source::demo();
     let session = Session::default();

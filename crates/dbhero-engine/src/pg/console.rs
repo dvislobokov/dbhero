@@ -1,3 +1,4 @@
+use super::streaming::current;
 use super::*;
 use crate::console::{Results, Status};
 use futures_util::TryStreamExt;
@@ -14,7 +15,7 @@ pub(crate) struct Console {
 impl Console {
     pub(crate) fn open(profile: &Profile) -> Result<(Self, Namespace)> {
         let rt = Builder::new_current_thread().enable_all().build()?;
-        let (client, tls) = rt.block_on(connect_console(profile))?;
+        let (client, tls) = rt.block_on(streaming::connect(profile, profile.config.clone()))?;
         let ns = rt.block_on(current(&client))?;
         Ok((
             Self {
@@ -57,21 +58,6 @@ impl Console {
         Ok(())
     }
 
-    fn register<'a>(&self, cancel: &'a Cancel) -> Result<execution::Registration<'a>> {
-        let tls = self.tls.clone();
-        let token = self.client.cancel_token();
-        cancel.register(move || {
-            if let Ok(rt) = Builder::new_current_thread().enable_all().build() {
-                let _ = rt.block_on(async {
-                    match tls {
-                        Some(tls) => token.cancel_query(tls).await,
-                        None => token.cancel_query(postgres::NoTls).await,
-                    }
-                });
-            }
-        })
-    }
-
     pub(crate) fn run(
         &mut self,
         read: &Read,
@@ -85,7 +71,7 @@ impl Console {
         if !ending_transaction {
             self.set_schema(read, status)?;
         }
-        let _registration = self.register(cancel)?;
+        let _registration = streaming::register(&self.client, self.tls.clone(), cancel)?;
         out.namespace = status.namespace.clone();
         let sql = &read.sql;
         self.rt
@@ -106,7 +92,7 @@ impl Console {
         status: &mut Status,
     ) -> Result<serde_json::Value> {
         self.set_schema(read, status)?;
-        let _registration = self.register(cancel)?;
+        let _registration = streaming::register(&self.client, self.tls.clone(), cancel)?;
         let client = &self.client;
         self.rt.block_on(async {
             let sql = read.text();
@@ -122,51 +108,6 @@ impl Console {
             Ok(row.try_get(0)?)
         })
     }
-}
-
-async fn connect_console(profile: &Profile) -> Result<(AsyncClient, Option<MakeRustlsConnect>)> {
-    let mut config = profile.config.clone();
-    if matches!(profile.mode, Mode::Disable | Mode::Allow) {
-        match config
-            .ssl_mode(SslMode::Disable)
-            .connect(postgres::NoTls)
-            .await
-        {
-            Ok((client, driver)) => {
-                tokio::spawn(driver);
-                return Ok((client, None));
-            }
-            Err(err)
-                if profile.mode == Mode::Allow
-                    && err.code().is_some_and(|c| c.code() == "28000") => {}
-            Err(err) => return Err(err.into()),
-        }
-    }
-    let tls = profile.connector.clone().context(tr::missing_tls())?;
-    config.ssl_mode(if profile.mode == Mode::Prefer {
-        SslMode::Prefer
-    } else {
-        SslMode::Require
-    });
-    let (client, driver) = config.connect(tls.clone()).await?;
-    tokio::spawn(driver);
-    Ok((client, Some(tls)))
-}
-
-async fn current(client: &AsyncClient) -> Result<Namespace> {
-    let row = client
-        .query_one(
-            "SELECT pg_catalog.current_database()::text,pg_catalog.current_schema()::text,
-        pg_catalog.current_setting('search_path'),pg_catalog.current_schemas(true)::text[]",
-            &[],
-        )
-        .await?;
-    Ok(Namespace {
-        database: row.try_get(0)?,
-        current: row.try_get(1)?,
-        configured: row.try_get(2)?,
-        path: row.try_get(3)?,
-    })
 }
 
 // Avoid injecting a SELECT after arbitrary SET commands. In particular a
