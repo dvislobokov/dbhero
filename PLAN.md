@@ -200,6 +200,10 @@ DB Hero работает в одном окне на Windows x64, Linux x64 и m
 - [x] Драйверы ClickHouse, Cassandra, MongoDB, Redis и DuckDB включаются возможностями Cargo.
 - [x] Написаны `ARCHITECTURE.md`, `AGENTS.md` и переносимые навыки в `.agents/skills/`.
 
+## Подпись сборок macOS
+
+При выпуске по тегу GitHub Actions подписывает приложение и DMG сертификатом Developer ID Application, отправляет образ на проверку Apple и прикрепляет подтверждение к DMG. Публикация зависит от проверки Gatekeeper. Для сборки без публикации в ветке `main` доступен [ручной запуск с параметром `sign_macos`](build.md#developer-id-signing-and-notarization).
+
 ## Проверка релиза 0.1.8
 
 [GitHub Actions, тег `v0.1.8`](https://github.com/dvislobokov/dbhero/actions/runs/50381488607) завершил все четыре задания успешно. Числа ниже относятся к этому запуску. Пропущенные тесты учитываются отдельно от проверок, которые запускаются с подготовленными серверами.

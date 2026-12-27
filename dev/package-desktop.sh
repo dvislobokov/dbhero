@@ -12,10 +12,9 @@ case "$(uname -s)" in
     version=$(target/release/db-hero --version)
     plutil -replace CFBundleShortVersionString -string "${version#DB Hero }" "$dir/Info.plist"
     plutil -lint "$dir/Info.plist"
-    ln -sfn /Applications target/desktop/Applications
-    hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "DB Hero" \
-      -srcfolder target/desktop target/dbhero-macos-arm64.dmg
-    hdiutil verify target/dbhero-macos-arm64.dmg
+    if [ "${1:-}" != --app-only ]; then
+      sh dev/create-macos-dmg.sh
+    fi
     ;;
   Linux)
     dir=target/desktop/usr

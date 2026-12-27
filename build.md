@@ -218,7 +218,23 @@ lipo -archs "target/desktop/DB Hero.app/Contents/MacOS/db-hero"
 hdiutil verify target/dbhero-macos-arm64.dmg
 ```
 
-Expect `arm64`. The script creates the app bundle, sets its version, adds the Applications shortcut and builds the DMG without Developer ID signing or notarization.
+Expect `arm64`. Local packaging creates an unsigned DMG with the application and an Applications shortcut. Run `bash dev/verify-macos.sh` to mount the image and check its contents.
+
+### Developer ID signing and notarization
+
+To produce a signed DMG without publishing, select **Actions → Build → Run workflow**, choose `main` and enable `sign_macos`. The equivalent CLI command is `gh workflow run build.yml --ref main -f sign_macos=true`. Download **dbhero-macos-arm64-signed** from the completed run. The intermediate `macos-signing-input` archive contains the unsigned app for the signing job.
+
+The GitHub environment `macos-signing` allows the branch `main` and version tags matching `v*.*.*`. Configure these environment secrets for the same Apple Developer team.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_BASE64` | Base64 of a password-protected PKCS#12 archive with the Developer ID Application certificate and its private key |
+| `MACOS_CERTIFICATE_PASSWORD` | Password for the archive |
+| `APPLE_API_KEY_BASE64` | Base64 of the App Store Connect team API key file (`.p8`) |
+| `APPLE_API_KEY_ID` | Key ID from App Store Connect |
+| `APPLE_API_ISSUER_ID` | Issuer ID from the Team Keys page |
+
+The build runner packages the application without credentials. A separate macOS runner [signs the app and DMG](dev/sign-macos.sh) using a temporary keychain, then [submits the DMG to Apple](dev/notarize-macos.sh) and staples the ticket after acceptance. [Verification](dev/verify-macos.sh) checks Gatekeeper, both signatures, the ticket and the mounted executable before upload. A signing or notarization failure blocks publication. To retry a transient failure, rerun the failed job while the build artifacts are still available.
 
 ## CI and releases
 
@@ -226,9 +242,10 @@ The [Build workflow](.github/workflows/build.yml) uses three native runners. All
 
 | Trigger | Result |
 | --- | --- |
-| Pull request, push to `main` or manual run with `test_drivers` off | Release-mode tests and desktop build artifacts. Windows includes `ui-tests`. |
+| Pull request, push to `main` or manual run with both options off | Release-mode tests and desktop build artifacts. Windows includes `ui-tests`. The macOS image is unsigned. |
+| Manual run on `main` with `sign_macos` on | Signs and notarizes the macOS image. Can be combined with `test_drivers`. |
 | **Actions → Build → Run workflow** with `test_drivers` on | Adds the live database suites, Windows authentication test, Linux UI smoke test and package verification. Enabling this input accepts the SQL Server 2022 Developer and 2019 Express licenses for the test runners. A manual run does not publish a release. |
-| Push a version tag matching `vMAJOR.MINOR.PATCH` | Runs the full checks, verifies the tag against the executable version and publishes all packages together after successful checks. |
+| Push a version tag matching `vMAJOR.MINOR.PATCH` | Runs the full checks, verifies the version, signs and notarizes macOS, then calculates SHA-256 sums and publishes all packages together. |
 
 Before tagging, update the package version and lockfile, check the README download links and add English notes in `docs/releases/MAJOR.MINOR.PATCH.md`. The workflow falls back to generated notes when that file is absent. Use a manual run for a rehearsal.
 

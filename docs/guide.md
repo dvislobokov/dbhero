@@ -18,7 +18,7 @@
 | --- | --- |
 | [Windows x64 · ZIP](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-windows-x86_64.zip) | Extract the archive and run `db-hero.exe`. |
 | [Linux x64 · TAR.GZ](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-linux-x86_64.tar.gz) | Extract the archive and run `./usr/bin/db-hero`. Built on Ubuntu 24.04. A desktop entry and icon are included. |
-| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. This build has no Developer ID signature or notarization. |
+| [macOS Apple Silicon · DMG](https://github.com/dvislobokov/dbhero/releases/latest/download/dbhero-macos-arm64.dmg) | Open the image and drag DB Hero to Applications. Release images through 0.1.12 have no Developer ID signature or notarization. |
 
 New installations start in English. Upgrading keeps your language preference. Press <kbd>Ctrl</kbd> + <kbd>,</kbd> (on macOS, <kbd>⌘</kbd> + <kbd>,</kbd>) and open **General** to switch between English and Russian.
 

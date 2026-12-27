@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      sign_macos:
+        description: Sign and notarize the macOS DMG on main without publishing a release
+        type: boolean
+        default: false
       test_drivers:
         description: Run database tests and accept the SQL Server 2022 Developer and 2019 Express licenses for these test runners
         type: boolean
@@ -16,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.ref }}-${{ inputs.sign_macos && 'signed' || 'default' }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
@@ -28,6 +32,8 @@ jobs:
     name: ${{ matrix.platform }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      STAGE_MACOS_APP: ${{ matrix.platform == 'macOS' && (inputs.sign_macos || (github.event_name == 'push' && github.ref_type == 'tag')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +55,13 @@ jobs:
             path: target/release/db-hero.exe
 
     steps:
+      - name: Require main for manual macOS signing
+        if: inputs.sign_macos && github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::Select the main branch to sign a macOS build."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -116,6 +129,7 @@ jobs:
 
       - name: Build Windows executable
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           cargo build --locked --release --bin db-hero
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -152,19 +166,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Stage the macOS application for the signing runner
+        if: env.STAGE_MACOS_APP == 'true'
+        run: |
+          sh dev/package-desktop.sh --app-only
+          COPYFILE_DISABLE=1 tar -czf target/macos-app.tar.gz -C target/desktop "DB Hero.app"
+
       - name: Build and verify the unsigned macOS disk image
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.STAGE_MACOS_APP != 'true'
         run: |
           sh dev/package-desktop.sh
-          mountpoint="$(mktemp -d)"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" target/dbhero-macos-arm64.dmg
-          trap 'hdiutil detach "$mountpoint"' EXIT
-          bundle="$mountpoint/DB Hero.app/Contents"
-          test -f "$bundle/Resources/db-hero.icns"
-          test "$(readlink "$mountpoint/Applications")" = /Applications
-          test "$(lipo -archs "$bundle/MacOS/db-hero")" = arm64
-          version="$("$bundle/MacOS/db-hero" --version)"
-          test "$version" = "DB Hero $(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Info.plist")"
+          bash dev/verify-macos.sh
 
       - name: Verify executable version
         shell: bash
@@ -181,15 +193,58 @@ jobs:
       - name: Upload ${{ matrix.platform }} build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.path }}
+          name: ${{ env.STAGE_MACOS_APP == 'true' && 'macos-signing-input' || matrix.artifact }}
+          path: ${{ env.STAGE_MACOS_APP == 'true' && 'target/macos-app.tar.gz' || matrix.path }}
+          if-no-files-found: error
+          retention-days: 14
+
+  sign_macos:
+    name: Sign and notarize macOS arm64
+    needs: build
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.sign_macos && github.ref == 'refs/heads/main')
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-signing-input
+          path: target
+      - name: Unpack the tested application
+        run: |
+          mkdir -p target/desktop
+          tar -xzf target/macos-app.tar.gz -C target/desktop
+      - name: Sign the app and disk image with Developer ID
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: bash dev/sign-macos.sh
+      - name: Submit the signed DMG to Apple and staple its ticket
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash dev/notarize-macos.sh
+      - name: Check Gatekeeper, signatures and the mounted application
+        run: bash dev/verify-macos.sh --signed
+      - name: Upload the signed macOS disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dbhero-macos-arm64-signed
+          path: target/dbhero-macos-arm64.dmg
           if-no-files-found: error
           retention-days: 14
 
   release:
     name: Assemble release packages
-    needs: build
-    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.test_drivers)
+    needs: [build, sign_macos]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && needs.sign_macos.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.test_drivers && (!inputs.sign_macos || needs.sign_macos.result == 'success')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
